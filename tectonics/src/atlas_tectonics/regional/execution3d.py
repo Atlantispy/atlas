@@ -326,11 +326,11 @@ class PreparedRegionalStokes3D:
             self._free = np.flatnonzero(~mask.ravel())
             if method == 'multigrid':
                 # B_f^T 1 is (B^T 1) on the free columns; no second copy of B.
-                self._Af = self._Bf = None
+                self._Bf = None
                 pressure_leak = np.asarray(self._B.T@self._pressure_constant).ravel()[self._free]
             else:
                 if not _pressure_prototype:
-                    self._Af = self._A[self._free][:, self._free].tocsc()
+                    Af = self._A[self._free][:, self._free].tocsc()
                 self._Bf = self._B[:, self._free].tocsr()
                 pressure_leak = np.asarray(self._Bf.T@self._pressure_constant).ravel()
             # Relative to the divergence entries themselves (they scale as the
@@ -354,20 +354,24 @@ class PreparedRegionalStokes3D:
             elif not _pressure_prototype:
                 if self._gauge:
                     w = sparse.csc_matrix(self._w[:, None])
-                    self._K = sparse.bmat([[self._Af, self._Bf.T, None],
+                    self._K = sparse.bmat([[Af, self._Bf.T, None],
                                           [self._Bf, None, w], [None, w.T, None]], format='csc')
                 else:
-                    self._K = sparse.bmat([[self._Af, self._Bf.T], [self._Bf, None]], format='csc')
+                    self._K = sparse.bmat([[Af, self._Bf.T], [self._Bf, None]], format='csc')
                 if method == 'direct':
+                    del Af
                     allowance = _lu_allowance(self._K.nnz, self._K.shape[0])
                 else:
-                    allowance = _ilu_allowance(self._Af.nnz, self._Af.shape[0])
+                    allowance = _ilu_allowance(Af.nnz, Af.shape[0])
                 self._retain(allowance, 'regional3d-factor')
                 with _native_lease():
                     _cancel(cancel)
-                    self._factor = (splu(self._K, permc_spec='COLAMD') if method == 'direct'
-                                    else spilu(self._Af, drop_tol=1e-4, fill_factor=float(_ILU_FILL),
-                                               permc_spec='COLAMD'))
+                    if method == 'direct':
+                        self._factor = splu(self._K, permc_spec='COLAMD')
+                    else:
+                        self._factor = spilu(Af, drop_tol=1e-4, fill_factor=float(_ILU_FILL),
+                                             permc_spec='COLAMD')
+                        del Af
                 # Reading L/U builds CSC copies retained by SciPy. Use SuperLU's
                 # stored-entry count for the same realised-factor check instead.
                 if 12*self._factor.nnz+8*(self._factor.shape[0]+1) > allowance:
@@ -1578,7 +1582,7 @@ class PreparedRegionalStokes3D:
         self._closed = True
         if self._mg is not None:
             self._stats['preconditioner_applications'] = self._mg.applications
-        self._factor = self._P = self._K = self._A = self._B = self._Af = self._Bf = None
+        self._factor = self._P = self._K = self._A = self._B = self._Bf = None
         self._pressure_mass = self._Hw = None
         self._mesh = self._latest = self._mode_cache = self._mg = self._shared = None
         self._context = None

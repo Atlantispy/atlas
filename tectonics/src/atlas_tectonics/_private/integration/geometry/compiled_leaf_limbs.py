@@ -1290,10 +1290,6 @@ def pair_to_arr(pair, out):
     return to_rec(pair[0], out[0]) and to_rec(pair[1], out[1])
 
 
-def arr_to_pair(arr):
-    return (from_rec(arr[0]), from_rec(arr[1]))
-
-
 def jet_to_arr(J_vals, out):
     if len(J_vals) != N1:
         return False
@@ -1320,11 +1316,6 @@ def _rec_to_q(r):
     if exp >= 0:
         return Fraction(cc * (10 ** exp))
     return Fraction(cc, 10 ** (-exp))
-
-
-def limb_to_q_pair(pair):
-    """Convert a (2, R) limb interval pair directly to (Fraction, Fraction)."""
-    return (_rec_to_q(pair[0]), _rec_to_q(pair[1]))
 
 
 def _pack_limbs(m, sign, exp, out):
@@ -1487,14 +1478,6 @@ def q_to_limb_point_into(q, out):
     return OK
 
 
-def q_to_limb_point(q, out=None):
-    """Convert rational q to (status, arr) where arr is (2, R) int64."""
-    if out is None:
-        out = np.zeros((2, R), dtype=np.int64)
-    st = q_to_limb_point_into(q, out)
-    return st, out
-
-
 def q_pair_to_limb_into(lo_q, hi_q, out):
     """Convert (lo_q, hi_q) rational pair to (lo(lo_q), hi(hi_q)) in out (2, R)."""
     if type(lo_q) is not Fraction:
@@ -1512,11 +1495,6 @@ def q_pair_to_limb_into(lo_q, hi_q, out):
     if s1 or s2:
         return FALLBACK
     return OK
-
-
-def q_to_limb_jet_into(q, out):
-    out.fill(0)
-    return q_to_limb_point_into(q, out[0])
 
 
 def limb_hi_le_fraction(rec, q):
@@ -1677,269 +1655,6 @@ def is_plain_decimal_jets(J):
     return (type(zero) is tuple and len(zero) == 2
             and type(zero[0]) is Decimal and type(zero[1]) is Decimal
             and not zero[0] and not zero[1])
-
-
-_DEFAULT_WS, _DEFAULT_IWS = work()
-_TMP_A = np.zeros((N1, 2, R), dtype=np.int64)
-_TMP_B = np.zeros((N1, 2, R), dtype=np.int64)
-_TMP_OUT = np.zeros((N1, 2, R), dtype=np.int64)
-_PAIR_A = np.zeros((2, R), dtype=np.int64)
-_PAIR_B = np.zeros((2, R), dtype=np.int64)
-_PAIR_OUT = np.zeros((2, R), dtype=np.int64)
-
-
-def _check_dec_pair(pair):
-    return (type(pair) is tuple and len(pair) == 2
-            and type(pair[0]) is Decimal and type(pair[1]) is Decimal)
-
-
-def dec_mul(I, a, b, *, ws=_DEFAULT_WS):
-    if (is_plain_decimal_intervals(I) and _check_dec_pair(a) and _check_dec_pair(b)
-            and pair_to_arr(a, _PAIR_A) and pair_to_arr(b, _PAIR_B)):
-        st = mul_interval(_PAIR_A, _PAIR_B, _PAIR_OUT, ws)
-        if st == OK:
-            return arr_to_pair(_PAIR_OUT)
-    return I.mul(a, b)
-
-
-def dec_add(I, a, b, *, ws=_DEFAULT_WS):
-    if (is_plain_decimal_intervals(I) and _check_dec_pair(a) and _check_dec_pair(b)
-            and pair_to_arr(a, _PAIR_A) and pair_to_arr(b, _PAIR_B)):
-        st = add_interval(_PAIR_A, _PAIR_B, _PAIR_OUT, ws)
-        if st == OK:
-            return arr_to_pair(_PAIR_OUT)
-    return I.add(a, b)
-
-
-def dec_neg(I, a):
-    if is_plain_decimal_intervals(I) and _check_dec_pair(a) and pair_to_arr(a, _PAIR_A):
-        neg_interval(_PAIR_A, _PAIR_OUT)
-        return arr_to_pair(_PAIR_OUT)
-    return I.neg(a)
-
-
-def dec_sub(I, a, b, *, ws=_DEFAULT_WS):
-    if (is_plain_decimal_intervals(I) and _check_dec_pair(a) and _check_dec_pair(b)
-            and pair_to_arr(a, _PAIR_A) and pair_to_arr(b, _PAIR_B)):
-        st = sub_interval(_PAIR_A, _PAIR_B, _PAIR_OUT, ws)
-        if st == OK:
-            return arr_to_pair(_PAIR_OUT)
-    return I.sub(a, b)
-
-
-def dec_div(I, a, b, *, ws=_DEFAULT_WS):
-    if (is_plain_decimal_intervals(I) and _check_dec_pair(a) and _check_dec_pair(b)
-            and pair_to_arr(a, _PAIR_A) and pair_to_arr(b, _PAIR_B)):
-        st = div_interval(_PAIR_A, _PAIR_B, _PAIR_OUT, ws)
-        if st == OK:
-            return arr_to_pair(_PAIR_OUT)
-        if st == BRANCH:
-            raise I.branch_error()
-    return I.div(a, b)
-
-
-def dec_sqrt(I, a):
-    if is_plain_decimal_intervals(I) and _check_dec_pair(a):
-        if a[0] <= 0:
-            raise I.branch_error()
-        return I.sqrt(a)
-    return I.sqrt(a)
-
-
-def dec_jet_mul(J, a, b, *, ws=_DEFAULT_WS, iws=_DEFAULT_IWS):
-    if (is_plain_decimal_jets(J) and type(a) is tuple and type(b) is tuple
-            and jet_to_arr(a, _TMP_A) and jet_to_arr(b, _TMP_B)):
-        st = jet_mul(_TMP_A, _TMP_B, _TMP_OUT, ws, iws)
-        if st == OK:
-            return arr_to_jet(_TMP_OUT)
-    return J.mul(a, b)
-
-
-def dec_jet_div(J, a, b, *, ws=_DEFAULT_WS, iws=_DEFAULT_IWS):
-    if (is_plain_decimal_jets(J) and type(a) is tuple and type(b) is tuple
-            and jet_to_arr(a, _TMP_A) and jet_to_arr(b, _TMP_B)):
-        st = jet_div(_TMP_A, _TMP_B, _TMP_OUT, ws, iws)
-        if st == OK:
-            return arr_to_jet(_TMP_OUT)
-        if st == BRANCH:
-            raise J.I.branch_error()
-    return J.div(a, b)
-
-
-def dec_jet_add(J, a, b, *, ws=_DEFAULT_WS):
-    if (is_plain_decimal_jets(J) and type(a) is tuple and type(b) is tuple
-            and jet_to_arr(a, _TMP_A) and jet_to_arr(b, _TMP_B)):
-        st = jet_add(_TMP_A, _TMP_B, _TMP_OUT, ws)
-        if st == OK:
-            return arr_to_jet(_TMP_OUT)
-    return J.add(a, b)
-
-
-def dec_jet_neg(J, a):
-    if is_plain_decimal_jets(J) and type(a) is tuple and jet_to_arr(a, _TMP_A):
-        jet_neg(_TMP_A, _TMP_OUT)
-        return arr_to_jet(_TMP_OUT)
-    return J.neg(a)
-
-
-def dec_jet_sub(J, a, b, *, ws=_DEFAULT_WS):
-    if (is_plain_decimal_jets(J) and type(a) is tuple and type(b) is tuple
-            and jet_to_arr(a, _TMP_A) and jet_to_arr(b, _TMP_B)):
-        st = jet_sub(_TMP_A, _TMP_B, _TMP_OUT, ws)
-        if st == OK:
-            return arr_to_jet(_TMP_OUT)
-    return J.sub(a, b)
-
-
-def dec_jet_scale(J, a, q, *, ws=_DEFAULT_WS):
-    if is_plain_decimal_jets(J) and type(a) is tuple and jet_to_arr(a, _TMP_A):
-        if not q:
-            return J.z
-        if q == 1:
-            return a
-        st = q_to_limb_point_into(q, _PAIR_B)
-        if st == OK:
-            st2 = jet_scale_pair(_TMP_A, _PAIR_B, _TMP_OUT, ws)
-            if st2 == OK:
-                return arr_to_jet(_TMP_OUT)
-    return J.scale(a, q)
-
-
-def dec_jet_sqrt(J, a, *, ws=_DEFAULT_WS, iws=_DEFAULT_IWS):
-    if is_plain_decimal_jets(J) and type(a) is tuple and jet_to_arr(a, _TMP_A):
-        st = jet_sqrt(_TMP_A, _TMP_OUT, ws, iws)
-        if st == OK:
-            return arr_to_jet(_TMP_OUT)
-        if st == BRANCH:
-            raise J.I.branch_error()
-    if a == J.z:
-        return J.z
-    coeffs = [J.I.sqrt(a[0])]
-    denom = J.I.mul(J.I.point(2), coeffs[0])
-    for k in range(1, N1):
-        tail = J.zero
-        for i in range(1, k):
-            tail = J.I.add(tail, J.I.mul(coeffs[i], coeffs[k - i]))
-        coeffs.append(J.I.div(J.I.sub(a[k], tail), denom))
-    return tuple(coeffs)
-
-
-def dec_rotated_jets(J, posed, omega, *, ws=_DEFAULT_WS):
-    if is_plain_decimal_jets(J):
-        st, cols = rotated_limb_jets(posed, omega, ws=ws)
-        if st == OK:
-            return tuple(arr_to_jet(c) for c in cols)
-    I = J.I
-    point, mul_i, sub_i = I.point, I.mul, I.sub
-    columns = [[(point(lo)[0], point(hi)[1])] for lo, hi in posed]
-    rates = (point(omega[0]), point(omega[1]), point(omega[2]))
-    for k in range(1, N1):
-        previous = [c[-1] for c in columns]
-        inverse = point(Fraction(1, k))
-        for j in range(3):
-            derivative = sub_i(mul_i(rates[(j + 1) % 3], previous[(j + 2) % 3]),
-                               mul_i(rates[(j + 2) % 3], previous[(j + 1) % 3]))
-            columns[j].append(mul_i(derivative, inverse))
-    return tuple(tuple(col) for col in columns)
-
-
-# ---- limb-native delegation helpers (operate on (13, 2, R) arrays directly) ----
-
-def limb_jet_mul(a_arr, b_arr, out_arr, ws, iws, J):
-    st = jet_mul(a_arr, b_arr, out_arr, ws, iws)
-    if st == OK:
-        return out_arr
-    res = J.mul(arr_to_jet(a_arr), arr_to_jet(b_arr))
-    assert jet_to_arr(res, out_arr)
-    return out_arr
-
-
-def limb_jet_div(a_arr, b_arr, out_arr, ws, iws, J):
-    st = jet_div(a_arr, b_arr, out_arr, ws, iws)
-    if st == OK:
-        return out_arr
-    if st == BRANCH:
-        raise J.I.branch_error()
-    res = J.div(arr_to_jet(a_arr), arr_to_jet(b_arr))
-    assert jet_to_arr(res, out_arr)
-    return out_arr
-
-
-def limb_jet_add(a_arr, b_arr, out_arr, ws, J):
-    st = jet_add(a_arr, b_arr, out_arr, ws)
-    if st == OK:
-        return out_arr
-    res = J.add(arr_to_jet(a_arr), arr_to_jet(b_arr))
-    assert jet_to_arr(res, out_arr)
-    return out_arr
-
-
-def limb_jet_sub(a_arr, b_arr, out_arr, ws, J):
-    st = jet_sub(a_arr, b_arr, out_arr, ws)
-    if st == OK:
-        return out_arr
-    res = J.sub(arr_to_jet(a_arr), arr_to_jet(b_arr))
-    assert jet_to_arr(res, out_arr)
-    return out_arr
-
-
-def limb_jet_neg(a_arr, out_arr):
-    jet_neg(a_arr, out_arr)
-    return out_arr
-
-
-def limb_jet_scale(a_arr, q, out_arr, ws, J):
-    if not q:
-        _zero_jet(out_arr)
-        return out_arr
-    if q == 1:
-        _copy_jet(out_arr, a_arr)
-        return out_arr
-    st = q_to_limb_point_into(q, _PAIR_B)
-    if st == OK:
-        st2 = jet_scale_pair(a_arr, _PAIR_B, out_arr, ws)
-        if st2 == OK:
-            return out_arr
-    res = J.scale(arr_to_jet(a_arr), q)
-    assert jet_to_arr(res, out_arr)
-    return out_arr
-
-
-def limb_jet_sqrt(a_arr, out_arr, ws, iws, J):
-    st = jet_sqrt(a_arr, out_arr, ws, iws)
-    if st == OK:
-        return out_arr
-    if st == BRANCH:
-        raise J.I.branch_error()
-    res = dec_jet_sqrt(J, arr_to_jet(a_arr), ws=ws, iws=iws)
-    assert jet_to_arr(res, out_arr)
-    return out_arr
-
-
-def limb_rotated_jets(posed, omega, J, ws=None):
-    """Return 3 owning (13, 2, R) ndarrays matching T._rotated, delegating on OVERFLOW/FALLBACK."""
-    if ws is None:
-        ws = _DEFAULT_WS
-    st, cols = rotated_limb_jets(posed, omega, ws=ws)
-    if st == OK:
-        return cols
-    I = J.I
-    point, mul_i, sub_i = I.point, I.mul, I.sub
-    columns = [[(point(lo)[0], point(hi)[1])] for lo, hi in posed]
-    rates = (point(omega[0]), point(omega[1]), point(omega[2]))
-    for k in range(1, N1):
-        previous = [c[-1] for c in columns]
-        inverse = point(Fraction(1, k))
-        for j in range(3):
-            derivative = sub_i(mul_i(rates[(j + 1) % 3], previous[(j + 2) % 3]),
-                               mul_i(rates[(j + 2) % 3], previous[(j + 1) % 3]))
-            columns[j].append(mul_i(derivative, inverse))
-    out = []
-    for col in columns:
-        arr = np.zeros((N1, 2, R), dtype=np.int64)
-        assert jet_to_arr(tuple(col), arr)
-        out.append(arr)
-    return tuple(out)
 
 
 _ALL_NJITS = (

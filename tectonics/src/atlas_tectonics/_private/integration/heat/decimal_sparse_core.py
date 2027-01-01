@@ -179,8 +179,9 @@ def solve_rounded(system, old, capacity, dt, source, boundary, target, *,
         raise RuntimeError('This private resource route requires the selected GMP backend')
     from atlas_tectonics._private.integration.heat import sparse_resources as resources
     n = system.cells
-    # Worst structural support avoids an uncharged speculative matrix/set.
-    plan = resources.sparse_lu_envelope(n, n*n, binary64_vectors=6, other_live_bytes=other)
+    # Each row can add at most its diagonal to the exact support.
+    nnz_bound = min(n * n, system.exact_operator_nnz + n)
+    plan = resources.sparse_lu_envelope(n, nnz_bound, binary64_vectors=6, other_live_bytes=other)
     workspace = resources.R.OwnedWorkspace(budget, plan.total_bytes,
                                          category='heat-sparse-decimal-private', cancelled=cancel)
     workspace.__enter__()

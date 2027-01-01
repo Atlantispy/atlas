@@ -5,6 +5,8 @@ capacity vector and time step. A new load never changes its factors.
 """
 from contextlib import ExitStack, contextmanager
 import math
+import os
+from pathlib import Path
 from tempfile import TemporaryFile
 from types import SimpleNamespace as NS
 
@@ -18,6 +20,7 @@ from scipy.sparse.linalg import LinearOperator, gmres, splu
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution.budgets import _ResizableLease, _workspace
 from atlas_shared.execution.temp_arrays import BoundedMappedArray, effective_threshold, real_room_bytes
+from atlas_tectonics._private import numba_cache as _NUMBA_CACHE
 from atlas_tectonics.regional.multigrid3d import _native_factor_bytes
 from . import geometry_inventory, hho_k2_closure as closure
 from .hho_k2_closure import Refused, _Table, _ro
@@ -669,219 +672,274 @@ def prod(a,u):
     return (*exact_terms(a,u[:,0]),*exact_terms(a,u[:,1]))
 
 
-def _compile_action():
-    import numba
-    from numba import njit, types
-
-    if numba.config.DISABLE_JIT:
-        return None
-
-    # Keep non-overlapping partial sums, smallest first. A negative count
-    # returns the whole operation to NumPy and math.fsum, including exceptions.
-    @njit(fastmath=False, cache=False)
-    def _fsum_add(partials, n, x):
-        if x == 0.:
-            return n
-        i = 0
-        for j in range(n):
-            y = partials[j]
-            if abs(x) < abs(y):
-                x, y = y, x
-            hi = x + y
-            lo = y - (hi - x)
-            if lo != 0.:
-                if i == len(partials):
-                    return -1
-                partials[i] = lo
-                i += 1
-            x = hi
-        if x != 0.:
-            if not math.isfinite(x) or i == len(partials):
+# Keep non-overlapping partial sums, smallest first. A negative count
+# returns the whole operation to NumPy and math.fsum, including exceptions.
+def _nb_fsum_add(partials, n, x):
+    if x == 0.:
+        return n
+    i = 0
+    for j in range(n):
+        y = partials[j]
+        if abs(x) < abs(y):
+            x, y = y, x
+        hi = x + y
+        lo = y - (hi - x)
+        if lo != 0.:
+            if i == len(partials):
                 return -1
-            partials[i] = x
+            partials[i] = lo
             i += 1
-        return i
+        x = hi
+    if x != 0.:
+        if not math.isfinite(x) or i == len(partials):
+            return -1
+        partials[i] = x
+        i += 1
+    return i
 
-    @njit(fastmath=False, cache=False)
-    def _fsum_round(partials, n):
-        # Snapshot without consuming the expansion. As in CPython math.fsum,
-        # a smaller partial of the same sign can move a sum past a tie.
-        if n == 0:
-            return 0.
-        hi = partials[n-1]
-        for j in range(n-2, -1, -1):
-            y = partials[j]
-            x = hi + y
-            lo = y - (x - hi)
-            hi = x
-            if lo != 0.:
-                if j > 0 and ((lo > 0. and partials[j-1] > 0.) or
-                              (lo < 0. and partials[j-1] < 0.)):
-                    y = 2. * lo
-                    x = hi + y
-                    if x - hi == y:
-                        hi = x
-                break
-        return hi
 
-    @njit(fastmath=False, cache=False)
-    def _tail(kh, kl, uh, ul, product):
-        return ((kh*uh - product) + kh*ul + kl*uh) + kl*ul
+def _nb_fsum_round(partials, n):
+    # Snapshot without consuming the expansion. As in CPython math.fsum,
+    # a smaller partial of the same sign can move a sum past a tie.
+    if n == 0:
+        return 0.
+    hi = partials[n-1]
+    for j in range(n-2, -1, -1):
+        y = partials[j]
+        x = hi + y
+        lo = y - (x - hi)
+        hi = x
+        if lo != 0.:
+            if j > 0 and ((lo > 0. and partials[j-1] > 0.) or
+                          (lo < 0. and partials[j-1] < 0.)):
+                y = 2. * lo
+                x = hi + y
+                if x - hi == y:
+                    hi = x
+            break
+    return hi
 
-    @njit(fastmath=False, cache=False)
-    def _fold(x, n, err):
-        # Pairwise two_sum leaves at most four values in x and each rounding error in err. Returns both counts.
-        m = 0
-        while n > 4:
-            half = n >> 1
-            a, b, e = x[:half], x[n-half:n], err[m:m+half]
-            for j in range(half):
-                hi = a[j] + b[j]
-                v = hi - a[j]
-                e[j] = (a[j] - (hi - v)) + (b[j] - v)
-                a[j] = hi
-            m += half
-            n -= half
-        return n, m
 
-    @njit(fastmath=False, cache=False)
-    def _words(partials, n, shift, spare):
-        spare[:n] = partials[:n]
-        n = _fsum_add(spare, n, shift)
-        if n < 0:
-            return False, 0., 0.
-        h = _fsum_round(spare, n)
-        n = _fsum_add(spare, n, -h)
-        return n >= 0, h, _fsum_round(spare, n)
+def _nb_tail(kh, kl, uh, ul, product):
+    return ((kh*uh - product) + kh*ul + kl*uh) + kl*ul
 
-    @njit(fastmath=False, cache=False)
-    def _row(row, split, work, partials, spare):
-        # The two words of the row's exact sum. Each _fold leaves errors about 2**-53 as large. Stop when none are left,
-        # or when twice their total size cannot change either word. Rounding is monotonic, so equal words at both ends
-        # of that bound are the answer.
-        width = len(row)
-        x, err = work[0], work[1]
-        for word in range(2):
-            value, high, low = split[3*word], split[3*word+1], split[3*word+2]
-            p, tail = x[2*word*width:(2*word+1)*width], x[(2*word+1)*width:(2*word+2)*width]
-            for j in range(width):
-                k = row[j]
-                a = SPLIT * k
-                kh = a - (a - k)
-                product = k * value[j]
-                p[j] = product
-                tail[j] = _tail(kh, k - kh, high[j], low[j], product)
-        n, size, level = 0, 4*width, 0
-        while True:
-            kept, size = _fold(x, size, err)
-            for j in range(kept):
-                n = _fsum_add(partials, n, x[j])
-                if n < 0:
-                    return False, 0., 0.
-            x, err = err, x
-            level += 1
-            if size == 0:
-                return _words(partials, n, 0., spare)
-            if level < 3:    # still too large to settle the second word
-                continue
-            for j in range(size):
-                err[j] = abs(x[j])
-            m = size
-            while m > 1:
-                half = m >> 1
-                a, b = err[:half], err[m-half:m]
-                for j in range(half):
-                    a[j] += b[j]
-                m -= half
-            bound = 2. * err[0]
-            words = _words(partials, n, bound, spare)
-            if words == _words(partials, n, -bound, spare):
-                return words
 
-    @njit(nogil=True, fastmath=False, cache=False)
-    def _apply(K, u, out):
-        rows, width = K.shape
-        split = np.empty((6, width))    # value, high and low part of each word
-        large = 0    # operands above 2**480 could overflow and go back to NumPy
+def _nb_fold(x, n, err):
+    # Pairwise two_sum leaves at most four values in x and each rounding error in err. Returns both counts.
+    m = 0
+    while n > 4:
+        half = n >> 1
+        a, b, e = x[:half], x[n-half:n], err[m:m+half]
+        for j in range(half):
+            hi = a[j] + b[j]
+            v = hi - a[j]
+            e[j] = (a[j] - (hi - v)) + (b[j] - v)
+            a[j] = hi
+        m += half
+        n -= half
+    return n, m
+
+
+def _nb_words(partials, n, shift, spare):
+    spare[:n] = partials[:n]
+    n = _nb_fsum_add(spare, n, shift)
+    if n < 0:
+        return False, 0., 0.
+    h = _nb_fsum_round(spare, n)
+    n = _nb_fsum_add(spare, n, -h)
+    return n >= 0, h, _nb_fsum_round(spare, n)
+
+
+def _nb_row(row, split, work, partials, spare):
+    # The two words of the row's exact sum. Each _nb_fold leaves errors about 2**-53 as large. Stop when none are left,
+    # or when twice their total size cannot change either word. Rounding is monotonic, so equal words at both ends
+    # of that bound are the answer.
+    width = len(row)
+    x, err = work[0], work[1]
+    for word in range(2):
+        value, high, low = split[3*word], split[3*word+1], split[3*word+2]
+        p, tail = x[2*word*width:(2*word+1)*width], x[(2*word+1)*width:(2*word+2)*width]
         for j in range(width):
-            for word in range(2):
-                value = u[j, word]
-                c = SPLIT * value
-                high = c - (c - value)
-                split[3*word, j] = value
-                split[3*word+1, j] = high
-                split[3*word+2, j] = value - high
-                large |= not abs(value) <= 2.**480
-        partials, spare = np.empty(128), np.empty(128)
-        work = np.empty((2, 4*width))
-        for i in range(rows):
-            row = K[i]
-            for j in range(width):
-                large |= not abs(row[j]) <= 2.**480
-            if large:
+            k = row[j]
+            a = SPLIT * k
+            kh = a - (a - k)
+            product = k * value[j]
+            p[j] = product
+            tail[j] = _nb_tail(kh, k - kh, high[j], low[j], product)
+    n, size, level = 0, 4*width, 0
+    while True:
+        kept, size = _nb_fold(x, size, err)
+        for j in range(kept):
+            n = _nb_fsum_add(partials, n, x[j])
+            if n < 0:
+                return False, 0., 0.
+        x, err = err, x
+        level += 1
+        if size == 0:
+            return _nb_words(partials, n, 0., spare)
+        if level < 3:    # still too large to settle the second word
+            continue
+        for j in range(size):
+            err[j] = abs(x[j])
+        m = size
+        while m > 1:
+            half = m >> 1
+            a, b = err[:half], err[m-half:m]
+            for j in range(half):
+                a[j] += b[j]
+            m -= half
+        bound = 2. * err[0]
+        words = _nb_words(partials, n, bound, spare)
+        if words == _nb_words(partials, n, -bound, spare):
+            return words
+
+
+def _nb_apply(K, u, out):
+    rows, width = K.shape
+    split = np.empty((6, width))    # value, high and low part of each word
+    large = 0    # operands above 2**480 could overflow and go back to NumPy
+    for j in range(width):
+        for word in range(2):
+            value = u[j, word]
+            c = SPLIT * value
+            high = c - (c - value)
+            split[3*word, j] = value
+            split[3*word+1, j] = high
+            split[3*word+2, j] = value - high
+            large |= not abs(value) <= 2.**480
+    partials, spare = np.empty(128), np.empty(128)
+    work = np.empty((2, 4*width))
+    for i in range(rows):
+        row = K[i]
+        for j in range(width):
+            large |= not abs(row[j]) <= 2.**480
+        if large:
+            return 1
+        done, out[i, 0], out[i, 1] = _nb_row(row, split, work, partials, spare)
+        if not done:
+            return 1
+    return large
+
+
+def _nb_schur_fragment(lo, indptr, indices, data, ax, den, partial, stamp):
+    # Logical 512-column sums survive arbitrary physical window cuts.
+    for j in range(len(indptr)-1):
+        chunk = np.int32((lo+j) >> 9)
+        xj = ax[lo+j]
+        for p in range(indptr[j], indptr[j + 1]):
+            i = indices[p]
+            term = math.fabs(data[p]) * xj
+            if not math.isfinite(term):
                 return 1
-            done, out[i, 0], out[i, 1] = _row(row, split, work, partials, spare)
-            if not done:
-                return 1
-        return large
-
-    source = types.Array(types.float64, 2, 'C', readonly=True)
-    _apply.compile((source, source, types.float64[:, ::1]))
-    _apply.disable_compile()
-    return _apply
-
-
-def _compile_schur_acc():
-    import numba
-    from numba import njit, types
-
-    if numba.config.DISABLE_JIT:
-        return None
-
-    @njit(nogil=True, fastmath=False, cache=False)
-    def fragment(lo, indptr, indices, data, ax, den, partial, stamp):
-        # Logical 512-column sums survive arbitrary physical window cuts.
-        for j in range(len(indptr)-1):
-            chunk = np.int32((lo+j) >> 9)
-            xj = ax[lo+j]
-            for p in range(indptr[j], indptr[j + 1]):
-                i = indices[p]
-                term = math.fabs(data[p]) * xj
+            if stamp[i] == chunk:
+                term = partial[i] + term
                 if not math.isfinite(term):
                     return 1
-                if stamp[i] == chunk:
-                    term = partial[i] + term
-                    if not math.isfinite(term):
+            else:
+                if stamp[i] >= 0:
+                    total = den[i] + partial[i]
+                    if not math.isfinite(total):
                         return 1
-                else:
-                    if stamp[i] >= 0:
-                        total = den[i] + partial[i]
-                        if not math.isfinite(total):
-                            return 1
-                        den[i] = total
-                    stamp[i] = chunk
-                partial[i] = term
-        return 0
+                    den[i] = total
+                stamp[i] = chunk
+            partial[i] = term
+    return 0
 
-    @njit(nogil=True, fastmath=False, cache=False)
-    def finalize(den,partial,stamp):
-        for i in range(len(den)):
-            if stamp[i] >= 0:
-                total = den[i] + partial[i]
-                if not math.isfinite(total):
+
+def _nb_schur_finalize(den,partial,stamp):
+    for i in range(len(den)):
+        if stamp[i] >= 0:
+            total = den[i] + partial[i]
+            if not math.isfinite(total):
+                return 1
+            den[i] = total
+    return 0
+
+
+def _nb_precond_restrict(j0, j1, faces, dof_ptr, offsets, p_ptr, P_data, v, q):
+    for j in range(j0, j1):
+        first = dof_ptr[j]//6
+        k0 = offsets[j]
+        k = offsets[j+1]-k0
+        row = p_ptr[j]
+        for col in range(k):
+            q[k0+col] = 0.0
+        for step in range(dof_ptr[j+1]//6-first):
+            base = 6*np.int64(faces[first+step])
+            for t in range(6):
+                x = v[base+t]
+                for col in range(k):
+                    q[k0+col] += P_data[row+col]*x
+                row += k
+
+
+def _nb_precond_prolong(j0, j1, faces, dof_ptr, sq_ptr, offsets, p_ptr, lu_data, piv_data, P_data, v, c, z, work):
+    for j in range(j0, j1):
+        d0 = dof_ptr[j]
+        n = dof_ptr[j+1]-d0
+        first = d0//6
+        for step in range(n//6):
+            base = 6*np.int64(faces[first+step])
+            for t in range(6):
+                work[6*step+t] = v[base+t]
+        # LAPACK getrs: row interchanges, unit lower solve, upper solve, on the column-major factor.
+        for i in range(n):
+            other = piv_data[d0+i]
+            work[i], work[other] = work[other], work[i]
+        s0 = sq_ptr[j]
+        for col in range(n):
+            x = work[col]
+            at = s0+col*n
+            for r in range(col+1, n):
+                work[r] -= lu_data[at+r]*x
+        for col in range(n-1, -1, -1):
+            at = s0+col*n
+            x = work[col]/lu_data[at+col]
+            work[col] = x
+            for r in range(col):
+                work[r] -= lu_data[at+r]*x
+        k0 = offsets[j]
+        k = offsets[j+1]-k0
+        row = p_ptr[j]
+        for step in range(n//6):
+            base = 6*np.int64(faces[first+step])
+            for t in range(6):
+                coarse = 0.0
+                for col in range(k):
+                    coarse += P_data[row+col]*c[k0+col]
+                row += k
+                value = work[6*step+t]+coarse
+                if not math.isfinite(value):
                     return 1
-                den[i] = total
-        return 0
+                z[base+t] = value
+    return 0
 
+
+_PRECONDITION_CHUNK = 512
+_CACHE_SCHEMA = 'atlas.hho-k2-solver-cache.v1'
+_CACHE_SOURCES = (__file__,)
+_PLAIN_HELPERS = (_nb_fsum_add, _nb_fsum_round, _nb_tail, _nb_fold, _nb_words, _nb_row)
+_PLAIN_ENTRYPOINTS = (_nb_apply, _nb_schur_fragment, _nb_schur_finalize,
+                      _nb_precond_restrict, _nb_precond_prolong)
+
+
+def _compile_action(apply):
+    from numba import types
+    source = types.Array(types.float64, 2, 'C', readonly=True)
+    apply.compile((source, source, types.float64[:, ::1]))
+
+
+def _compile_schur(fragment, finalize):
+    from numba import types
     values = types.Array(types.float64, 1, 'C', readonly=True)
     for width in (types.int32, types.int64):
         offsets = types.Array(width, 1, 'C', readonly=True)
         fragment.compile((types.int64, offsets, offsets, values, values, types.float64[::1],
                           types.float64[::1], types.int32[::1]))
-    fragment.disable_compile()
     finalize.compile((types.float64[::1],types.float64[::1],types.int32[::1]))
-    finalize.disable_compile()
 
+
+def _accumulator(fragment, finalize):
     def accumulate(S, ax, den):
         partial = np.empty(len(ax),np.float64)
         stamp = np.full(len(ax),-1,np.int32)
@@ -897,78 +955,8 @@ def _compile_schur_acc():
     return accumulate
 
 
-_compiled_action, _ACTION_ROUTE = L2._compile_route(_compile_action)
-_compiled_schur_acc, _SCHUR_ROUTE = L2._compile_route(_compile_schur_acc)
-_PRECONDITION_CHUNK = 512
-
-
-def _compile_precondition():
-    """Both per-pair passes of the Krylov preconditioner over the block tables _factors built."""
-    import numba
-    from numba import njit, types
-
-    if numba.config.DISABLE_JIT:
-        return None
-
-    @njit(nogil=True, fastmath=False, cache=False)
-    def restrict(j0, j1, faces, dof_ptr, offsets, p_ptr, P_data, v, q):
-        for j in range(j0, j1):
-            first = dof_ptr[j]//6
-            k0 = offsets[j]
-            k = offsets[j+1]-k0
-            row = p_ptr[j]
-            for col in range(k):
-                q[k0+col] = 0.0
-            for step in range(dof_ptr[j+1]//6-first):
-                base = 6*np.int64(faces[first+step])
-                for t in range(6):
-                    x = v[base+t]
-                    for col in range(k):
-                        q[k0+col] += P_data[row+col]*x
-                    row += k
-
-    @njit(nogil=True, fastmath=False, cache=False)
-    def prolong(j0, j1, faces, dof_ptr, sq_ptr, offsets, p_ptr, lu_data, piv_data, P_data, v, c, z, work):
-        for j in range(j0, j1):
-            d0 = dof_ptr[j]
-            n = dof_ptr[j+1]-d0
-            first = d0//6
-            for step in range(n//6):
-                base = 6*np.int64(faces[first+step])
-                for t in range(6):
-                    work[6*step+t] = v[base+t]
-            # LAPACK getrs: row interchanges, unit lower solve, upper solve, on the column-major factor.
-            for i in range(n):
-                other = piv_data[d0+i]
-                work[i], work[other] = work[other], work[i]
-            s0 = sq_ptr[j]
-            for col in range(n):
-                x = work[col]
-                at = s0+col*n
-                for r in range(col+1, n):
-                    work[r] -= lu_data[at+r]*x
-            for col in range(n-1, -1, -1):
-                at = s0+col*n
-                x = work[col]/lu_data[at+col]
-                work[col] = x
-                for r in range(col):
-                    work[r] -= lu_data[at+r]*x
-            k0 = offsets[j]
-            k = offsets[j+1]-k0
-            row = p_ptr[j]
-            for step in range(n//6):
-                base = 6*np.int64(faces[first+step])
-                for t in range(6):
-                    coarse = 0.0
-                    for col in range(k):
-                        coarse += P_data[row+col]*c[k0+col]
-                    row += k
-                    value = work[6*step+t]+coarse
-                    if not math.isfinite(value):
-                        return 1
-                    z[base+t] = value
-        return 0
-
+def _compile_precondition(restrict, prolong):
+    from numba import types
     reals = types.Array(types.float64, 1, 'C', readonly=True)
     wide = types.Array(types.int64, 1, 'C', readonly=True)
     pivots = types.Array(types.int32, 1, 'C', readonly=True)
@@ -977,27 +965,96 @@ def _compile_precondition():
         restrict.compile((types.int64, types.int64, faces, wide, wide, wide, reals, reals, types.float64[::1]))
         prolong.compile((types.int64, types.int64, faces, wide, wide, wide, wide, reals, pivots, reals, reals, reals,
                          types.float64[::1], types.float64[::1]))
-    restrict.disable_compile()
-    prolong.disable_compile()
-    return restrict, prolong
 
 
-_compiled_precondition, _PRECONDITION_ROUTE = L2._compile_route(_compile_precondition)
+def _dispatchers(functions, *, helpers=False):
+    from numba import njit
+    compiled = tuple(njit(nogil=not helpers, fastmath=False, cache=False)(fn) for fn in functions)
+    if helpers:
+        # The action and its nested calls resolve these names at compilation.
+        globals().update((fn.__name__, dispatcher) for fn, dispatcher in zip(functions, compiled, strict=True))
+    return compiled
 
 
-def action_build_info():
-    """Inspect the selected implementation only on diagnostic request."""
-    if _compiled_action is None:
-        return dict(route=_ACTION_ROUTE, schur_route=_SCHUR_ROUTE)
-    import hashlib
-    import llvmlite
-    import numba
-    sig, = _compiled_action.signatures
-    asm = _compiled_action.inspect_asm(sig)
-    return dict(route=_ACTION_ROUTE, schur_route=_SCHUR_ROUTE,
-                numba=numba.__version__, llvmlite=llvmlite.__version__,
-                fastmath=False, nogil=True, disk_jit_cache=False, signature=str(sig),
-                compiled_assembly_sha256=hashlib.sha256(asm.encode()).hexdigest())
+def _raise_fatal(error):
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, (L2.CancelledError, L2.MemoryLimitError, MemoryError, Refused)):
+            raise error
+        seen.add(id(error))
+        error = error.__cause__ if error.__cause__ is not None else error.__context__
+
+
+def _disk_kernels(cache_root):
+    root = (Path(cache_root) if cache_root is not None else
+            _NUMBA_CACHE.default_cache_root('hho-k2-solver-cache'))
+    key, meta = _NUMBA_CACHE.cache_provenance(schema=_CACHE_SCHEMA, source_paths=_CACHE_SOURCES)
+    helpers = _dispatchers(_PLAIN_HELPERS, helpers=True)
+    kernels = _dispatchers(_PLAIN_ENTRYPOINTS)
+    action_fn, fragment, finalize, restrict, prolong = kernels
+
+    def compile_all():
+        _compile_action(action_fn)
+        _compile_schur(fragment, finalize)
+        _compile_precondition(restrict, prolong)
+
+    route = _NUMBA_CACHE.populate_cached_route(
+        root, cache_key=key, meta=meta, dispatchers=helpers+kernels, entrypoints=kernels,
+        compile_entrypoints=compile_all, label='hho_k2_solver', staging_prefix='hho-k2-solver')
+    return (action_fn, route), (_accumulator(fragment, finalize), route), ((restrict, prolong), route)
+
+
+def _memory_group(functions, compile_group):
+    def build():
+        try:
+            if compile_group is _compile_action:
+                _dispatchers(_PLAIN_HELPERS, helpers=True)
+            kernels = _dispatchers(functions)
+            compile_group(*kernels)
+            for kernel in kernels:
+                kernel.disable_compile()
+            if compile_group is _compile_action:
+                return kernels[0]
+            if compile_group is _compile_schur:
+                return _accumulator(*kernels)
+            return kernels
+        except Exception as error:
+            _raise_fatal(error)
+            raise
+
+    return L2._compile_route(build)
+
+
+def _init_compiled_kernels(cache_root=None):
+    try:
+        import numba
+    except Exception as error:
+        _raise_fatal(error)
+    else:
+        with _NUMBA_CACHE.CACHE_LOCK:
+            if numba.config.DISABLE_JIT:
+                return ((None, 'reference:disabled'),) * 3
+            saved_env = os.environ.get('NUMBA_CACHE_DIR')
+            saved_cfg = numba.config.CACHE_DIR
+            try:
+                return _disk_kernels(cache_root)
+            except Exception as error:
+                _raise_fatal(error)
+            finally:
+                if saved_env is None:
+                    os.environ.pop('NUMBA_CACHE_DIR', None)
+                else:
+                    os.environ['NUMBA_CACHE_DIR'] = saved_env
+                numba.config.CACHE_DIR = saved_cfg
+
+    # A bad generation must not take down unrelated in-memory kernels.
+    return (_memory_group(_PLAIN_ENTRYPOINTS[:1], _compile_action),
+            _memory_group(_PLAIN_ENTRYPOINTS[1:3], _compile_schur),
+            _memory_group(_PLAIN_ENTRYPOINTS[3:], _compile_precondition))
+
+
+((_compiled_action, _ACTION_ROUTE), (_compiled_schur_acc, _SCHUR_ROUTE),
+ (_compiled_precondition, _PRECONDITION_ROUTE)) = _init_compiled_kernels()
 
 
 def _action_operand(a):

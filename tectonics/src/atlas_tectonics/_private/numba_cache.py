@@ -106,14 +106,28 @@ def _numba_config() -> Any:
 
 
 def rebind_cache_dir(dispatchers: Sequence[Any], cache_dir: str | os.PathLike[str]) -> str:
-    """Bind ``NUMBA_CACHE_DIR`` and re-attach caching locators under ``CACHE_LOCK``."""
+    """Bind only the requested locator, even when Numba cannot write there."""
     cfg = _numba_config()
     target = os.fspath(cache_dir)
     with CACHE_LOCK:
-        os.environ['NUMBA_CACHE_DIR'] = target
-        cfg.CACHE_DIR = target
-        for fn in dispatchers:
-            fn.enable_caching()
+        saved_env = os.environ.get('NUMBA_CACHE_DIR')
+        saved_cfg = cfg.CACHE_DIR
+        saved_locators = cfg.CACHE_LOCATOR_CLASSES
+        try:
+            cfg.CACHE_LOCATOR_CLASSES = 'UserProvidedCacheLocator'
+            os.environ['NUMBA_CACHE_DIR'] = target
+            cfg.CACHE_DIR = target
+            for fn in dispatchers:
+                fn.enable_caching()
+        except BaseException:
+            if saved_env is None:
+                os.environ.pop('NUMBA_CACHE_DIR', None)
+            else:
+                os.environ['NUMBA_CACHE_DIR'] = saved_env
+            cfg.CACHE_DIR = saved_cfg
+            raise
+        finally:
+            cfg.CACHE_LOCATOR_CLASSES = saved_locators
     return target
 
 
@@ -326,6 +340,54 @@ def verify_cache_dir(
     return prov
 
 
+def _publish_cache_dir(
+    cache_dir: Path,
+    *,
+    dispatchers: Sequence[Any],
+    entrypoints: Sequence[Any],
+    compile_fn: Callable[[], None],
+    build_marker: Callable[[Path], dict[str, Any]],
+    label: str,
+    staging_prefix: str,
+    lock: bool,
+    rebind_final: bool,
+) -> tuple[str, dict[str, Any]]:
+    """Publish one generation atomically, adopting a competing publisher's completed directory."""
+    staging_dir = cache_dir.parent / f'.{staging_prefix}-{os.getpid()}-{uuid.uuid4().hex[:8]}'
+    staging_dir.mkdir(parents=True, exist_ok=False)
+    with CACHE_LOCK:
+        try:
+            rebind_cache_dir(dispatchers, staging_dir)
+            compile_fn()
+            marker = build_marker(staging_dir)
+            (staging_dir / PROVENANCE_FILENAME).write_text(
+                json.dumps(marker, indent=2, sort_keys=True),
+                encoding='utf-8',
+            )
+            try:
+                os.replace(staging_dir, cache_dir)
+            except OSError:
+                winner = cache_dir / PROVENANCE_FILENAME
+                if not winner.is_file():
+                    raise
+                marker = json.loads(winner.read_text(encoding='utf-8'))
+        finally:
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir, ignore_errors=True)
+        if rebind_final:
+            rebind_cache_dir(dispatchers, cache_dir)
+        if lock:
+            disable_compile(dispatchers, entrypoints, label=label, require_entrypoints=True)
+    return str(cache_dir), marker
+
+
+def _safe_generation_dir(root: Path, cache_key: str) -> Path:
+    cache_dir = root / cache_key
+    if not is_safe_cache_dir(cache_dir):
+        raise RouteError('unsafe_cache_dir', f'Numba cache directory must stay outside package trees: {cache_dir}')
+    return cache_dir
+
+
 def prewarm_cache(
     cache_root: str | os.PathLike[str],
     *,
@@ -344,48 +406,27 @@ def prewarm_cache(
     if _numba_config().DISABLE_JIT:
         raise RouteError('jit_disabled', f'Cannot prewarm {label} Numba cache when NUMBA_DISABLE_JIT is enabled')
     cache_key, meta = cache_provenance(schema=schema, source_paths=source_paths, source_identity=source_identity)
-    root_path = Path(cache_root).resolve()
-    cache_dir = root_path / cache_key
-    if not is_safe_cache_dir(cache_dir):
-        raise RouteError('unsafe_cache_dir', f'Numba cache directory must stay outside package trees: {cache_dir}')
-    root_path.mkdir(parents=True, exist_ok=True)
-    staging_dir = root_path / f'.{staging_prefix}-{os.getpid()}-{uuid.uuid4().hex[:8]}'
-    staging_dir.mkdir(parents=True, exist_ok=False)
-    with CACHE_LOCK:
-        try:
-            rebind_cache_dir(dispatchers, staging_dir)
-            self_test()
-            artifact_sha256 = {
-                p.relative_to(staging_dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in sorted(staging_dir.rglob('*'))
-                if p.is_file() and p.name != PROVENANCE_FILENAME and not p.name.startswith(f'{PROVENANCE_FILENAME}.tmp.')
-            }
-            validate_artifact_inventory(artifact_sha256, module_prefix=module_prefix, entrypoints=entrypoints, label=label)
-            prov = dict(meta)
-            prov.update({
-                'cache_key': cache_key,
-                'self_test_passed': True,
-                'entrypoints': [fn.__name__ for fn in entrypoints],
-                'artifact_sha256': artifact_sha256,
-            })
-            (staging_dir / PROVENANCE_FILENAME).write_text(
-                json.dumps(prov, indent=2, sort_keys=True),
-                encoding='utf-8',
-            )
-            try:
-                os.replace(staging_dir, cache_dir)
-            except OSError:
-                winner_prov = cache_dir / PROVENANCE_FILENAME
-                if not winner_prov.is_file():
-                    raise
-                prov = json.loads(winner_prov.read_text(encoding='utf-8'))
-        finally:
-            if staging_dir.exists():
-                shutil.rmtree(staging_dir, ignore_errors=True)
-        rebind_cache_dir(dispatchers, cache_dir)
-        if lock:
-            disable_compile(dispatchers, entrypoints, label=label, require_entrypoints=True)
-    return str(cache_dir), prov
+    cache_dir = _safe_generation_dir(Path(cache_root).resolve(), cache_key)
+
+    def build_marker(staging_dir: Path) -> dict[str, Any]:
+        artifact_sha256 = {
+            p.relative_to(staging_dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(staging_dir.rglob('*'))
+            if p.is_file() and p.name != PROVENANCE_FILENAME and not p.name.startswith(f'{PROVENANCE_FILENAME}.tmp.')
+        }
+        validate_artifact_inventory(artifact_sha256, module_prefix=module_prefix, entrypoints=entrypoints, label=label)
+        return {
+            **meta,
+            'cache_key': cache_key,
+            'self_test_passed': True,
+            'entrypoints': [fn.__name__ for fn in entrypoints],
+            'artifact_sha256': artifact_sha256,
+        }
+
+    return _publish_cache_dir(
+        cache_dir, dispatchers=dispatchers, entrypoints=entrypoints, compile_fn=self_test,
+        build_marker=build_marker, label=label, staging_prefix=staging_prefix, lock=lock, rebind_final=True,
+    )
 
 
 def ensure_warm_cache_with_key(
@@ -412,9 +453,7 @@ def ensure_warm_cache_with_key(
     )
     cache_key = cache_key_fn(resolved_source)
     root_path = Path(cache_root).resolve()
-    cache_dir = root_path / cache_key
-    if not is_safe_cache_dir(cache_dir):
-        raise RouteError('unsafe_cache_dir', f'Numba cache directory must stay outside package trees: {cache_dir}')
+    cache_dir = _safe_generation_dir(root_path, cache_key)
     prov_path = cache_dir / PROVENANCE_FILENAME
     if prov_path.is_file():
         return str(cache_dir), cache_key
@@ -461,6 +500,63 @@ def ensure_warm_cache(
         source_identity=source_identity,
         env_source_identity=env_source_identity,
     )
+
+
+def _load_cached_route(
+    cache_dir: Path,
+    dispatchers: Sequence[Any],
+    entrypoints: Sequence[Any],
+    load_entrypoints: Callable[[], None],
+    label: str,
+    lock: bool,
+) -> None:
+    """Bind an already selected directory under the caller's CACHE_LOCK."""
+    rebind_cache_dir(dispatchers, cache_dir)
+    if lock:
+        try:
+            with cache_load_only(dispatchers, label=label):
+                load_entrypoints()
+        except FileNotFoundError as err:
+            raise RouteError('cache_miss', f'{label} Numba cache miss during load') from err
+        try:
+            disable_compile(dispatchers, entrypoints, label=label, require_entrypoints=True)
+        except Exception as err:
+            raise RouteError('compile_lock_failed', f'{label} failed to lock Numba entrypoints') from err
+
+
+def populate_cached_route(
+    cache_root: str | os.PathLike[str],
+    *,
+    cache_key: str,
+    meta: dict[str, Any],
+    dispatchers: Sequence[Any],
+    entrypoints: Sequence[Any],
+    compile_entrypoints: Callable[[], None],
+    label: str,
+    staging_prefix: str,
+) -> str:
+    """Load or compile one runtime generation. Caller holds CACHE_LOCK with JIT enabled
+    and restores process cache settings on exit.
+    """
+    cache_dir = _safe_generation_dir(Path(cache_root), cache_key)
+    if (cache_dir / PROVENANCE_FILENAME).is_file():
+        _load_cached_route(cache_dir, dispatchers, entrypoints, compile_entrypoints, label, lock=True)
+        return 'compiled:numba:disk-hit'
+
+    def build_marker(_staging_dir: Path) -> dict[str, Any]:
+        return {
+            'schema': meta['schema'],
+            'cache_key': cache_key,
+            'compile_only': True,
+            'self_test_passed': False,
+            'entrypoints': [fn.__name__ for fn in entrypoints],
+        }
+
+    _publish_cache_dir(
+        cache_dir, dispatchers=dispatchers, entrypoints=entrypoints, compile_fn=compile_entrypoints,
+        build_marker=build_marker, label=label, staging_prefix=staging_prefix, lock=True, rebind_final=False,
+    )
+    return 'compiled:numba:disk-cold'
 
 
 def install_cached_route(
@@ -519,17 +615,7 @@ def install_cached_route(
         raise RouteError('generation_mismatch', f'Numba cache generation {resolved.name!r} != expected {expected_key!r}')
     try:
         with CACHE_LOCK:
-            rebind_cache_dir(dispatchers, resolved)
-            if lock:
-                try:
-                    with cache_load_only(dispatchers, label=label):
-                        load_entrypoints()
-                except FileNotFoundError as err:
-                    raise RouteError('cache_miss', f'{label} Numba cache miss during load') from err
-                try:
-                    disable_compile(dispatchers, entrypoints, label=label, require_entrypoints=True)
-                except Exception as err:
-                    raise RouteError('compile_lock_failed', f'{label} failed to lock Numba entrypoints') from err
+            _load_cached_route(resolved, dispatchers, entrypoints, load_entrypoints, label, lock)
             apply_hook()
             return {
                 'route': route_name,

@@ -336,14 +336,14 @@ class PreparedRegionalCollar3D:
     def _spatial_layout(self, source, graph):
         self._check_source_flow_stage(source)
         record = LIVE_COLLAR.graph_rows(graph)
-        boxes = self.cell_geometries()
+        n_cells = math.prod(self.cells)
         indices = {}
         for gi, row in enumerate(cast('Iterable[Any]', record['cells'])):
             if row['kind'] != 'collar':
                 continue
             i = row['index']
             indices[i] = gi
-        return record, tuple(indices[i] for i in range(len(boxes)))
+        return record, tuple(indices[i] for i in range(n_cells))
 
     def transport_from_spatial(self, source, result, graph, *, method, finite_proposal=None, cancel=None):
         """Adopt one explicitly selected issued joint solve; never advect again."""
@@ -437,7 +437,7 @@ class PreparedRegionalCollar3D:
                             capacities[ti] = value
                             capacity_projection.append(_enc(Fraction(cp_float)*mass-Fraction(value)))
                             del mass
-                        boxes = self.cell_geometries(); indices = {}
+                        n_cells = math.prod(self.cells); indices = {}
                         for ti, (row, _gi) in enumerate(zip(rows, order)):
                             if row['kind'] != 'collar':
                                 continue
@@ -446,12 +446,12 @@ class PreparedRegionalCollar3D:
                             # a differential thermal mesh copies the flat index of its ALE
                             # bounds. Both name one actual full-grid cell, whose identity
                             # and graph row are compared below either way.
-                            if type(at) is int and 0 <= at < len(boxes):
+                            if type(at) is int and 0 <= at < n_cells:
                                 flat = at
                             else:
                                 flat = int(np.ravel_multi_index(tuple(at), self.cells))
                             indices[flat] = ti
-                        ordered = [indices[i] for i in range(len(boxes))]
+                        ordered = [indices[i] for i in range(n_cells)]
                         heat = RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-joint-heat.v1',
                             plan_id=self.plan_id, transport_stage_id=stage.result_id,
                             spatial_result_id=stage.spatial_result.result_id, joined_heat_id=result.result_id,

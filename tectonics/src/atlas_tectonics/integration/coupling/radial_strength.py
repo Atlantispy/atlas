@@ -205,60 +205,71 @@ def evaluate_radial_strength(source, strain_rate_s_1, physical_mean_pressure_pa,
     The deviatoric symmetric tensor is objective. Any numerical volumetric
     rate is reported separately, not counted as plastic strain or heat.
     """
-    n = len(source._materials); shape = (n, 27)
+    n = len(source._materials)
     with select_budget(budget).reserve(65536+16384*n, category='radial-strength-evaluate'):
-        strain = _array(strain_rate_s_1, shape+(3, 3))
-        pressure = _array(physical_mean_pressure_pa, shape, scalar_ok=True)
+        fields = _evaluate_fields(source, strain_rate_s_1, physical_mean_pressure_pa, cancel=cancel)
+        return RegionalMechanicalSnapshot(_response_descriptor(source), fields)
+
+
+def _evaluate_fields(source, strain_rate_s_1, physical_mean_pressure_pa, *, trace=None, cancel=None):
+    shape = (len(source._materials), 27)
+    strain = _array(strain_rate_s_1, shape+(3, 3))
+    pressure = _array(physical_mean_pressure_pa, shape, scalar_ok=True)
+    if trace is None:
         trace = np.trace(strain, axis1=-2, axis2=-1)
-        dev = strain-trace[..., None, None]*np.eye(3)/3
-        rate = np.sqrt(.5*np.sum(dev*dev, axis=(-2, -1)))
-        temperature, kappa, pore = (source.array(k) for k in ('temperature_k', 'plastic_kappa', 'pore_pressure_pa'))
-        fields = {k: np.zeros(shape) for k in ('viscosity_pa_s', 'stress_ii_pa', 'yield_stress_pa',
-            'creep_rate_ii_s_1', 'plastic_rate_ii_s_1', 'creep_power_w_m3', 'plastic_power_w_m3',
-            'plastic_kappa_rate_s_1', 'constitutive_rate_relative_residual')}
-        stress = np.zeros(shape+(3, 3))
-        for cell, (material, creep) in enumerate(zip(source._materials, source._creep)):
-            mechanisms = tuple(C.Creep(**row) for row in creep.dicts())
-            for q in range(27):
-                _cancel(cancel)
-                t, p, e = float(temperature[cell, q]), float(pressure[cell, q]), float(rate[cell, q])
-                lc, lf = material.factors(float(kappa[cell, q]))
-                cohesion, phi = material.cohesion_pa*lc, material.friction_rad*lf
-                y = 6*(cohesion*math.cos(phi)+max(p-float(pore[cell, q]), 0.)*math.sin(phi))/(
-                    math.sqrt(3)*(3+math.sin(phi)))
-                coefficients = tuple(C.number(math.log(m.a)-m.grain_exponent*math.log(material.grain_m)
-                    -(m.energy_j_mol+p*m.volume_m3_mol)/(C.R*t), 'creep coefficient') for m in mechanisms)
-                law = C.LocalLaw(coefficients, tuple(m.n for m in mechanisms), y, material.plastic_viscosity_pa_s)
-                reply = law.solve(e, cancel=cancel)
-                s, ep, ec = reply['stress_pa'], reply['plastic_rate_s'], math.fsum(reply['creep_rates_s'])
-                if e:
-                    eta = s/(2*e)
-                    stress[cell, q] = (s/e)*dev[cell, q]
-                else:
-                    # Exact zero-rate tangent: superlinear mechanisms have zero
-                    # fluidity. No arbitrary minimum strain rate or viscosity cap.
-                    linear = [c for c, m in zip(coefficients, mechanisms) if m.n == 1.]
-                    if y == 0 and material.plastic_viscosity_pa_s is not None:
-                        linear.append(-math.log(2*material.plastic_viscosity_pa_s))
-                    logfluid = float(np.logaddexp.reduce(linear))
-                    eta = math.exp(-math.log(2)-logfluid)
-                if not math.isfinite(eta) or eta <= 0:
-                    raise RadialStrengthRefused('constitutive viscosity is not finite positive; no clipping')
-                for key, value in dict(viscosity_pa_s=eta, stress_ii_pa=s, yield_stress_pa=y,
-                        creep_rate_ii_s_1=ec, plastic_rate_ii_s_1=ep, creep_power_w_m3=2*s*ec,
-                        plastic_power_w_m3=2*s*ep, plastic_kappa_rate_s_1=2*ep,
-                        constitutive_rate_relative_residual=reply['rate_residual']).items():
-                    fields[key][cell, q] = value
-        fields.update(strain_rate_ii_s_1=rate, volumetric_rate_s_1=trace,
-            deviatoric_stress_pa=stress, physical_mean_pressure_pa=pressure,
-            dissipation_w_m3=np.einsum('...ij,...ij->...', stress, dev))
-        if any(not np.isfinite(v).all() for v in fields.values()):
-            raise RadialStrengthRefused('constitutive response is outside finite binary64 support')
-        return RegionalMechanicalSnapshot(dict(schema=RESPONSE, source_id=source.source_id,
+    dev = strain-trace[..., None, None]*np.eye(3)/3
+    rate = np.sqrt(.5*np.sum(dev*dev, axis=(-2, -1)))
+    temperature, kappa, pore = (source.array(k) for k in ('temperature_k', 'plastic_kappa', 'pore_pressure_pa'))
+    fields = {k: np.zeros(shape) for k in ('viscosity_pa_s', 'stress_ii_pa', 'yield_stress_pa',
+        'creep_rate_ii_s_1', 'plastic_rate_ii_s_1', 'creep_power_w_m3', 'plastic_power_w_m3',
+        'plastic_kappa_rate_s_1', 'constitutive_rate_relative_residual')}
+    stress = np.zeros(shape+(3, 3))
+    for cell, (material, creep) in enumerate(zip(source._materials, source._creep)):
+        mechanisms = tuple(C.Creep(**row) for row in creep.dicts())
+        for q in range(27):
+            _cancel(cancel)
+            t, p, e = float(temperature[cell, q]), float(pressure[cell, q]), float(rate[cell, q])
+            lc, lf = material.factors(float(kappa[cell, q]))
+            cohesion, phi = material.cohesion_pa*lc, material.friction_rad*lf
+            y = 6*(cohesion*math.cos(phi)+max(p-float(pore[cell, q]), 0.)*math.sin(phi))/(
+                math.sqrt(3)*(3+math.sin(phi)))
+            coefficients = tuple(C.number(math.log(m.a)-m.grain_exponent*math.log(material.grain_m)
+                -(m.energy_j_mol+p*m.volume_m3_mol)/(C.R*t), 'creep coefficient') for m in mechanisms)
+            law = C.LocalLaw(coefficients, tuple(m.n for m in mechanisms), y, material.plastic_viscosity_pa_s)
+            reply = law.solve(e, cancel=cancel)
+            s, ep, ec = reply['stress_pa'], reply['plastic_rate_s'], math.fsum(reply['creep_rates_s'])
+            if e:
+                eta = s/(2*e)
+                stress[cell, q] = (s/e)*dev[cell, q]
+            else:
+                # Exact zero-rate tangent: superlinear mechanisms have zero
+                # fluidity. No arbitrary minimum strain rate or viscosity cap.
+                linear = [c for c, m in zip(coefficients, mechanisms) if m.n == 1.]
+                if y == 0 and material.plastic_viscosity_pa_s is not None:
+                    linear.append(-math.log(2*material.plastic_viscosity_pa_s))
+                logfluid = float(np.logaddexp.reduce(linear))
+                eta = math.exp(-math.log(2)-logfluid)
+            if not math.isfinite(eta) or eta <= 0:
+                raise RadialStrengthRefused('constitutive viscosity is not finite positive; no clipping')
+            for key, value in dict(viscosity_pa_s=eta, stress_ii_pa=s, yield_stress_pa=y,
+                    creep_rate_ii_s_1=ec, plastic_rate_ii_s_1=ep, creep_power_w_m3=2*s*ec,
+                    plastic_power_w_m3=2*s*ep, plastic_kappa_rate_s_1=2*ep,
+                    constitutive_rate_relative_residual=reply['rate_residual']).items():
+                fields[key][cell, q] = value
+    fields.update(strain_rate_ii_s_1=rate, volumetric_rate_s_1=trace,
+        deviatoric_stress_pa=stress, physical_mean_pressure_pa=pressure,
+        dissipation_w_m3=np.einsum('...ij,...ij->...', stress, dev))
+    if any(not np.isfinite(v).all() for v in fields.values()):
+        raise RadialStrengthRefused('constitutive response is outside finite binary64 support')
+    return fields
+
+
+def _response_descriptor(source):
+    return dict(schema=RESPONSE, source_id=source.source_id,
             yield_convention=YIELD, pressure='actual mean stress, not radial hydrostatic pressure',
             history_rate='2*plastic invariant rate only; source history unchanged',
             heat='creep plus plastic partition of one deviatoric dissipation; no exterior work',
-            time_advanced=False), fields)
+            time_advanced=False)
 
 
 def native_descriptor(source):
@@ -332,9 +343,10 @@ def _solve_attempt(plan, source, meta, body_force_n_m3, velocity_m_s, traction_p
     current = plan
     policy = POWER_LAW_ANDERSON
     try:
+        n = len(source._materials)
         with ExitStack() as stack:
             stack.enter_context(plan._resource.reserve(
-                65536+32768*len(source._materials), category='radial-strength-mechanics'))
+                65536+32768*n, category='radial-strength-mechanics'))
             if accelerate:
                 stack.enter_context(plan._resource.reserve(
                     history_bytes(plan._eta.size, policy), category='anderson-history'))
@@ -352,6 +364,7 @@ def _solve_attempt(plan, source, meta, body_force_n_m3, velocity_m_s, traction_p
                            {'natural_traction_binding': coupling['natural_traction_binding']}), **request)
                 grad = solved.array('velocity_gradient_s_inv')
                 strain = (grad+grad.swapaxes(-1, -2))/2
+                del grad
                 # Q1 pressure at precisely the mechanical Gauss points. Native
                 # 2*eta*D includes a numerical trace; subtract it from p to get
                 # -tr(sigma)/3, preserving the identical full stress tensor.
@@ -361,35 +374,35 @@ def _solve_attempt(plan, source, meta, body_force_n_m3, velocity_m_s, traction_p
                     nodal = solved.array('physical_pressure_pa')
                     pressure = np.einsum('qa,ea->eq', current._mesh._shape_p,
                                          nodal[current._mesh.pressure_cells])
+                    del nodal
                 trace = np.trace(strain, axis1=-2, axis2=-1)
                 pressure -= (2/3)*current._eta*trace
-                response = evaluate_radial_strength(source, strain, pressure,
-                                                    budget=plan._resource, cancel=cancel)
-                eta = response.array('viscosity_pa_s')
-                log_new = np.log(eta)
-                residual = log_new-np.log(current._eta)
-                difference = float(np.max(np.abs(residual)))
-                if difference <= LOG_TOL:
-                    fields = {k: response.array(k) for k in response.array_names}
-                    fields['native_viscosity_pa_s'] = current._eta
-                    fields['numerical_volumetric_viscous_work_w_m3'] = (2/3)*current._eta*trace*trace
-                    total_iterations = plain_exhausted+iteration
-                    rescue = None if not plain_exhausted else dict(
-                        trigger='iteration_exhaustion',
-                        method='atlas.radial-anderson-fallback.v1',
-                        failed_plain_iterations=plain_exhausted,
-                        anderson_iterations=iteration,
-                        total_iterations=total_iterations,
-                        anderson_policy=asdict(policy))
-                    descriptor = dict(response.descriptor(),
-                        mechanical_result_id=solved.result_id, iterations=total_iterations,
-                        constitutive_log_residual=difference, source=meta['source'],
-                        volume_map_id=meta['volume_map_id'], numerical_trace='pressure corrected to -tr(sigma)/3; '
-                        'numerical volumetric viscous work is separate, not plastic/creep heat')
-                    if rescue is not None:
-                        descriptor['constitutive_rescue'] = rescue
-                    response = RegionalMechanicalSnapshot(descriptor, fields)
-                    return RadialStrengthResult(solved, response, total_iterations, difference, rescue)
+                with plan._resource.reserve(65536+16384*n, category='radial-strength-evaluate'):
+                    fields = _evaluate_fields(source, strain, pressure, trace=trace, cancel=cancel)
+                    eta = fields['viscosity_pa_s']
+                    log_new = np.log(eta)
+                    residual = log_new-np.log(current._eta)
+                    difference = float(np.max(np.abs(residual)))
+                    if difference <= LOG_TOL:
+                        fields['native_viscosity_pa_s'] = current._eta
+                        fields['numerical_volumetric_viscous_work_w_m3'] = (2/3)*current._eta*trace*trace
+                        total_iterations = plain_exhausted+iteration
+                        rescue = None if not plain_exhausted else dict(
+                            trigger='iteration_exhaustion',
+                            method='atlas.radial-anderson-fallback.v1',
+                            failed_plain_iterations=plain_exhausted,
+                            anderson_iterations=iteration,
+                            total_iterations=total_iterations,
+                            anderson_policy=asdict(policy))
+                        descriptor = dict(_response_descriptor(source),
+                            mechanical_result_id=solved.result_id, iterations=total_iterations,
+                            constitutive_log_residual=difference, source=meta['source'],
+                            volume_map_id=meta['volume_map_id'], numerical_trace='pressure corrected to -tr(sigma)/3; '
+                            'numerical volumetric viscous work is separate, not plastic/creep heat')
+                        if rescue is not None:
+                            descriptor['constitutive_rescue'] = rescue
+                        response = RegionalMechanicalSnapshot(descriptor, fields)
+                        return RadialStrengthResult(solved, response, total_iterations, difference, rescue)
                 if iteration == max_iters:
                     break
                 next_eta = eta
@@ -417,6 +430,7 @@ def _solve_attempt(plan, source, meta, body_force_n_m3, velocity_m_s, traction_p
                                 else:
                                     images.clear()
                                     errors.clear()
+                del fields, solved, strain, pressure, trace
                 # The plan's owner declaration remains stable across iterations;
                 # the actual current source is separately bound in the response.
                 current = current.with_viscosity(next_eta, material_source=plan._definition['material_source'],

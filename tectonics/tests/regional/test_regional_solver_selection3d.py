@@ -345,7 +345,8 @@ class AdmissionPredictionTests(unittest.TestCase):
                                      (cells, method))
                     if method == 'gmres':
                         nnz, free = selection.assembled_free_nonzeros(cells, boundary)
-                        self.assertEqual((nnz, free), (plan._Af.nnz, plan._Af.shape[0]))
+                        af = plan._A[plan._free][:, plan._free]
+                        self.assertEqual((nnz, free), (af.nnz, af.shape[0]))
 
     def test_multigrid_levels_follow_the_prepared_hierarchy(self):
         boundary = reference.pattern()

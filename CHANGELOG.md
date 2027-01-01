@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev831 - 2027-01-01
+
+- HHO K2 can reuse compiled action, Schur and preconditioner kernels across processes. Cold compilation records completion without an offline self-test. Warm loads use the keyed directory. Damaged entries require manual removal for a rebuild. Windows can suppress a denied cache write and leave the next process to fall back. Disk failures allow independent in-memory compilation per group, then reference arithmetic where needed. Cancellation and resource refusals propagate.
+- Explicit cache rebinding now confines Numba to the selected location. HHO restores its prior cache settings. This does not cover earlier J3 import-time decorators. Required native geometry still refuses an unavailable implementation.
+- Assembled regional direct and GMRES plans release their temporary free velocity matrix after its last use. Radial mechanics reuses the strain trace and freezes the constitutive response only at convergence. A plan cache may still retain mechanical results.
+- Collar layout and thermal adoption count grid cells without constructing exact boxes. Sparse decimal heat uses the existing exact operator count plus at most one diagonal per row, capped by dense support, to book the approximate solve. Factor fill allowances remain in force. Tight budgets may now admit either operation. Heat resource diagnostics and lease sizes can change.
+- Removed unused decimal and limb wrappers and their module buffers. The changed geometry source invalidates the prior J3 leaf cache, so expect a one-off rebuild on first use.
+
 ## 0.1.0.dev830 - 2027-01-01
 
 - Recover the root seed and eligible legacy query and enclosure saves across successive interval restarts. Resolve ancestry on launch and reuse it within the settled chain. An overlapping reader now supplies its gate digest from the saved reader receipt. Finalisation no longer needs the separate gate file after that receipt exists. Removed unused overlap arguments and validation stubs.

@@ -655,7 +655,8 @@ class LargeGridTests(_RegionalExecutionAssertions, unittest.TestCase):
             mesh = plan._mesh
             self.assertEqual((mesh.nc, mesh.nv, mesh.np), (100, 1275, 234))
             assert_array_equal(np.unique(mesh.velocity_cells), np.arange(mesh.nv))
-            self.assertEqual((plan._Af.nnz, plan._Af.shape[0]),
+            af = plan._A[plan._free][:, plan._free]
+            self.assertEqual((af.nnz, af.shape[0]),
                              regional_execution3d.selection3d.assembled_free_nonzeros(cells, boundary))
             velocity = np.zeros((mesh.nv, 3))
             velocity[:, 0] = plan.coordinates('velocity')[:, 2]
