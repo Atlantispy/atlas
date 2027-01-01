@@ -40,7 +40,11 @@ with PreparedRegionalWorkflow.from_state(restored, budget=budget) as plan:
 Omitting the duration advances through the rounded remainder to the original S6 endpoint, returning the current state if none remains. A positive duration can cover a prefix.
 An explicit overshoot rounds back to that endpoint only if both the excess relative to forcing duration and the adjustment relative to requested duration fit the material clock's round-off allowance. Otherwise the request is refused. The unchanged W02 adviser determines substeps;
 the default remains MUSCL/Numba, with no numerical fallback or interval extension.
-Boundary reservoirs/composition must be explicit, including all required inflow.
+For material transport and time-step advice, a closed wall requires zero
+through-flow. In a moving frame the [relevant speed](../src/atlas_tectonics/planet/remapping.py)
+is material velocity minus wall velocity. Open inflow needs an explicit exterior
+composition. An explicitly empty composition supplies zero material. Omitting
+the composition leaves the incoming material unspecified and causes refusal.
 Each accepted step retains its parent, cohort exchanges and numerical receipt.
 `initialise()` always returns the original root, not the latest advanced state.
 
@@ -70,7 +74,11 @@ Planar support is a straight strip centred on the declared section, of explicit
 reference width and initial depth band. Its complete footprint must lie inside
 the regional topology. Every intersecting owner must have compatible full
 relative-motion coefficients, not merely the same projected speed at a centre.
-S6's continuous-section discontinuity checks are still mandatory.
+The [forcing calculation](../src/atlas_tectonics/regional/forcing.py#L691)
+examines interior plate crossings even between grid faces. On a sphere, distinct
+relative rotation vectors at a crossing cause refusal even when their projected
+speeds round to the same value. Loading saved forcing also applies this rule.
+Increasing grid spacing cannot make such a crossing admissible.
 
 Spherical support is a complete north- or south-hemisphere longitude wedge about
 the section's declared pole, bounded by great-circle meridians and the equator.

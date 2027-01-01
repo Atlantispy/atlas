@@ -55,11 +55,17 @@ For an active layer the [GL3 reconstruction](../src/atlas_tectonics/integration/
 
 There is a stronger restriction for donors carrying a wall correction, donors flagged for mixed receivers, or donors whose retained heat neighbours have different origin temperatures. These donors send **all fields** in proportion to volume. The [origin calculation](../src/atlas_tectonics/_private/integration/heat/contact_origins.py) and wall mixing reuse the same partition of donors and through-flow cells. A change in the directed transfers or starting stocks requires a new partition.
 
+Read [`s8_bypassed_donors`](../src/atlas_tectonics/integration/coupling/spatial_transport.py#L1407) before interpreting a fall in geometry fallbacks. For each of `wall`, `mixed` and `origin`, it reports the donor cells, the number of outgoing faces and the share of total moved volume. These donors bypass the geometry calculation by design. Their faces never enter the fallback counts. Earlier saves keep their `s8_flat_donor_*` fields. A comparison across builds needs to account for the different populations.
+
 ### How wall history advances
 
 The [wall calculation](../src/atlas_tectonics/_private/integration/heat/contact_wall_bound.py) advances time segments in order, carrying their endpoint values forward. It takes shorter initial steps after a change in motion or heating. Heat lost in the current interval and heat lost since contact formation have separate accounts. Counting the cumulative amount as a fresh loss would charge earlier transfers twice.
 
 Independent walls can run concurrently when memory and cores permit. The parent collects them in wall order and handles remaining work locally. Within a wall, interpolation uses each element's own nodes. Straight cells can share a batch of heat calculations. Batching changes the order of floating-point operations, so the [dev809 changes](../../CHANGELOG.md#010dev809---2026-12-31) can change the last digits of shares and error estimates.
+
+In interval 2, [early wall work](../src/atlas_tectonics/_private/integration/heat/contact_wall_bound.py#L2562) can overlap the layer solve. Required work takes precedence and can force the walls to start again later. The allowance of 1,789 MiB per wall process comes from the largest observed peak in [two two-interval runs](../../CHANGELOG.md#010dev817---2026-12-31), rounded up. The later [streaming changes](../../CHANGELOG.md#010dev832---2027-01-01) calculate some corner slopes on demand and release loads earlier. The allowance stays the same pending a matched interval comparison.
+
+Distinguish repeatability from accuracy when comparing wall results. [Two processor dispatches](../../CHANGELOG.md#010dev823---2027-01-01) agreed on the tested strips after the calculation began summing rounded products with `math.fsum`. Relative to the earlier SkylakeX result the x+ transfer fell by 1/256 J for the interval and 2/256 J since birth. The error estimates were unchanged. These are fixture results. They do not establish agreement across all processors or the accuracy of an interval.
 
 ## What survives a restart
 

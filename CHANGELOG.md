@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev838 - 2027-01-01
+
+### Documentation
+
+- Explain how Atlas chooses a regional solver and which iterate it retains.
+- Show why motion uses elapsed time when calendar rounding can change the apparent duration.
+- Describe heat solver warm starts, contact transport and the limits of wall comparisons.
+- Clarify how component exchange, boundary inflow and plate crossings affect regional calculations.
+- Explain how to read memory allowances and distinguish saved results from work reused after restart.
+
 ## 0.1.0.dev837 - 2027-01-01
 
 - Updated links in the shared engineering index to point more precisely to definitions and callers.

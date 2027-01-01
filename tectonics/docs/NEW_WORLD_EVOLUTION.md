@@ -74,8 +74,8 @@ that admitted the planar column approximation in
 [NEW_WORLD_STRUCTURE.md](NEW_WORLD_STRUCTURE.md). For this constant-gradient map
 the area ratio is exactly `det exp(G t) = exp(trace(G) t)`, monotonic in time,
 so the thickest crust over the horizon is the initial equivalent thickness
-divided by `min(1, J(T))`; no time sampling is needed. Admission uses the larger
-of requested and represented endpoint duration and leaves a relative margin of
+divided by `min(1, J(T))`. No time sampling is needed. Admission uses the supplied
+binary64 horizon `max_elapsed_s` and leaves a relative margin of
 `2 * transform.MAP_ERROR` for the native map's accepted area error. The bound, both sources,
 the minimum area ratio and the admitted maximum thickness are recorded as
 `column_envelope` in the native input and in every evaluated output, and
@@ -88,6 +88,25 @@ The planar initial thickness is its volume-equivalent representation. Native
 bulk-reference phase/matrix volumes stay distinct from intrinsically known grain
 volumes; unknown solid-volume masks are retained. Densities are the saved
 constant reference-density scenario, not an inferred hot-state equation of state.
+
+### Elapsed time and the calendar
+
+The [column envelope](../tools/run/new_world_native.py#L174) and
+[motion calculation](../tools/run/new_world_evolution.py#L250) use the same
+elapsed clock. At a nonzero epoch the motion plan starts at zero and evaluates
+at `elapsed_s`. The saved calendar value is still `time_s = epoch_time_s + elapsed_s`,
+rounded to binary64. At an epoch of 2^56 seconds the next representable later
+time is 16 seconds away. Adding nine seconds rounds up to that time. Subtracting
+the two dates would overstate the movement by seven seconds. A shorter step
+can disappear from the calendar entirely. Use the saved elapsed value for motion.
+
+**Continuing an older job.** The [dev830 change](../../CHANGELOG.md#010dev830---2027-01-01)
+keeps already committed outputs. Check `continued_sources` for a change of adapter.
+At large epochs this can join outputs computed with different durations. Start
+afresh if the whole series must use one clock convention. At either signed zero
+epoch, evaluating the same saved initial state preserves the earlier motion
+identities. Preparing a fresh initial state can still change identifiers because
+the adapter binding changes.
 
 ## One owner for uplift
 

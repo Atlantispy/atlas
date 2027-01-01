@@ -24,6 +24,8 @@ A **plate** is a moving region. A **cell** is a small volume used for calculatio
 
 Atlas has several ways in. A researcher can supply motion to study its consequences. A generated starting world can draw a pattern of plates and crust from a seed and settings. The starting temperature is an assumption wherever there is no earlier thermal history. An experiment can also start with a physical state and ask what motion the forces support.
 
+**How long does the rock actually move?** Imagine starting a stopwatch nine seconds before the end of an experiment. If the calendar is counting seconds from a very distant starting date, the computer might round the two calendar readings to 16 seconds apart. The [New World calculation](../tectonics/docs/NEW_WORLD_EVOLUTION.md#elapsed-time-and-the-calendar) uses the stopwatch reading. Its saved calendar dates can still round.
+
 Young ocean floor cools most sharply near the surface. Equally thick layers can miss that steep temperature change. Atlas places its 30 starting ocean layers closer together where the temperature changes fastest with depth in that particular column. This affects the strength and weight of the plate. Opening an older save keeps the ocean it already contains.
 
 Imagine drawing a line down the middle of a continent. Naming the two halves creates two labels. A physical split needs a reason for the connection to fail and an account of what happened to the connecting rock. This is why Atlas distinguishes an initial arrangement, an imposed change and a predicted event.
@@ -37,6 +39,8 @@ Consider neighbouring columns, one high and thick, the other low and thin. Their
 Atlas can represent a plate's motion as rotation about an axis through the planet. The same rotation moves points near that axis much less than points far from it. Along a curved boundary, sections can close, open or slide at different rates. Looking at a single arrow for each plate hides that distinction.
 
 For a detailed region, the model can divide the rock into small volumes and calculate slow flow and pressure together. Think of a very viscous substance pushed through a confined space. Where it can go depends on the surrounding material and the conditions at the edges. A regional solution only describes that experiment. For two-way coupling, its reaction must also influence the enclosing calculation.
+
+**Why solve the same problem in different ways?** A direct method can need a lot of memory. An alternative called multigrid uses coarser views of the region to correct errors that stretch across many cells. In [tests with ten cells along each side](../CHANGELOG.md#010dev820---2026-12-31), multigrid reserved 0.36 GiB against 9.1 GiB for the direct method. Most repeat solves took 0.6 to 4 seconds against 9 to 16. A narrow band of much weaker rock could still defeat both automatic choices. The linked plate experiment keeps the direct method.
 
 In one test, rock on one side of a boundary resisted flow 10,000 times as strongly as rock on the other. Two ways of solving the same equations agreed closely on a coarse grid. Both still missed the known pressure field by about 12% overall. Why? A computer can solve the equations very precisely even when the grid leaves out important detail.
 
@@ -59,6 +63,8 @@ Paint a stripe through a buried rock layer. After a plate moves, the stripe can 
 A **cohort** groups material with a shared history. A **support** describes where a piece can physically exist. The portion of a cell occupied by a support can change even when the rock itself remains intact. Atlas must distinguish motion, a change of representation and an actual addition or loss of material.
 
 Suppose 12 cubic metres cross a boundary eastwards and 10 cross westwards. The net flow is 2 cubic metres eastwards. If the two streams carry different rocks, moving only 2 cubic metres would give the wrong mixture. Even the mass transferred depends on the density of each stream. This is why some calculations retain both directions.
+
+The same distinction matters inside a magma reservoir. Suppose 100 kg circulates back into the reservoir and 1 kg leaves for a neighbour. The outgoing streams carried 101 kg in total, yet the reservoir lost just 1 kg. Atlas keeps both figures and follows each ingredient by name, even if two records list them in a different order.
 
 Sometimes the direction is clear before Atlas works out the amount. On a rectangular grid wall, the normal speed from rigid rotation varies linearly across the wall. If it points east or is zero at all four corners, it cannot point west anywhere inside. Atlas can skip the westward calculation. It still has to find how much rock actually touches the wall.
 
@@ -93,6 +99,8 @@ The detailed heat calculation estimates how temperature varies inside irregular 
 During the third interval of one run, six tiny cells kept swapping between their lower and upper temperature limits. Adjusting transfers to help one cell could undo the correction for another. If the quick search repeats itself, Atlas can now try a slower search for transfers that work together.
 
 At 1,523 kelvin the gap between consecutive temperatures a computer can store is larger than the old rounding allowance. Atlas now works out how much rounding each cell can experience from its temperature and the transfers across its faces. The whole system's temperature limits and the energy balance still apply.
+
+What if a cell is already at the hottest temperature allowed? Even a tiny rounding error can push it over. As a last resort, Atlas nudges the heat transfers around affected cells towards a simpler estimate. Each change still credits one neighbour with what the other gives up. If the result cannot meet the original limits, the step stops.
 
 An insulated wall lets no heat pass. A wall held at a fixed temperature can supply or absorb heat. A specified power tells the solver how fast energy crosses. These choices affect both the physical experiment and which calculation Atlas uses.
 
@@ -197,6 +205,8 @@ The heat solver can work through a large table on disk a section at a time. In o
 
 A memory reservation is space the program sets aside in its budget. The operating system measures memory differently. Idle workers, result buffers and the main calculation can all need space at once. This helps explain why eight processor cores need not mean eight workers.
 
+For a managed run, Atlas leaves 1 GiB free for the machine. A job expected to need 6 GiB therefore needs at least 7 GiB free to start. It can still have to wait for other jobs. If free memory falls below the reserve during the run, Atlas stops the run.
+
 The number of rock layers matters too. A column can now carry more than 32 layers when there is room. Atlas moved and restored columns with 33 layers in a focused test. Other calculations have their own limits. The [layer tests](SYSTEMS_REFERENCE.md#layers-and-starting-volumes) show why adding detail to a column and running a whole interval with that detail are separate achievements.
 
 [Execution and resources](SYSTEMS_REFERENCE.md#execution-and-resources) · [Machine limits](../shared/docs/machine.md)
@@ -264,6 +274,8 @@ The same distinction matters when a long job stops. If three outputs were saved 
 For a [diagnostic interval chain](DIAGNOSTIC_RESTART.md#stage-an-unfinished-diagnostic), point your own Atlas installation at the saved journal. By default it reads the save as data and uses your local software. You can preview where work would resume without launching it. Atlas marks this kind of import as diagnostic only.
 
 You can extend a compatible finished chain after updating Atlas. You can also change the processor or memory budget for the remaining work without repeating finished steps. The [restart guide](DIAGNOSTIC_RESTART.md) explains how to distinguish extending the history from deliberately recalculating part of it.
+
+Opening a save, reusing an earlier calculation and finishing the next interval are three different results. For example, a newer build read an older heat result and reached the first flow solution of the next interval. That test ended there. It tells us nothing about whether the later heat calculation would pass.
 
 If the first interval after an update remeasures a region, the save can still be usable. For example, an older save might describe a rotation as a series of short turns. Atlas can use the saved world and calculate the volume again if it cannot match that description to the combined turn.
 
