@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 31 December 2026, tectonics `0.1.0.dev820` and `atlas-shared` `0.1.61`.
+**Source baseline** — `remake` on 1 January 2027, tectonics `0.1.0.dev821` and `atlas-shared` `0.1.61`.
 
 A fresh two-interval regional calculation with one ridge and one trench completed on dev809. All 454 scored rows in interval 1 and 674 in interval 2 stayed within the 0.1% limit, for each interval and since birth. The largest was 0.0993%. Repeating interval 2 from the saved interval 1 in a new process gave the same temperatures, stored heat and score records. Cancelling it before publication left the saved interval 1 unchanged. This does not cover contacts that split, retire or reopen, or more than two intervals.
 

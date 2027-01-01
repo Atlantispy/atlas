@@ -97,7 +97,8 @@ discontinuous linear pressure uses multigrid only when you ask for it by name. T
 2e-9, mechanical-work residual 5e-9 and coupled-force residual 5e-8. In a
 coupled solve, GMRES and multigrid aim for a force balance of 1e-12. When the
 first answer misses that, they correct the plate rates and the flow together, at
-most twice. The target isn't guaranteed. A quick correction solves only to 1e-4,
+most twice. They keep the smallest passing force residual, taking the later
+solution on a tie. The target isn't guaranteed. A quick correction solves only to 1e-4,
 and the driving-force check still needs 1e-11. The first GMRES solve asks
 for relative tolerance 1e-11 of the right-hand side (absolute tolerance 0, so
 SciPy's stopping target is purely relative) and at most 1,200 iterations.
@@ -967,6 +968,18 @@ reported as force-driven. The exterior contribution must not duplicate physics
 inside the box. Reciprocal work, independent resisting modes and the final
 force residual are checked. Regional reactions are forces applied to the region;
 the equal-and-opposite force acts on the surrounding plates.
+
+GMRES and multigrid continue from the latest finite solution even if the
+first correction makes the force balance worse. If a later solve or force
+conversion raises `TectonicsError`, or the final balance is worse or non-finite,
+they can restore the best solution within 5e-8. It must still pass the 5e-9
+work check and, where applicable, the caller's 1e-11 torque check. Cancellation
+and memory refusals propagate. Each iterative coupled request reserves eight
+bytes per free velocity, pressure and gauge unknown for one extra solution
+before optional matrix caches. For example, a 64³ box with fixed faces needs
+about 49 MiB for Q1 or 55 MiB for discontinuous linear pressure. With fewer
+fixed components the latter can rise to about 57 MiB. The direct
+solver skips this reservation.
 
 The adapter below now maps actual Euler plate modes into one declared region
 and returns its torques. Assembling many regions and accepting one shared

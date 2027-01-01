@@ -741,6 +741,26 @@ class PreparedRegionalStokes3D:
             finally:
                 state.clear()
 
+    def _velocity_products(self, u, cancel, magnitude_a):
+        """A u and |A||u| with the assembled entries of A."""
+        if self._method == 'multigrid':
+            return self._mg.products(u, cancel=cancel)
+        if magnitude_a is None:
+            magnitude_a = _magnitude(self._A)
+        return self._A@u, magnitude_a@np.abs(u)
+
+    def _published_fields(self, u, balance, viscous, mean):
+        # Free equations carry numerical residual, not externally applied force.
+        constrained_reaction = np.zeros_like(balance)
+        constrained_reaction[self._fixed] = balance[self._fixed]
+        momentum_residual = np.zeros_like(balance)
+        momentum_residual[self._free] = balance[self._free]
+        datum_reaction = np.zeros_like(balance)
+        if mean:
+            datum_reaction[self._fixed] = mean*(self._B.T@self._pressure_constant)[self._fixed]
+        datum = dict(mean=mean, reaction=datum_reaction.reshape(-1, 3), viscous_magnitude=viscous)
+        return u.reshape(-1, 3), constrained_reaction.reshape(-1, 3), momentum_residual, datum
+
     def _linear(self, load, prescribed, mean, cancel, requested=False, matrix_state=None, *,
                 publish=False, start=None):
         """start: the solution for a nearby boundary velocity, corrected cheaply instead of solving afresh."""
@@ -791,19 +811,13 @@ class PreparedRegionalStokes3D:
                 matrix_state['stiffness'] = stiffness
         latest = {}
 
-        def products(u):
-            """A u and |A||u| with the assembled entries of A."""
-            if multigrid:
-                return self._mg.products(u, cancel=cancel)
-            return self._A@u, magnitude_a@np.abs(u)
-
         def implied_velocity(x):
             """Momentum operand scale and the velocity magnitude it implies."""
             if 'x' in latest and np.array_equal(latest['x'], x):
                 return latest['value']
             latest.clear()
             u = lift.copy(); u[self._free] = x[:nf]
-            au, viscous = products(u)
+            au, viscous = self._velocity_products(u, cancel, magnitude_a)
             pressure_product = magnitude_b.T@np.abs(x[nf:nf+npr])
             scale = float(np.max((viscous+pressure_product
                                   +np.abs(load))[self._free], initial=0.))
@@ -829,6 +843,7 @@ class PreparedRegionalStokes3D:
             def callback(_):
                 nonlocal count
                 count += 1
+                self._stats['krylov_iterations'] += 1
                 _cancel(cancel)
             if multigrid:
                 # Aims for a stricter target but counts as converged only when the
@@ -1008,20 +1023,11 @@ class PreparedRegionalStokes3D:
             matrix_state['raw_divergence'] = state.pop('raw_divergence')
         if start_wanted:
             matrix_state['solution'] = x
-        # Free equations carry numerical residual, not externally applied force.
-        constrained_reaction = np.zeros_like(balance)
-        constrained_reaction[self._fixed] = balance[self._fixed]
-        momentum_residual = np.zeros_like(balance)
-        momentum_residual[self._free] = balance[self._free]
-        datum_reaction = np.zeros_like(balance)
-        if mean:
-            datum_reaction[self._fixed] = mean*(self._B.T@self._pressure_constant)[self._fixed]
-        self._stats['krylov_iterations'] += count
+        u, constrained_reaction, momentum_residual, datum = self._published_fields(
+            u, balance, state['magnitude'], mean)
         errors = dict(linear=error, momentum=momentum_error, continuity=continuity_error, forced=forced,
                       refinements=refinements)
-        # |A||u| of the published solution, reused by the work round-off bound.
-        datum = dict(mean=mean, reaction=datum_reaction.reshape(-1, 3), viscous_magnitude=state['magnitude'])
-        return u.reshape(-1, 3), p, constrained_reaction.reshape(-1, 3), errors, count, momentum_residual, datum
+        return u, p, constrained_reaction, errors, count, momentum_residual, datum
 
     def solve(self, body_force_n_m3, velocity_m_s, traction_pa, *, parent_state_id,
               epoch_id, time_s, force_source, boundary_source, extra_stress_pa=None,
@@ -1146,12 +1152,17 @@ class PreparedRegionalStokes3D:
             # A pressure datum projects to exactly zero on the (necessarily
             # net-flux-free) coupling modes; keep it out of the coupling solve so
             # a large datum adds no round-off to the rates. It is published below.
-            products = product_scope.enter_context(self._publication_products())
-            velocity_work = (nullcontext(False) if self._method == 'multigrid' else
-                             self._resource.try_reserve(4096+_sparse_bytes(self._A),
-                                                        category='regional3d-coupled-magnitude-a'))
-            with velocity_work as retain_a:
-                products['retain_a'] = retain_a
+            direct = self._method == 'direct'
+            nf, npr = len(self._free), self._pressure_dofs
+            # Reserve the extra iterate before either optional cache. Only B survives into _result.
+            with ExitStack() as solve_scope:
+                if not direct:
+                    solve_scope.enter_context(self._resource.reserve(
+                        8*(nf+npr+int(self._gauge)), category='regional3d-coupled-best-solution'))
+                products = product_scope.enter_context(self._publication_products())
+                if self._method != 'multigrid':
+                    products['retain_a'] = solve_scope.enter_context(self._resource.try_reserve(
+                        4096+_sparse_bytes(self._A), category='regional3d-coupled-magnitude-a'))
                 try:
                     _,_,base_r,_,_,_,_ = self._linear(load,d,0.,cancel,requested,products)
                     force_conversion = lambda r: _factored_scale(r,(self._eta0,V,L),(),'reaction force')
@@ -1179,46 +1190,84 @@ class PreparedRegionalStokes3D:
                     if eig[0] <= 1e-12*max(np.max(np.abs(eig)),np.finfo(float).tiny):
                         raise TectonicsError('coupled motion lacks independent resisting constraints')
                     amplitudes = np.linalg.solve(matrix,drive-q0)
-                    total = 0
-                    start = None
-                    if self._method != 'direct':
+                    drive_norm = np.linalg.norm(drive,np.inf)
+                    krylov_before = self._stats['krylov_iterations']
+                    start = best = None
+                    need_rebuild = False
+                    if not direct:
                         products['solution'] = None
                     for attempt in range(3):
                         prescribed = d+np.einsum('m,mij->ij',amplitudes,modes_d)
-                        u,p,r,error,count,momentum,datum = self._linear(load,prescribed,mean,cancel,requested,
-                            products,publish=True,start=start)
-                        start = None
-                        total += count
-                        rates = _factored_scale(amplitudes,(V,),(L,),'generalized rates')
-                        force_r = r if hydro is None else r+hydro['reaction'].reshape(-1, 3)
-                        # A nonzero datum is restored only in the published full reaction.
-                        # Retain a separately contracted datum-free force so a large normal
-                        # constraint load cannot destroy the small force-bearing remainder.
-                        if datum['mean']:
-                            converted_reaction = force_conversion(force_r)
-                            regional_force = np.asarray([math.fsum(float(v) for v in (mode*converted_reaction).flat)
-                                                         for mode in modes])
-                            del converted_reaction
-                        else:
-                            regional_force = np.einsum('mij,ij->m',modes,force_conversion(force_r))
+                        try:
+                            u,p,r,error,_,momentum,datum = self._linear(load,prescribed,mean,cancel,requested,
+                                products,publish=True,start=start)
+                            start = None
+                            rates = _factored_scale(amplitudes,(V,),(L,),'generalized rates')
+                            force_r = r if hydro is None else r+hydro['reaction'].reshape(-1, 3)
+                            # Contract before restoring the datum so a large normal load
+                            # cannot destroy the small force-bearing remainder.
+                            if datum['mean']:
+                                converted_reaction = force_conversion(force_r)
+                                regional_force = np.asarray([math.fsum(float(v) for v in (mode*converted_reaction).flat)
+                                                             for mode in modes])
+                                del converted_reaction
+                            else:
+                                regional_force = np.einsum('mij,ij->m',modes,force_conversion(force_r))
+                        except TectonicsError:
+                            if best is None:
+                                raise
+                            need_rebuild = True
+                            break
+                        force_r = None
                         exterior_force = drag@rates
                         residual = regional_force+exterior_force-drive
-                        relative = np.linalg.norm(residual,np.inf)/max(np.linalg.norm(drive,np.inf),
-                            np.linalg.norm(regional_force,np.inf),np.linalg.norm(exterior_force,np.inf),np.finfo(float).tiny)
-                        if self._method == 'direct' or not relative > _COUPLED_RTOL or attempt == 2:
+                        relative = np.linalg.norm(residual,np.inf)/max(drive_norm,
+                            np.linalg.norm(regional_force,np.inf),np.linalg.norm(exterior_force,np.inf),_TINY)
+                        finite = np.all(np.isfinite(residual)) and math.isfinite(relative)
+                        accepted = finite and relative <= 5e-8
+                        if direct:
+                            break
+                        need_rebuild = not (accepted and (best is None or relative <= best['relative']))
+                        if not need_rebuild:
+                            best = dict(solution=products['solution'], amplitudes=amplitudes, error=error,
+                                        rates=rates, regional_force=regional_force, exterior_force=exterior_force,
+                                        residual=residual, relative=relative)
+                        if not finite or relative <= _COUPLED_RTOL or attempt == 2:
                             break
                         # An iterative solve leaves small force errors. Correct the rates and the flow together.
                         amplitudes = amplitudes-np.linalg.solve(matrix,residual)
                         # Keep only the solution to start from while the next one is solved.
                         start, products['solution'] = products['solution'], None
                         products.pop('raw_divergence', None)
-                        u = p = r = force_r = momentum = datum = None
-                    count = total
+                        u = p = r = momentum = datum = None
+                    if not (accepted if direct else best is not None):
+                        raise TectonicsError('global/regional force balance did not converge')
+                    if need_rebuild:
+                        # Recreate only the winning fields, without a new linear solve.
+                        start = u = p = r = force_r = converted_reaction = momentum = datum = None
+                        products['solution'] = None
+                        products.pop('raw_divergence', None)
+                        best_x = best['solution']
+                        prescribed = d+np.einsum('m,mij->ij',best['amplitudes'],modes_d)
+                        u_vec = np.zeros(3*self._mesh.nv)
+                        u_vec[self._fixed] = prescribed.ravel()[self._fixed]
+                        u_vec[self._free] = best_x[:nf]
+                        p = best_x[nf:nf+npr]
+                        au, viscous = self._velocity_products(u_vec, cancel, products.get('magnitude_a'))
+                        balance = au+self._B.T@p-load
+                        u, r, momentum, datum = self._published_fields(u_vec, balance, viscous, mean)
+                        del best_x, u_vec, au, viscous, balance
+                        error = best['error']
+                        rates = best['rates']
+                        regional_force = best['regional_force']
+                        exterior_force = best['exterior_force']
+                        residual = best['residual']
+                        relative = best['relative']
+                    count = self._stats['krylov_iterations']-krylov_before
                 finally:
+                    best = start = None
                     products.pop('magnitude_a', None)
                     products.pop('solution', None)
-            if not np.all(np.isfinite(residual)) or relative > 5e-8:
-                raise TectonicsError('global/regional force balance did not converge')
             meta['coupling'] = dict(source=coupling_source, modes_sha256=mode_key,
                 external_force_sha256=_digest_array(drive),external_resistance_sha256=_digest_array(drag),
                 force_relative_residual=float(relative), mode_count=n,

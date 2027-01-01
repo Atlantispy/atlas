@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev821 - 2027-01-01
+
+### Fixed
+
+- GMRES and multigrid now keep the best passing plate force balance if a later correction fails numerically or makes the balance worse. The work and torque checks still apply. Choosing an earlier solution can change the result ID. Iterative coupled solves reserve space for one extra solution, so a tight memory budget can now refuse a solve. (#138)
+
 ## 0.1.0.dev820 - 2026-12-31
 
 ### Changed
