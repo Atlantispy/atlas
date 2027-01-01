@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev827 - 2027-01-01
+
+### Fixed
+
+- Diagnostic chain journals record retries even on the final save. Chain configuration
+  rejects non-finite wait settings. Restart and continuation reports now list the save
+  families eligible under the staged settings, including earlier package changes.
+- Combined projects report oversized JSON and invalid timing values more precisely.
+  W12 retries cache publication when the destination is temporarily busy.
+- The plate reference command ignores stale bytecode without scanning source directories.
+  Desktop builds publish the verified Electron download and build manifest by atomic rename.
+
 ## 0.1.0.dev826 - 2027-01-01
 
 ### Fixed

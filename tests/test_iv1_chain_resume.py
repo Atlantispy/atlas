@@ -1434,7 +1434,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertIsNone(out['actual_rerun_from'])
         self.assertIsNone(out['rerun_from_mismatch'])
         self.assertEqual(out['earliest_affected_step'], '5-interval-producer')
-        self.assertEqual(out['kept_saves'], ['queries', 'enclosure', 'heat_faces', 'measurements'])   # #91 Slice 2c: unnamed families are kept
+        self.assertEqual(out['kept_saves'], ['queries', 'enclosure', 'heat_faces'])   # Template omits resumed measurements.
         self.assertIsNone(out['chain_exit'])
         self.assertTrue(Path(out['config']['path']).is_file())
         self.assertTrue(Path(out['issue_record']['path']).is_file())

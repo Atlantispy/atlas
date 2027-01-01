@@ -97,6 +97,16 @@ def _keeps_config(config, keeps, parsed, pkg_change):
         config['keep_query_leftovers'] = values.pop()
 
 
+def _effective_kept_saves(config, effective_pkg_change, *, continuation=False):
+    """Families the staged settings ask to keep, regardless of which saves can be restored."""
+    takes_meas = not continuation and config.get('takes_resumed_measurements', False)
+    if type(effective_pkg_change) is not dict:
+        keep_leftovers = config.get('keep_query_leftovers', True)
+        return [f for f in KEEPS_FAMILIES if (takes_meas if f == 'measurements' else keep_leftovers)]
+    return [f for f in KEEPS_FAMILIES
+            if (f != 'measurements' or takes_meas) and effective_pkg_change.get(f'keeps_{f}', True)]
+
+
 def _parse_keeps(keeps, *, default_keep=True):
     """``default_keep`` False (an upgrade to another build): a family left out is discarded."""
     normalized = {family: (True, KEPT_BY_DEFAULT) if default_keep else (False, None) for family in KEEPS_FAMILIES}
@@ -1204,7 +1214,7 @@ def stage_restart(
             in_place=target_home is None or (home is not None and chain.same_path(Path(target_home), home)),
         )
 
-    kept_saves = [family for family, (flag, _) in parsed_keeps.items() if flag]
+    kept_saves = _effective_kept_saves(staged_config, staged_issue.get('package_change'))
     journal_target = str(packet_dir / 'journal' / 'CHAIN-JOURNAL.json')
     result = {
         'status': 'STAGED',
@@ -1402,7 +1412,7 @@ def stage_continuation(
             in_place=target_home is None or (home is not None and chain.same_path(Path(target_home), home)),
         )
 
-    kept_saves = [family for family, (flag, _) in parsed_keeps.items() if flag]
+    kept_saves = _effective_kept_saves(staged_config, staged_issue.get('package_change'), continuation=True)
     journal_target = str(packet_dir / 'journal' / 'CHAIN-JOURNAL.json')
     result = {
         'status': 'STAGED',

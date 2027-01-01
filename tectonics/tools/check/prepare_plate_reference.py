@@ -18,14 +18,17 @@ import tempfile
 from urllib.request import urlopen
 from urllib.parse import urlparse
 
-ROOT=Path(__file__).resolve().parents[2]
+_script = Path(__file__).resolve()
+ROOT = _script.parents[2]
 sys.dont_write_bytecode=True
+if __name__ == '__main__':
+    # -B stops writes only. No cached bytecode can live beneath a regular file.
+    sys.pycache_prefix = str(_script)
 sys.path.insert(0,str(ROOT/'src'))
 
 # An incremental delivery omits unchanged baseline files by design. Diagnose a
 # standalone overlay BEFORE package imports, rather than exposing a traceback or
-# attempting to invent/download replacement modules. -B alone does not forbid
-# reading pre-existing local bytecode, so use the verification runner's policy.
+# attempting to invent/download replacement modules.
 try:
     package = ROOT/'src'/'atlas_tectonics'
     shared = ROOT.parent/'shared'/'src'/'atlas_shared'
@@ -36,8 +39,6 @@ try:
                           'or use the complete self-contained delivery; no replacement modules are needed')
     if any(p.is_symlink() for root in (package, shared) for p in (root, *root.parents)):
         raise ValueError('linked local source directories are refused')
-    if any(next(root.rglob('*.pyc'), None) is not None for root in (package, shared)):
-        raise ValueError('local bytecode exists; use a clean source-only checkout')
     sys.path.insert(1, str(shared.parent))
     from atlas_tectonics.plates.reference_dataset import (source_manifest,
         load_pb2002,ReferenceDataError,PB2002_FILES)

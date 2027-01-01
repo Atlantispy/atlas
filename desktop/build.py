@@ -2,10 +2,12 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import shutil
 import stat
 import subprocess
+import tempfile
 import zipfile
 
 import prepare_python
@@ -175,7 +177,17 @@ def _write_build_manifest(output, files, *, inputs=None):
                 'status': 'WORKING NON-CANON', 'scientific_acceptance': False, 'files': files}
     if inputs is not None:
         manifest['inputs'] = inputs
-    manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    # Keep interrupted writes outside the launcher's inventory.
+    fd, tmp_path = tempfile.mkstemp(prefix='.bm-', suffix='.tmp', dir=output.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(json.dumps(manifest, indent=2) + '\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_path, manifest_path)
+    except BaseException:
+        Path(tmp_path).unlink(missing_ok=True)
+        raise
     return manifest_path.stat().st_size
 
 

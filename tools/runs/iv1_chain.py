@@ -4811,7 +4811,8 @@ def load_config(path, pin):
     # own width is in the pool record (check_pool).
     require(type(config['heat_workers']) is int and config['heat_workers'] >= 2, 'heat_workers must be an integer >= 2')
     for name in ('ram_wait_seconds', 'ram_poll_seconds', 'cores_sample_seconds'):
-        require(type(config[name]) in (int, float) and config[name] > 0, f'{name} must be a positive number')
+        require(type(config[name]) in (int, float) and 0 < config[name] <= sys.float_info.max,
+                f'{name} must be a positive finite number')
     if config['resume_from'] is not None:
         pinned(config['resume_from'], 'resume_from')
         require(Path(config['resume_from']['path']).is_absolute(), 'resume_from needs an absolute journal path')
@@ -4856,12 +4857,15 @@ def load_home_owner(config):
 
 def save_journal(path, journal, replace):
     temporary = path.with_suffix('.tmp')
-    with temporary.open('w', encoding='utf-8') as stream:
-        stream.write(json.dumps(journal, indent=1, sort_keys=True))
-        stream.flush()
-        os.fsync(stream.fileno())
+    dirty = True
     for attempt in range(SAVE_TRIES):
         try:
+            if dirty:
+                with temporary.open('w', encoding='utf-8') as stream:
+                    stream.write(json.dumps(journal, indent=1, sort_keys=True))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                dirty = False
             replace(temporary, path)
             return
         except PermissionError:
@@ -4869,6 +4873,7 @@ def save_journal(path, journal, replace):
                 raise
             if attempt == 0:
                 journal['save_retries'] = journal.get('save_retries', 0)+1
+                dirty = True
             time.sleep(SAVE_WAIT_SECONDS)
 
 

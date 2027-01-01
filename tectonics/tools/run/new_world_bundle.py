@@ -17,7 +17,6 @@ from functools import partial
 import hashlib
 from itertools import chain
 import json
-import math
 import os
 from pathlib import Path
 import secrets
@@ -43,6 +42,7 @@ FIXED = ('request.json', 'initial.json', 'prefix.json', 'status.json')
 _SELF = Path(__file__).resolve()
 _SELF_HASH = hashlib.sha256(_SELF.read_bytes()).hexdigest()
 MESSAGES = {
+    'INPUT_TOO_LARGE': 'JSON input exceeds size or structure limits.',
     'INVALID_BUNDLE': 'The combined project is damaged, inconsistent or unsupported.',
     'BUNDLE_LIMIT': 'The combined project exceeds its file, record or total size limit.',
     'BUNDLE_WORLD_MISMATCH': 'A saved run belongs to a different original world.',
@@ -274,7 +274,8 @@ def _validate_job(directory, world, world_entry, count, fallback, *, select_inde
         _fail('UNSTABLE_JOB')
     if (type(state.get('timings')) is not dict or set(state['timings']) !=
             {'prepare_s','physics_s','store_s','restore_s','elapsed_s'}
-            or any(type(v) not in (int,float) or not math.isfinite(v) or v < 0 for v in state['timings'].values())):
+            or any(type(v) not in (int, float) or not 0 <= v <= sys.float_info.max
+                   for v in state['timings'].values())):
         _fail()
     error = state.get('error')
     if error is not None and (type(error) is not dict or set(error) != {'code','message'}

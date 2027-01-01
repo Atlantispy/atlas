@@ -33,6 +33,8 @@ import tempfile
 import threading
 import time
 
+from atlas_shared.execution.save_points import replace_with_retry
+
 
 MAX_RECORD_BYTES = 8 * 1024 * 1024
 DEFAULT_MAX_BYTES = 256 * 1024 * 1024
@@ -478,7 +480,7 @@ class Store:
                         handle.flush()
                         os.fsync(handle.fileno())
                     _check_path(path, missing=True, directory=False)
-                    os.replace(temporary, path)
+                    replace_with_retry(temporary, path)
                     temporary = None
                     self._stats["writes"] += 1
                     self._stats["bytes_written"] += len(raw)
