@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev824 - 2027-01-01
+
+### Fixed
+
+- Worker error summaries prioritise the final retained error line and redact recognised paths.
+  Long stderr files contribute a bounded tail with the first cut fragment discarded.
+- Worker sizing uses the highest peak across pass, run and machine history. Each save with new
+  readings for a peak key contributes one maximum to that key's five stored values.
+- The queue ignores a waiting ticket when its recorded process start time differs from the current
+  holder of that process ID. Running tickets retain their existing recovery rules.
+
 ## 0.1.0.dev823 - 2027-01-01
 
 ### Fixed

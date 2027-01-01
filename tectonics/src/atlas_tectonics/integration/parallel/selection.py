@@ -307,20 +307,17 @@ def exact_estimate(row):
     return dict(basis='exact-request', low=0.8*row[1], mid=row[1], high=1.25*row[1], samples=1, share=1.0)
 
 
-def _public(text):
-    """An error text as the decision record may carry it: bounded, and naming no path.
-
-    A decision is printed and saved beside a run's artifacts, and a worker's
-    stderr or an OSError names directories of this machine. The first line
-    and, of a longer text such as a traceback, its last line are kept;
-    whatever reads like a path is cut to the end of its line. The complete
-    text stays where it was raised and on the session's ``last_error``.
-    """
-    lines = [line.strip() for line in str(text).splitlines() if line.strip()]
-    if len(lines) > 2:
-        lines = [lines[0], lines[-1]]
-    # Each line is bounded before it is searched: more than the record keeps is never needed.
-    return ' ... '.join(re.sub(_PATHLIKE, '<path>', line[:1000]) for line in lines)[:400]
+def _public(text, limit=400):
+    """Redact recognised paths on each retained line and give the final error priority."""
+    lines = [line for line in map(str.strip, str(text).splitlines()) if line]
+    if not lines:
+        return ''
+    tail = re.sub(_PATHLIKE, '<path>', lines[-1][:1000])
+    sep = ' ... '
+    room = limit-len(sep)-len(tail)
+    if len(lines) == 1 or room <= 0:
+        return tail[:limit]
+    return re.sub(_PATHLIKE, '<path>', lines[0][:1000])[:room]+sep+tail
 
 
 def _text(error):

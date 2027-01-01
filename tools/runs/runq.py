@@ -754,6 +754,11 @@ def reap(q):
     return changed
 
 
+def pid_alive(pid, birth=None):
+    """Treat a live PID as the same process unless its birth proves reuse."""
+    return pid_exists(pid) and (birth is None or small_birth(pid) in (None, birth))
+
+
 def lock_holder():
     try:
         held = json.loads(LOCK.read_text(encoding='utf8'))
@@ -763,18 +768,12 @@ def lock_holder():
         return {'unreadable': True}
     if held.get('ci_admission'):
         return held
-    pid = int(held.get('pid', -1))
-    if not pid_exists(pid):
-        return None  # stale
-    born = held.get('birth')
-    if born is not None and small_birth(pid) not in (None, born):
-        return None  # stale: the pid now belongs to another process (decision 1188)
-    return held
+    return held if pid_alive(int(held.get('pid', -1)), held.get('birth')) else None
 
 
 def try_lock(t, ci=None, ci_job=None):
-    body = json.dumps(dict(owner=t['owner'], pid=os.getpid(), msys_pid=os.getpid(),
-                           expected_peak_gib=float(t['gib']), started=now(), birth=small_birth(os.getpid()),
+    body = json.dumps(dict(owner=t['owner'], pid=t['waiting_pid'], msys_pid=t['waiting_pid'],
+                           expected_peak_gib=float(t['gib']), started=now(), birth=t['waiting_birth'],
                            what='queue %s: %s (TOTAL)' % (t['id'], t['what']),
                            **({'ci_admission': ci, 'ci_exclusive': bool(t.get('exclusive')),
                                'ci_job': ci_job, 'ci_ticket': t['id']} if ci else {})))
@@ -1086,7 +1085,7 @@ def wait_binding(row):
             'sha256': row.get('launch', {}).get('sha256')}
 
 
-def live_waiters(q):
+def live_waiters(q, own=None):
     rows = []
     for row in q['tickets']:
         launch = row.get('launch')
@@ -1097,7 +1096,7 @@ def live_waiters(q):
                        or not launch.get('go_at') or not launch.get('ready_at')
                        or not launch.get('authority') or go_expired(launch) or q.get('pause')):
             continue
-        if row.get('waiting_pid') and pid_exists(row['waiting_pid']):
+        if row is own or (row.get('waiting_pid') and pid_alive(row['waiting_pid'], row.get('waiting_birth'))):
             rows.append(row)
     return sorted(rows, key=lambda row: row['pos'])
 
@@ -1319,7 +1318,9 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
     start = time.time()
     said = None
     key = cmd_key(command)  # before the run, while new output folders don't exist yet
-    job_nm = 'Local\\runq-run-%s-%d' % (tid, os.getpid())
+    my_pid = os.getpid()
+    my_birth = small_birth(my_pid)
+    job_nm = 'Local\\runq-run-%s-%d' % (tid, my_pid)
     job = make_job(job_nm)
     tracker = 'job' if job else 'children'
     cpu_wait_deadline = time.monotonic() + 90 if strict_cpu_wait else None
@@ -1334,8 +1335,9 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                 raise SystemExit('enrolled ticket requires the worker command')
             binding_problem = bound_problem(q, t, bound, claimed=True) if bound is not None else None
             if binding_problem:
-                if t.get('waiting_pid') == os.getpid():
+                if t.get('waiting_pid') == my_pid:
                     t.pop('waiting_pid')
+                    t.pop('waiting_birth', None)
                     t.pop('waiting_digest', None)
                     save(q)
                 raise SystemExit('strict admission refused (no command started): ' + binding_problem)
@@ -1353,20 +1355,22 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                 t['status'] = 'queued'
                 t.pop('ended', None); t.pop('exit', None)
             if t['status'] != 'queued' and bound is None:
-                if strict_admission and t.get('waiting_pid') == os.getpid():
+                if strict_admission and t.get('waiting_pid') == my_pid:
                     t.pop('waiting_pid')
+                    t.pop('waiting_birth', None)
                 save(q)
                 raise SystemExit('ticket %s is %s, not queued' % (tid, t['status']))
-            if (strict_admission and t.get('waiting_pid') not in (None, os.getpid())
-                    and pid_exists(t['waiting_pid'])):
+            if (strict_admission and t.get('waiting_pid') not in (None, my_pid)
+                    and pid_alive(t['waiting_pid'], t.get('waiting_birth'))):
                 raise SystemExit('strict admission refused: ticket already has a live waiting runner')
-            t['waiting_pid'] = os.getpid()
+            t['waiting_pid'] = my_pid
+            t['waiting_birth'] = my_birth
             if bound is not None:
                 t['waiting_digest'] = bound[0]
             busy = [x['id'] for x in q['tickets'] if x['status'] == 'running']
             # Order applies among tickets whose runner is actually waiting, so a ticket that
             # hasn't been launched yet can't block the ones behind it.
-            ready = live_waiters(q)
+            ready = live_waiters(q, t)
             head = ready[0]['id'] if ready else None
             free = monitor.free_memory() / GIB
             why = None
@@ -1443,8 +1447,9 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                     unlock()
                     why = 'GO expired'
             if strict_admission and why is not None and not retry_cpu:
-                if t.get('waiting_pid') == os.getpid():
+                if t.get('waiting_pid') == my_pid:
                     t.pop('waiting_pid')
+                    t.pop('waiting_birth', None)
                     t.pop('waiting_digest', None)
                 save(q)
                 raise SystemExit('strict admission refused (no command started): ' + why)
@@ -1454,17 +1459,19 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                         ci_claim(ci)
                     except OSError as error:
                         unlock()
-                        if t.get('waiting_pid') == os.getpid():
+                        if t.get('waiting_pid') == my_pid:
                             t.pop('waiting_pid')
+                            t.pop('waiting_birth', None)
                         save(q)
                         raise SystemExit(f'cannot claim the local CI attempt: {error}') from error
                 if fc is None:
                     fc = cpu_gate_sample if strict_admission else round(free_cores(), 1)
-                t.update(status='running', started=now(), runner_pid=os.getpid(), free_cores_at_start=fc,
+                t.update(status='running', started=now(), runner_pid=my_pid, free_cores_at_start=fc,
                          free_gib_at_start=round(free, 1), mem_need_gib=need,
                          pred_peak_gib=round(pred, 2), pred_basis=basis, cmd_key=key,
                          job_name=job_nm if job else None, tracker=tracker)
                 t.pop('waiting_pid', None)
+                t.pop('waiting_birth', None)
                 t.pop('waiting_digest', None)
                 if ci:
                     t.update(ci_admission=ci, limit_seconds=booked, limit_basis=budget_basis)
@@ -1536,7 +1543,7 @@ def cmd_run(tid, command, *, strict_admission=False, strict_cpu_wait=False, boun
                 cpu, last_at = max(cpu, seconds), at
             else:
                 cpu, cpu_basis = cpu_seconds(job, me)
-            peak = max(peak, tracked_rss_gib(job, me, exclude={os.getpid()}))
+            peak = max(peak, tracked_rss_gib(job, me, exclude={my_pid}))
             if time.time() - last_scan > 30:
                 last_scan = time.time()
                 small_max = max(small_max, small_running())
@@ -1751,7 +1758,7 @@ def cmd_status(show_all):
         extra = t.get('note') or t.get('why', '')
         if t['status'] == 'queued':
             wp = t.get('waiting_pid')
-            extra = ('[launched] ' if wp and pid_exists(wp) else '[not launched] ') + extra
+            extra = ('[launched] ' if wp and pid_alive(wp, t.get('waiting_birth')) else '[not launched] ') + extra
         elif t['status'] == 'held' and t.get('ticket_hold'):
             extra = '[HELD: %s] ' % t['ticket_hold'] + extra
         if 'limit_basis' in t:
@@ -1862,7 +1869,7 @@ def enroll(q, args):
         q['next_id'] += 1
         q['tickets'].append(row)
     else:
-        if row.get('waiting_pid') and pid_exists(row['waiting_pid']):
+        if row.get('waiting_pid') and pid_alive(row['waiting_pid'], row.get('waiting_birth')):
             raise SystemExit('ticket has a live waiting runner')
         previous = row.get('launch')
         if previous and args.replaces != previous['sha256']:
@@ -1905,6 +1912,7 @@ def enroll(q, args):
         row['launch'] = launch
         row['ticket_hold'] = 'exact review and authority pending'
         row.pop('waiting_pid', None)
+        row.pop('waiting_birth', None)
         row.pop('waiting_digest', None)
         row.pop('cpu_wait', None)
     if args.bounded_cpu_wait:
@@ -2177,7 +2185,9 @@ def main():
                 if args.state == 'on' and t['status'] == 'queued':
                     t['status'] = 'held'
                 elif args.state == 'off' and t['status'] == 'held' and not t.get('ticket_hold'):
-                    t['status'] = 'queued'; t.pop('waiting_pid', None)
+                    t['status'] = 'queued'
+                    t.pop('waiting_pid', None)
+                    t.pop('waiting_birth', None)
             print('hold', args.state, args.why if args.state == 'on' else '')
         elif args.cmd == 'pause':
             q['pause'] = args.why if args.state == 'on' else None
@@ -2200,7 +2210,9 @@ def main():
             else:
                 t.pop('ticket_hold', None)
                 if t['status'] == 'held' and not q.get('hold'):
-                    t['status'] = 'queued'; t.pop('waiting_pid', None)
+                    t['status'] = 'queued'
+                    t.pop('waiting_pid', None)
+                    t.pop('waiting_birth', None)
             print('ticket', t['id'], t['status'], t.get('ticket_hold', ''))
         elif args.cmd == 'setcpu':
             t = find(q, args.ticket)

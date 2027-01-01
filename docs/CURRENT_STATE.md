@@ -1,6 +1,10 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 1 January 2027, tectonics `0.1.0.dev823` and `atlas-shared` `0.1.61`.
+**Source baseline** — `remake` on 1 January 2027, tectonics `0.1.0.dev824` and `atlas-shared` `0.1.62`.
+
+Use a fresh package for dev824. The admission and worker changes together are ineligible for a
+mixed `iv1_chain.py` package-change continuation. The separate diagnostic upgrade route retains
+its journal and source requirements and does not permit continuation.
 
 A fresh two-interval regional calculation with one ridge and one trench completed on dev809. All 454 scored rows in interval 1 and 674 in interval 2 stayed within the 0.1% limit, for each interval and since birth. The largest was 0.0993%. Repeating interval 2 from the saved interval 1 in a new process gave the same temperatures, stored heat and score records. Cancelling it before publication left the saved interval 1 unchanged. This does not cover contacts that split, retire or reopen, or more than two intervals.
 

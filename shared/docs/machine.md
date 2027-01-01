@@ -49,8 +49,10 @@ Execution only: nothing here enters a scientific result.
   down at launch); `adaptive,cores=..,memory_gib=..` sets ceilings that only lower;
   `manual,cores=..,memory_gib=..` needs both values and may name a stage width. A bad value stops
   the run at launch.
-- A figure comes from samples in a fixed order (this pass, the run's earlier passes, then the
-  store for this machine); none is assumed.
+- Medians use the first available samples from the pass, run or machine store. Worker peaks use the
+  maximum across all three. Each successful save contributes one maximum for each peak key sampled
+  since the previous successful save. Five later contributions for the same key displace it from
+  the store. The running process still retains its own high-water mark.
 - `resources_monitor.py` uses the standard library and psutil only and imports nothing of the
   package, so the chain driver and run queue can load it by path.
 - `windows_process.py` uses the standard library only and binds nothing until first used. A pid that

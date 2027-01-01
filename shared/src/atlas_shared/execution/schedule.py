@@ -1441,7 +1441,7 @@ class Schedule:
         if self.stopped is None:
             self.stopped, self.reason = reason, reason
             self._release_pending(self.session, permanent=True)
-            self.detail = None if detail is None else str(detail)[:400]
+            self.detail = None if detail is None else str(detail)[:4096]
             self.reasons[reason] = self.reasons.get(reason, 0)+1
 
     def stop_planning(self):

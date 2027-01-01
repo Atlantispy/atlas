@@ -57,6 +57,7 @@ from atlas_tectonics.integration.parallel.results import (FitWitness, MeasureHin
 from atlas_tectonics.integration.geometry.volume_bounds import _Arena
 
 MAX_INPUT = 2 << 20
+_STDERR_TAIL_BYTES = 3840  # Leave room for the diagnostic prefix in last_error.
 SCREEN_DECODED_MAX = 16 << 20   # the wall screen's one-support slot holds no larger decode
 SCREEN_READ_WORKSPACE = 1 << 20     # above the store's streaming workspace for one record (384 KiB and a chunk)
 MAX_RESULT = 1 << 20
@@ -877,7 +878,14 @@ class _Child:
 
     def _stderr(self):
         with (self.directory/'stderr.txt').open('rb') as errors:
-            return errors.read(4096).decode('utf8', errors='replace')
+            size = errors.seek(0, 2)
+            if size > _STDERR_TAIL_BYTES:
+                errors.seek(size-_STDERR_TAIL_BYTES)
+                # A fragment starting inside a path can evade redaction.
+                tail = errors.read(_STDERR_TAIL_BYTES).partition(b'\n')[2]
+                return '...\n'+tail.decode('utf8', errors='replace')
+            errors.seek(0)
+            return errors.read(size).decode('utf8', errors='replace')
 
     def serve(self, path, binding_bytes):
         """A kept worker's next batch: its result once its done file is seen.

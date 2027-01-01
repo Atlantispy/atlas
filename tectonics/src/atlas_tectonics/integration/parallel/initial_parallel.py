@@ -28,7 +28,7 @@ import time
 
 from atlas_tectonics.integration.geometry import differential_geometry as G
 from . import dispatch as P
-from .selection import WIDTH_RECHECK_SECONDS
+from .selection import WIDTH_RECHECK_SECONDS, _public
 from atlas_shared.machine import resources_monitor as MON
 from atlas_shared.machine import resources_gate as RG
 from atlas_tectonics.integration.geometry.component_volume_parallel import ComponentParallelSession, request_for
@@ -213,7 +213,7 @@ class InitialParallel:
                 headers[sid] = (row['interval_id'], row['start_time_s'], row['end_time_s'])
         except Exception as error:
             # Malformed input is the serial body's to refuse at its own position.
-            self.report['note'] = 'positions: %s' % str(error)[:512]
+            self.report['note'] = 'positions: %s' % _public(error, limit=512)
             return None
         if len(positions) != count:
             # A repeated query would make "passed" ambiguous; stay serial.
@@ -224,12 +224,12 @@ class InitialParallel:
                                              workers=self.workers, relative_error=relative_error,
                                              support_headers=headers, **self.options)
         except Exception as error:
-            self.report['note'] = 'session: %s' % str(error)[:512]
+            self.report['note'] = 'session: %s' % _public(error, limit=512)
             return None
         context = self.context
         if not session.open(lambda: context):
-            self.report['note'] = 'session: %s' % str(session.plan.get('funding') or session.last_error
-                                                       or 'not opened')[:512]
+            detail = session.plan.get('funding') or session.last_error or 'not opened'
+            self.report['note'] = 'session: %s' % _public(detail, limit=512)
             return None
         self.session, self.positions = session, positions
         self.report['opened'] = True
@@ -287,7 +287,7 @@ class InitialParallel:
         except Exception as error:
             # Malformed or unsupported read-ahead is not a failure at an earlier
             # position: the serial body meets the same input at its own.
-            self.report['note'] = 'read-ahead: %s' % str(error)[:512]
+            self.report['note'] = 'read-ahead: %s' % _public(error, limit=512)
             self._stop_reading()
 
     def _launch(self, session, taken):
@@ -300,7 +300,7 @@ class InitialParallel:
         batch = session.launch([(support, cell, 'start', {}) for _, support, cell in shipped],
                                timeout=session.timeout)
         if batch is None:
-            self.report['note'] = 'launch: %s' % str(session.last_error or 'refused')[:512]
+            self.report['note'] = 'launch: %s' % _public(session.last_error or 'refused', limit=512)
             if session.stats.get('refused', 0) > refused_before:
                 # Funding refusal leaves shipped positions serial and resumes future ones only.
                 pending = session.running()
@@ -418,7 +418,7 @@ class InitialParallel:
                 # Scheduling observations for the caller's report; never part of a record.
                 self.report.update(stats=dict(session.stats), cause=session.cause, log=list(session.log),
                                    seconds={k: round(v, 3) for k, v in session.seconds.items()},
-                                   last_error=None if session.last_error is None else str(session.last_error)[:512])
+                                   last_error=None if session.last_error is None else _public(session.last_error, limit=512))
                 if session.stats.get('peak_child_rss'):
                     # The admission pool's largest worker peak sizes the next launch's pool.
                     MON.Timings().add(('admission', 'worker', 'peak'), session.stats['peak_child_rss'])

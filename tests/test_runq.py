@@ -30,7 +30,7 @@ def definitions(source=None, names=None):
         'SMALL_JOB_GONE', 'SMALL_KILL_MARK', 'booking_values', 'ci_binding', 'ci_command',
         'ci_final', 'ci_launcher_config', 'cmd_run', 'go_expired', 'key_script', 'known_ci',
         'live_waiters', 'lock_holder', 'machine_config', 'main', 'mem_need', 'partial_peak',
-        'pending', 'pending_continuation', 'predict_seconds', 'reservations', 'wait_binding',
+        'pending', 'pending_continuation', 'pid_alive', 'predict_seconds', 'reservations', 'wait_binding',
     }
     body = []
     for node in tree.body:
@@ -92,6 +92,7 @@ class RunFixture:
             load=lambda: copy.deepcopy(self.queue), save=self.save, reap=Mock(),
             find=lambda queue, tid: next(t for t in queue['tickets'] if t['id'] == tid),
             predict_peak=lambda key, booking: (booking, 'stub booking'), pid_exists=lambda pid: True,
+            small_birth=lambda pid: 100.0,
             psutil=SimpleNamespace(
                 virtual_memory=lambda: SimpleNamespace(available=10 * 2 ** 30),
                 Process=lambda pid: object(), Error=OSError),
@@ -411,7 +412,7 @@ class StrictAdmissionTests(unittest.TestCase):
 
 class LockHolderTests(unittest.TestCase):
     def holder(self, body, alive, birth_now):
-        ns = definitions(names={'lock_holder'})
+        ns = definitions(names={'lock_holder', 'pid_alive'})
         with tempfile.TemporaryDirectory() as d:
             lock = Path(d) / 'lock.json'
             lock.write_text(json.dumps(body), encoding='utf8')
@@ -699,7 +700,7 @@ class AdaptiveTests(unittest.TestCase):
         fixture.ns['try_lock'].side_effect = lambda t, ci, job: float(t['gib']) == 0.0
         self.check_adaptive_start(fixture, 3, 2)
         self.assertEqual((fixture.ticket['gib'], fixture.ticket['gib_basis']), (0.0, 'none'))
-        ns = definitions(names={'unrealised_gib', 'cmd_status'})
+        ns = definitions(names={'unrealised_gib', 'cmd_status', 'pid_alive'})
         ns.update(_K32=None, psutil=SimpleNamespace(Process=lambda pid: object(), Error=RuntimeError),
                   tree_rss_gib=lambda root: 0.25, ci_launcher_config=lambda: (None, None))
         self.assertEqual(ns['unrealised_gib'](running[0]), 0.0)
@@ -707,7 +708,7 @@ class AdaptiveTests(unittest.TestCase):
                   'mode': 'adaptive'}
         ns.update(Mutex=fixture.mutex, load=lambda: {'tickets': [running[0], queued]},
                   reap=lambda q: False, save=Mock(), lock_holder=lambda: None,
-                  pid_exists=lambda pid: True, GIB=2 ** 30,
+                  pid_exists=lambda pid: True, small_birth=lambda pid: 100.0, GIB=2 ** 30,
                   monitor=SimpleNamespace(free_memory=lambda: 2 ** 33))
         out = io.StringIO()
         with redirect_stdout(out):

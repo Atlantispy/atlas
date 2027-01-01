@@ -2,8 +2,8 @@
 the holder of measured samples with its store. Every reader that sizes a pool, gates a start or prices a plan takes
 its figures from here; resources_gate decides from a reading handed to it.
 
-A figure is taken from samples in one order (this pass, then the run's earlier passes, then what is stored for this
-machine) and none is assumed. Standard library and psutil only, and nothing of the package, so the chain driver and
+Medians use the first available source (pass, run, machine store). Peaks span all three sources.
+Standard library and psutil only, and nothing of the package, so the chain driver and
 the run queue can load this file by its path. Execution only: nothing here enters a result.
 SPDX-License-Identifier: AGPL-3.0-only
 """
@@ -12,7 +12,7 @@ import json
 import os
 import platform
 
-KEPT = 5    # samples kept for each name: the last five
+KEPT = 5    # recent readings for medians, recent contributions for stored peaks
 STORE = 'machine-resources.json'
 STORE_SCHEMA = 'atlas.machine-resources.r1'
 
@@ -141,15 +141,25 @@ _stored = None   # name: the store's samples for this machine, read once
 class Timings:
     """One pass's measured samples, by name: (the pass's family, the kind of worker, the figure).
 
-    A figure is the median of this pass's samples, else of the run's earlier passes', else of the stored ones; a
-    peak is the largest of them, in the same order. None while there is none: the reader takes its neutral value.
+    A figure uses the first available median. A peak is the largest observation across sources.
+    Each successful save contributes one maximum per peak key sampled since the previous save.
     """
     def __init__(self):
         self._pass = {}
 
     def add(self, name, value):
+        peak = name[-1] == 'peak'
         for kept in (self._pass, _run, _unsaved):
-            kept.setdefault(name, deque(maxlen=KEPT)).append(value)
+            samples = kept.get(name)
+            if peak:
+                if samples is None:
+                    kept[name] = [value]
+                elif value > samples[0]:
+                    samples[0] = value
+            else:
+                if samples is None:
+                    samples = kept[name] = deque(maxlen=KEPT)
+                samples.append(value)
 
     def _seen(self, name, stored):
         for seen in (self._pass.get(name), _run.get(name), (_stored or {}).get(name) if stored is None else stored):
@@ -162,8 +172,10 @@ class Timings:
         return None if seen is None else median(seen)
 
     def peak(self, name, stored=None):
-        seen = self._seen(name, stored)
-        return None if seen is None else max(seen)
+        if stored is None:
+            stored = (_stored or {}).get(name)
+        sources = self._pass.get(name), _run.get(name), stored
+        return max((value for samples in sources if samples for value in samples), default=None)
 
 
 def _machine():
