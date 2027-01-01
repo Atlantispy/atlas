@@ -243,11 +243,13 @@ keeps the initial temperature departure; the ledger's exchange accounts own the
 current stocks (a copy rebuilt and identity-checked by the ledger), dated at each
 commit's time. Named exteriors are declared once when the ledger is created, each a
 source or a sink with an ASCII-token name that differs, even ignoring case, from every
-stock node and material cohort; they are bound into the ledger identity. Checked for
-every transfer, in order, before anything is written:
+stock node and material cohort; they are bound into the ledger identity.
+Callers must supply each inventory component exactly once per transfer, in
+any order. The ledger applies the amounts by name in inventory order.
+It checks each transfer in order before writing:
 
-- units are whole kg and J (per-metre strip quantities cannot enter), the basis is the
-  stocks' own, and the component set is the inventory's;
+- units are whole kg and J (per-metre strip quantities cannot enter) and the
+  basis is the stocks' own;
 - donor and receiver are stock nodes or declared exteriors; a column material cohort
   is refused (the closed strip exchanges no material); exterior-to-exterior, a sink
   that supplies and a source that receives are refused;

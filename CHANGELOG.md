@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev822 - 2027-01-01
+
+### Fixed
+
+- The exchange ledger now moves each named component even when the stock lists components in a different order. The workflow guide clarifies that callers must supply the complete set. (#138)
+- Magma phase checks now match each mass to its thermal properties by name, both initially and after transfer. Material circulating back to the same reservoir still counts towards gross transfers but no longer drains the reservoir or masks smaller flows. (#138)
+
 ## 0.1.0.dev821 - 2027-01-01
 
 ### Fixed

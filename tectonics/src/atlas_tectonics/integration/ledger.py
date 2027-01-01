@@ -413,7 +413,8 @@ def _apply(ledger_id, parent_key, interval, key, exchange, transfers, applied, e
             raise ExchangeRefused('an incomplete transfer proposal') from exc
         except TectonicsError as exc:
             raise ExchangeRefused(str(exc)) from exc
-        moved = [Fraction(value) for _, value in transfer.component_mass_kg]
+        by_name = dict(transfer.component_mass_kg)
+        moved = [Fraction(by_name[name]) for name in inventory.component_ids]
         moved_j = Fraction(transfer.enthalpy_j)
         digest = _label_digest(ledger_id, transfer.label)
         ends = []
@@ -449,7 +450,7 @@ def _apply(ledger_id, parent_key, interval, key, exchange, transfers, applied, e
                       interval=dict(start_s=interval[0], end_s=interval[1], start_step=interval[2],
                                     end_step=interval[3]),
                       label=transfer.label, producer=transfer.producer, donor=transfer.donor,
-                      receiver=transfer.receiver, component_mass_kg=dict(transfer.component_mass_kg),
+                      receiver=transfer.receiver, component_mass_kg=by_name,
                       enthalpy_j=transfer.enthalpy_j, basis=transfer.basis, units=UNITS)
         records.append(dict(record, transfer_id=hashlib.sha256(bounded_record(record, 'transfer record', _json, LedgerError)).hexdigest()))
         digests.append(digest)

@@ -142,10 +142,11 @@ class PreparedMagmaticTransfer:
 
     Rates are supplied kg/s, rows donors/columns receivers. Arbitrary variable-
     mass mixing is admitted only before a singular mixed-reservoir exhaustion.
-    Pure finite-feed exhaustion is an exact supported event. No empty node may
+    Pure finite-feed exhaustion is supported on the exact route. No empty node may
     pass material through without a separate prescribed zero-storage closure.
 
-    A supplied thermal law checks each declared source at preparation and in
+    A supplied thermal law must name the same components as the inventory,
+    each once, in any order. It checks each declared source at preparation and in
     every published remainder: source-melt fully liquid, source-solid solid.
     A node without latent heat is judged by T against the common Tm instead
     (melt above, solid below) and is refused at exactly Tm. Empty nodes pass.
@@ -180,10 +181,15 @@ class PreparedMagmaticTransfer:
             heat = np.zeros(n) if heat_w is None else read_array(heat_w, 'external heat rate')
             self.inventory = inventory; self.rates = frozen(rates); self.heat = frozen(heat)
             self._heat_scale = float(np.max(abs(heat))) or 1.
+            self.qout = frozen(qout); self.edges = edges
+            # Self-circulation counts towards gross receipts. Remove it before
+            # summation so rounding cannot hide a much smaller external flow.
+            for i in np.flatnonzero(rates.diagonal()):
+                qout[i] = _sum(value for j, value in enumerate(rates[i]) if j != i)
+                qin[i] = _sum(value for j, value in enumerate(rates[:, i]) if j != i)
             self.mass = frozen(mass); self.net = frozen(qin-qout)
-            self.qout = frozen(qout); self.qin = frozen(qin); self.edges = edges
             self.feed = np.frombuffer(((qin == 0) & (qout > 0)).tobytes(), dtype=bool)
-            self.exact = bool(np.all((qout == 0) | self.feed | (self.net == 0))
+            self.exact = bool(np.all((self.qout == 0) | self.feed | (self.net == 0))
                               and not np.any(self.feed & (heat != 0)))
             event_times = [float(mass[i]/(-self.net[i])) if self.net[i] < 0 else math.inf for i in range(n)]
             event = min(event_times)
@@ -191,6 +197,10 @@ class PreparedMagmaticTransfer:
             self.exhausted_node_ids = tuple(inventory.node_ids[i] for i,t in enumerate(event_times) if t == event and math.isfinite(t))
             self.thermodynamics = thermodynamics
             if thermodynamics is not None:
+                self._thermo_order = None
+                if inventory.component_ids != thermodynamics.component_ids:
+                    index = {name: i for i, name in enumerate(inventory.component_ids)}
+                    self._thermo_order = tuple(index[name] for name in thermodynamics.component_ids)
                 self._phase_check(inventory, cancel)
             self.context = ExecutionContext('scipy') if context is None else context
             record = dict(schema='atlas.magmatic-transfer.v1', initial=inventory.inventory_id,
@@ -203,7 +213,10 @@ class PreparedMagmaticTransfer:
 
     def _phase_check(self, inventory, cancel):
         from atlas_tectonics.thermal.magmatic_thermodynamics import invert_enthalpy
-        state = invert_enthalpy(inventory.component_mass_kg, inventory.enthalpy_j,
+        masses = inventory.component_mass_kg
+        if self._thermo_order is not None:
+            masses = masses[:, self._thermo_order]
+        state = invert_enthalpy(masses, inventory.enthalpy_j,
             self.thermodynamics, budget=self.budget, cancel=cancel)
         melting = self.thermodynamics.melting_temperature_k
         for i, kind in enumerate(inventory.node_kinds):
@@ -232,7 +245,8 @@ class PreparedMagmaticTransfer:
             # order-one fraction. q/M0 keeps the matrix well-scaled regardless
             # of whether a source contains grams or megatonnes.
             coefficient = rate/mass[donor]
-            a[receiver, donor] += coefficient
+            if receiver != donor:
+                a[receiver, donor] += coefficient
             a[n+j, donor] = coefficient
         for donor in range(n):
             if not (exact and self.feed[donor]):
