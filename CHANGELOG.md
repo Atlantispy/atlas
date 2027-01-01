@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev832 - 2027-01-01
+
+- Contact wall bounds stream corner-ring slopes by radial element on the Birth clock, including the first clock of interval 2. Three-dimensional corners compute slopes on demand, trading repeated calculations for fewer large arrays held at once.
+- Later clocks release temporary rates and disposable loads before the modal solve and accumulate updates in place. The full contraction and wall memory allowances remain unchanged pending matched interval measurements.
+
 ## 0.1.0.dev831 - 2027-01-01
 
 - HHO K2 can reuse compiled action, Schur and preconditioner kernels across processes. Cold compilation records completion without an offline self-test. Warm loads use the keyed directory. Damaged entries require manual removal for a rebuild. Windows can suppress a denied cache write and leave the next process to fall back. Disk failures allow independent in-memory compilation per group, then reference arithmetic where needed. Cancellation and resource refusals propagate.

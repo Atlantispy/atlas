@@ -208,10 +208,14 @@ class _Later:
 
     def march(self, solve, load):
         """At the nodes but the first, for t dE/dt + A E = ``load`` there and E = 0 at the first. ``solve`` does (m + A) e = load."""
-        found = 0.
+        found = np.zeros(load.shape, dtype=float)
         for m, way, back in zip(self.lags, self.mix.T, self.back, strict=True):
             if m.imag >= 0:                         # the others are these mirrored
-                found = found+(2 if m.imag else 1)*np.multiply.outer(way, solve(m, np.tensordot(back, load, 1))).real
+                solved = solve(m, np.tensordot(back, load, 1))
+                scale = 2. if m.imag else 1.
+                for j, w in enumerate(way):
+                    found[j] += scale*(w*solved).real
+                del solved
         return found
 
 
@@ -341,17 +345,24 @@ def _solve(lines, m, load, given):
     return e
 
 
-def _nearer(lines, clock, found, load, less=0.):
+def _nearer(lines, clock, found, load, less=0., *, consume_load=False):
     """Put right ``found``, R at the nodes of ``clock`` (`_Later`), by what it leaves of t dE/dt - (less + lap + x.grad/2) E = load, which is
     tested, and give the most that this changes. The first node and the ends of the mesh are given."""
-    rate = np.tensordot(clock.rates[1:len(found)], found, 1)-less*found[1:]
-    off = np.array([p-_apply(r, *(v.mass for v in lines))
-                    - sum(_apply(e, *(v.stiff if a == b else v.mass for b, v in enumerate(lines))) for a in range(len(lines)))
-                    for p, r, e in zip(load, rate, found[1:], strict=True)])
+    rate = np.tensordot(clock.rates[1:len(found)], found, 1)
+    rate -= less*found[1:]
+    off = np.empty_like(rate)
+    for i, (p, r, e) in enumerate(zip(load, rate, found[1:], strict=True)):
+        if consume_load:
+            load[i] = None
+        off[i] = (p-_apply(r, *(v.mass for v in lines))
+                  - sum(_apply(e, *(v.stiff if a == b else v.mass for b, v in enumerate(lines))) for a in range(len(lines))))
+    del p, r, e, rate
     lag = sum(line.lag.reshape([-1 if a == b else 1 for b in range(len(lines))]) for a, line in enumerate(lines))-less
     more = clock.march(lambda m, e: _apply(_apply(e, *(v.modes.T for v in lines))/(m+lag), *(v.modes for v in lines)), off)
+    del off
     found[1:] += more
-    return np.abs(more).max()
+    np.abs(more, out=more)
+    return more.max()
 
 
 @lru_cache
@@ -417,7 +428,9 @@ def _speeds(flow, y):
 class _Series:
     """R near one place of a wall, or near its edge: E and its slopes by order, or by place in time (`_Later`)."""
 
-    def __init__(self, lines, flow):
+    def __init__(self, lines, flow, *, lazy_slopes=False):
+        self._lazy_slopes = lazy_slopes
+        self._slope_sizes = None
         self.lines, self.flow, self.clock, (n, w, y) = lines, flow, flow.clock, lines
         self.places = np.meshgrid(n.x, w.x, y.x, indexing='ij', sparse=True)
         self.back, self.low = slice(0, int((n.x < 0).sum())), slice(0, int((w.x <= 0).sum()))
@@ -433,8 +446,20 @@ class _Series:
     def put(self, m, e, ends=None):
         """``ends`` are the slopes along n that R has just past both ends."""
         self.e[m], self.ends[m] = e, ends
-        self.slopes[m] = [None if v is _Flat else _apply(e, *(u.maps[int(a == c)] for a, u in enumerate(self.lines)))
-                          for c, v in enumerate(self.lines)]
+        if not self._lazy_slopes:
+            self.slopes[m] = [self._derivative(e, c) for c in range(3)]
+
+    def _derivative(self, e, c):
+        if self.lines[c] is _Flat:
+            return None
+        return _apply(e, *(u.maps[int(a == c)] for a, u in enumerate(self.lines)))
+
+    def slope(self, m, c):
+        if m in self.slopes:
+            return self.slopes[m][c]
+        if self._lazy_slopes and m in self.e:
+            return self._derivative(self.e[m], c)
+        return None
 
     def follow(self, sums):
         """``sums`` are what R is far from the wall, by order: powers of n, and what is along w and y."""
@@ -588,7 +613,8 @@ class _Series:
                 self.put(k, e)
                 loads.append(-_apply(self.pull(k), *(v.tested for v in self.lines)))
                 del self.slopes[k], self.e[k]
-            if _nearer(self.lines, clock, found, loads) <= (100*_CLOSE if beside else _CLOSE):      # an edge is that much shorter than a wall
+            # an edge is that much shorter than a wall
+            if _nearer(self.lines, clock, found, loads, consume_load=True) <= (100*_CLOSE if beside else _CLOSE):
                 break
         if beside:
             self.nodal = found
@@ -601,13 +627,16 @@ class _Series:
         """What the speeds do to the orders before, for this power."""
         out = np.zeros([len(v.x) for v in self.lines])
         for source, c, plate, rock in self.moves(m):
-            slope = self.slopes.get(source, (None,)*3)[c]
+            if plate is None and rock is None:
+                continue
+            slope = self.slope(source, c)
             if slope is None:
                 continue
             if plate is not None:
                 out += plate[:, None]*slope
             if rock is not None:
                 out[self.back, self.low] += rock[self.back, None]*slope[self.back, self.low]
+            del slope
         return out
 
     def moves(self, m):
@@ -626,7 +655,11 @@ class _Series:
 
     def orders(self):
         """All that `left_over` goes through."""
-        return [k for k in self.clock.points if k in self.e] if self.clock.begin else np.arange(.5, max(max(self.e)+1, max(self.slopes)+max(self.speeds, default=0.))+.1, .5)
+        if self.clock.begin:
+            return [k for k in self.clock.points if k in self.e]
+        top = max(self.e)
+        last = top if self._lazy_slopes else max(self.slopes)
+        return np.arange(.5, max(top+1, last+max(self.speeds, default=0.))+.1, .5)
 
     def left_over(self, take=None):
         """By power m of the time: t^(m-1) times this is r, or what ``take`` makes of m and that. And jumps of slope between
@@ -643,7 +676,7 @@ class _Series:
                 for c, x in enumerate(self.places):
                     if lines[c] is _Flat:
                         continue
-                    r -= x*self.slopes[m][c]/2+_apply(self.e[m], *(v.maps[2*(a == c)] for a, v in enumerate(lines)))
+                    r -= x*self.slope(m, c)/2+_apply(self.e[m], *(v.maps[2*(a == c)] for a, v in enumerate(lines)))
                     jump = _apply(self.e[m], *(v.sides[1]-v.sides[0] if a == c else v.maps[0] for a, v in enumerate(lines)))
                     if c == 0:
                         jump[0] = 0. if self.ends[m] is None else jump[0]-self.ends[m][0]
@@ -661,11 +694,13 @@ def _tilted(series, axis, turn):
     here, found = line.count//2, {}
     if not (turn or series.flow.begun) or line.edges[0] >= 0 or line.edges[-1] <= 0:
         return found
+    orders = (0., *series.e) if series._lazy_slopes else series.slopes
     for power, c, _, rock in series.pulls:
         if rock is None:
             continue
-        for m, slopes in series.slopes.items():
-            if slopes[c] is None or (m and c == 1 and w is _Flat):      # along the wall R changes by 1e-5 at most
+        for m in orders:
+            absent = series.slopes[m][c] is None if m in series.slopes else series.lines[c] is _Flat
+            if absent or (m and c == 1 and w is _Flat):
                 continue
             if m:
                 rows = [v.maps[int(a == c)] for a, v in enumerate(series.lines)]
@@ -1058,8 +1093,10 @@ def _entries(runs, small, counts, more, sized):
             yield m, more, (None,), 1., [found[m]] if sized else size(lambda run, m=m: run[1].get(m, nothing))
         for key, like in {key: v for run in runs for key, v in run[2].items()}.items():
             yield key[0], more, key[1:], 1., size(lambda run, key=key, like=like: run[2].get(key, np.zeros_like(like)), key[1])
-    slopes = {m: [None if v is None else np.array(size(lambda run: run[0].slopes[m][c])) for c, v in enumerate(each)] for m, each in first.slopes.items()
-              if not m or clock.charges(m)}
+    slopes = first._slope_sizes
+    if slopes is None:
+        slopes = {m: [None if v is None else np.array(size(lambda run: run[0].slopes[m][c])) for c, v in enumerate(each)]
+                  for m, each in first.slopes.items() if not m or clock.charges(m)}
     loose = ((m, power+more, *rest) for m, power, *rest in _loose(small, slopes, _spans(lines), math.copysign(counts.gap, first.flow.gap)))
     return left(), loose
 
@@ -1201,7 +1238,7 @@ class _Wall:
                         rhs = -s.pull(k) + (u_k * u_k) * _apply(d2_e[p, at_i], *(v.maps[0] for v in self.lines))
                         loads.append(_apply(rhs, *(v.tested for v in self.lines)))
                         del s.slopes[k], s.e[k]
-                    moved = max(moved, _nearer(self.lines, self.clock, e_found[p], loads))
+                    moved = max(moved, _nearer(self.lines, self.clock, e_found[p], loads, consume_load=True))
                 if moved <= _CLOSE:
                     break
             for p, s in enumerate(series_list):
@@ -1319,7 +1356,8 @@ def _corner(wall, place, plates, flow, counts, turn, x, lean=0., before=None, di
     small, off = _small([flow], turn, x, True), _past(wall, place, plates, 0., counts, direction=direction)
     clock, last = flow.clock, before or (None, None)
     plain = _Series((rough, _Flat, rough), flow).solve(None, last[0])
-    edge = _Series((rough, w, rough), flow).solve(plain, last[1])
+    lazy = not clock.begin
+    edge = _Series((rough, w, rough), flow, lazy_slopes=lazy).solve(plain, last[1])
     alone = {m: plain.sums[-1, m] for m in plain.e}
     before = slice(0, int((w.x < 0).sum()))
     for n in rough, _line('inward'), _line('far'):
@@ -1349,17 +1387,27 @@ def _corner(wall, place, plates, flow, counts, turn, x, lean=0., before=None, di
             return _sizes((n, w, rough), v)
 
         def adds():
-            for series in (edge if n is rough else _Series((n, w, rough), flow).follow({m: edge.sums[0, m] for m in plain.e})).parts():
+            corner = edge if n is rough else _Series((n, w, rough), flow, lazy_slopes=lazy).follow(
+                {m: edge.sums[0, m] for m in plain.e})
+            for series in corner.parts():
                 found, jumps = series.left_over(beyond)
                 for key, v in jumps.items():
                     v[:, before] -= steps.get(key, 0.)
-                for m, slopes in series.slopes.items():
-                    for c in (0, 2):
-                        if m:
-                            slopes[c][:, before] -= known.slopes[m][c]
-                            slopes[c][:, before.stop:] -= plate.slopes[m][c]
                 jumps.update(_tilted(series, x, turn))
                 series.slopes[0.] = [None]*3        # K and P have it
+                if lazy:
+                    series._slope_sizes = {0.: [None]*3}
+                for m in series.e:
+                    if lazy:
+                        series._slope_sizes[m] = []
+                    for c in range(3) if lazy else (0, 2):
+                        slope = series.slope(m, c)
+                        if c != 1:
+                            slope[:, before] -= known.slopes[m][c]
+                            slope[:, before.stop:] -= plate.slopes[m][c]
+                        if lazy:
+                            series._slope_sizes[m].append(np.array([_sizes(series.lines, slope)]))
+                        del slope
                 yield [(series, found, jumps)]
         off += _charge(adds(), small, counts, .5, True)
     slope = -(rough.sides[0]+rough.sides[1])[rough.count//2]/2
@@ -1406,7 +1454,7 @@ class _Round:
         self._f_breaks_test = f.at(f.edges).T
         self._y_j01_test = (y.dense[1]*(y.w*np.exp(y.x**2/4))[:, None]).T
         self._q_views = [SimpleNamespace(x=q.x[e*pq:(e+1)*pq], w=q.w[e*pq:(e+1)*pq], count=1) for e in range(q.count)]
-        self.speeds, self.c, self.kept, self.rates = _speeds(flow, y.x), {}, {}, None
+        self.speeds, self.c, self.rates = _speeds(flow, y.x), {}, None
         across_at_r = tuple(across.at(r, a) for a in (0, 1, 2))
         self._across_neg_r = across.at(-r)
         apart = {m: (wall[m]-bare[m])[:, 0] for m in wall}
@@ -1427,13 +1475,6 @@ class _Round:
             return self._go_on(before)
         for m in self.j:
             self.c[m] = self._solve(m, self._const_load(m, m*self.j[m][0, 0])+self._neg_pull_tested(m))
-            self._forget(m)
-        self.kept.clear()
-
-    def _forget(self, m):
-        """Drop the slopes that no order after m takes. `slopes` can make them again."""
-        for k in [k for k in self.kept if k+max(self.speeds, default=0.) <= m]:
-            del self.kept[k]
 
     def _const_load(self, m, still_m):
         """The c-independent tested load for order m, without full-grid expansion."""
@@ -1496,19 +1537,6 @@ class _Round:
         sy[:, self._below_sl, :] += self.j[m][0, 1][q_sl]
         return (sn, sw, sy), q1
 
-    def slopes(self, m):
-        """C + J's along n, w and y for `_Birth` (cached in `self.kept`). `_Later` streams per q-element."""
-        if m not in self.kept:
-            c, j, (q, _, _) = self.c[m], self.j[m], self.lines
-            _, _, c_f0_y0, c_f1_y0, c_f0_y1 = self._pre_slopes(c)
-            out = _apply(c_f0_y0, q.maps[1])/(3*self.q**2)
-            out[:, self._below_sl, :] += j[1, 0]
-            turn_ = _apply(c_f1_y0, q.maps[0])/self.r
-            sy = _apply(c_f0_y1, q.maps[0])
-            sy[:, self._below_sl, :] += j[0, 1]
-            self.kept[m] = (-self.cos*out+self.sin*turn_, -self.sin*out-self.cos*turn_, sy)
-        return self.kept[m]
-
     def _solve(self, m, load):
         """(m - lap - x.grad/2) c = load, for c = 0 at both ends of y and at the last r."""
         y = self.lines[2]
@@ -1537,19 +1565,17 @@ class _Round:
             return np.zeros((len(q.places), len(f.places), len(y.places)))
         pq, deg = len(q.x)//q.count, q.degree
         acc_q = np.zeros((len(q.places), len(f.x), len(y.x)))
-        if self.clock.begin:
-            pre = {src: self._pre_slopes(self.c[src])[2:] for src, _ in active}
-        else:
-            kept_src = {src: self.slopes(src) for src, _ in active}
+        pre = {src: self._pre_slopes(self.c[src])[2:] for src, _ in active}
         for e in range(q.count):
             q_sl = slice(e*pq, (e+1)*pq)
             pull_e = np.zeros((pq, len(f.x), len(y.x)))
             for src, parts in active:
-                slopes_e = self._slopes_chunk(src, e, *pre[src])[0] if self.clock.begin else tuple(s[q_sl] for s in kept_src[src])
+                slopes_e = self._slopes_chunk(src, e, *pre[src])[0]
                 for where, items in parts:
                     n_w = self.n[q_sl, where]
                     for comp, i, coef in items:
                         pull_e[:, where] += n_w**i*coef*slopes_e[comp][:, where]
+                del slopes_e
             own = slice(e*deg, (e+1)*deg+1)
             acc_q[own] -= (self._q_test_blocks[e]@pull_e.reshape(pq, -1)).reshape(deg+1, len(f.x), len(y.x))
         return _apply(acc_q, _Flat.maps[0], self._f_test, y.tested)
@@ -1577,48 +1603,28 @@ class _Round:
         there_m = None
         if in_c:
             c, j = self.c[m], self.j[m]
+            c_y0, c_y1, c_f0_y0, c_f1_y0, c_f0_y1 = self._pre_slopes(c)
             if clock.begin:
-                c_y0, c_y1, c_f0_y0, c_f1_y0, c_f0_y1 = self._pre_slopes(c)
                 rate_f0_y0 = _apply(_apply(self.rates[m], _Flat.maps[0], _Flat.maps[0], y.maps[0]), _Flat.maps[0], f.maps[0])
-                c_f2_y0 = _apply(c_y0, _Flat.maps[0], f.maps[2])
-                c_f0_y2 = _apply(_apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[2]), _Flat.maps[0], f.maps[0])
-                if turn_here:
-                    c_f1_y1 = _apply(c_y1, _Flat.maps[0], f.maps[1])
-            else:
-                c_y0 = _apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[0])
-                c_f0_y0 = _apply(c_y0, _Flat.maps[0], f.maps[0])
-                c_f2_y0 = _apply(c_y0, _Flat.maps[0], f.maps[2])
-                c_f0_y2 = _apply(_apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[2]), _Flat.maps[0], f.maps[0])
-                if turn_here:
-                    c_y1 = _apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[1])
-                    c_f0_y1 = _apply(c_y1, _Flat.maps[0], f.maps[0])
-                    c_f1_y1 = _apply(c_y1, _Flat.maps[0], f.maps[1])
-                kept_m = self.slopes(m)
+            c_f2_y0 = _apply(c_y0, _Flat.maps[0], f.maps[2])
+            c_f0_y2 = _apply(_apply(c, _Flat.maps[0], _Flat.maps[0], y.maps[2]), _Flat.maps[0], f.maps[0])
             if turn_here:
+                c_f1_y1 = _apply(c_y1, _Flat.maps[0], f.maps[1])
                 there_m = _apply(c_y1[:, :1, :], q.maps[0])
-        if clock.begin:
-            pre_other = {src: self._pre_slopes(self.c[src])[2:] for src, _ in active if src != m}
-        else:
-            kept_src = {src: self.slopes(src) for src, _ in active}
+        pre_other = {src: self._pre_slopes(self.c[src])[2:] for src, _ in active if src != m}
         for e in range(q.count):
             q_sl = slice(e*pq, (e+1)*pq)
             q_e, r_e_q = self.q[q_sl], self.r[q_sl]
             if in_c:
-                if clock.begin:
-                    slopes_e, q1 = self._slopes_chunk(m, e, c_f0_y0, c_f1_y0, c_f0_y1)
-                else:
-                    slopes_e = tuple(s[q_sl] for s in kept_m)
-                    q1 = self._q_eval(q.maps[1].blocks, c_f0_y0, e)
+                slopes_e, q1 = self._slopes_chunk(m, e, c_f0_y0, c_f1_y0, c_f0_y1)
             pull_e = np.zeros((pq, len(f.x), len(y.x)))
             for src, parts in active:
-                if clock.begin:
-                    src_slopes = slopes_e if (in_c and src == m) else self._slopes_chunk(src, e, *pre_other[src])[0]
-                else:
-                    src_slopes = tuple(s[q_sl] for s in kept_src[src])
+                src_slopes = slopes_e if in_c and src == m else self._slopes_chunk(src, e, *pre_other[src])[0]
                 for where, items in parts:
                     n_w = self.n[q_sl, where]
                     for comp, i, coef in items:
                         pull_e[:, where] += n_w**i*coef*src_slopes[comp][:, where]
+                del src_slopes
             r_e = pull_e*q_e**5
             if in_c:
                 if clock.begin:
@@ -1674,7 +1680,6 @@ class _Round:
             for m in clock.points if clock.begin else np.arange(.5, max(self.c)+max([.5, *self.speeds])+.1, .5):
                 q_jump_size, y_jump_size, r_sizes, bends_size, slope_sizes, turn_size, there_m = self._charge_order(
                     m, turn, rings, size, chunk_size)
-                self._forget(m)
                 if slope_sizes is not None:
                     slopes[m] = [arr[None] for arr in slope_sizes]
                 if turn_size is not None:
