@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev843 - 2027-01-01
+
+- In interval two, the parent can evaluate contact heat between wall worker polls once all walls are assigned and scratch memory fits. Eligible late workers start before far-wall booking. Trials that need to release field memory to grow the profile still book first and skip prefetch.
+- Restore the GMP greatest common divisor used when updating exact circulation flows. Its removal in dev840 caused geometry selection to fail. (#138)
+
 ## 0.1.0.dev842 - 2027-01-01
 
 - Saving a newly built compact thermal mesh no longer measures the record's size twice. Memory reservations and saved files are unchanged. (#138)

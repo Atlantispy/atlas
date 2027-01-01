@@ -78,7 +78,7 @@ HEADER_BYTES = 72
 _library = selected.library()
 if _library is not None:
     mpq, mpz = _library.mpq, _library.mpz
-    _numer, _denom, _lcm = _library.numer, _library.denom, _library.lcm
+    _numer, _denom, _lcm, _gcd = _library.numer, _library.denom, _library.lcm, _library.gcd
     _zero, _one = mpq(0), mpq(1)
 _sizeof = sys.getsizeof
 

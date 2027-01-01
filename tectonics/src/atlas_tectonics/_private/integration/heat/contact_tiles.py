@@ -677,9 +677,6 @@ class BirthTrial:
                 self.carried = rock.book(self.before)
                 self.opening, self.collar = opening, collar
                 basal = self._book_streams(index, group, opening)
-                for patch in outside_patches:
-                    key = patch['target']
-                    wall[key] = wall.get(key, Q(0))+Q(outside(patch))
             finally:
                 course = None
                 if rock is not None:
@@ -690,12 +687,9 @@ class BirthTrial:
                 if self.end_faces is not None:
                     from atlas_tectonics.integration.coupling.regional_inventory import _width
                     retained += _width(solved.patches)
-                if owned_field_lease and not keep_course and retained > profile_lease.count:
-                    field_lease.resize(0)
-                    skip_prefetch = True
-                profile_lease.resize(retained)
-                weakref.finalize(solved.profile['change'], profile_lease.__exit__, None, None, None)
-                handed_off = True
+                skip_prefetch = owned_field_lease and not keep_course and retained > profile_lease.count
+                if not skip_prefetch:
+                    profile_lease.resize(retained)
             wall_session = getattr(self, 'wall_session', None)
             if wall_session is not None and not skip_prefetch:
                 from .contact_wall_bound import _wall_moves
@@ -704,6 +698,19 @@ class BirthTrial:
                     _wall_moves(outside),
                     list(dict.fromkeys(p['wall'] for p in near)),
                 )
+            for patch in outside_patches:
+                if wall_session is not None:
+                    wall_session.poll(refill=False)
+                else:
+                    _cancel(self.cancel)
+                key = patch['target']
+                wall[key] = wall.get(key, Q(0))+Q(outside(patch))
+            if profile_lease is not None:
+                if skip_prefetch:
+                    field_lease.resize(0)
+                    profile_lease.resize(retained)
+                weakref.finalize(solved.profile['change'], profile_lease.__exit__, None, None, None)
+                handed_off = True
             if owned_field_lease and not keep_course and not skip_prefetch:
                 field_lease.resize(0)
             self.solved = solved

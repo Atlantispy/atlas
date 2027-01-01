@@ -72,7 +72,7 @@ from numpy.polynomial import chebyshev, legendre
 from scipy.linalg import eigh
 from scipy.special import erf, erfc, erfcx
 
-from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY, _q
+from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY, Refused, _q
 from .contact_outer import _DEEP, _count, _strays
 from .contact_score import Term
 
@@ -96,7 +96,7 @@ _WAVES = 9                                          # places along a wall. What 
 _CHEB_POINTS = chebyshev.chebpts1(_WAVES)
 _CHEB = np.linalg.inv(chebyshev.chebvander(_CHEB_POINTS, _WAVES-1))
 
-WALL_PARENT_DELTA_BYTES = 1789 << 20  # one wall process peaked at 1,875,210,240 B on interval 2's z+, the highest of two full runs
+WALL_PARENT_DELTA_BYTES = 1789 << 20  # one wall process peaked at 1,875,210,240 B on interval 2's z+, the highest of two full runs before dev832's streaming; kept until a matched comparison
 WALL_POST_SOLVE_DELTA_BYTES = 256 << 20  # post-solve scratch (<=88 MB shell, ~174 MB shares at I2; ~43 MiB measured RSS growth) + live course
 WALL_WORKER_BYTES = 1789 << 20        # same allowance, plus LAUNCHER_BYTES in resource_room
 FIELD_HELPER_BYTES = 192 << 20         # one collar helper: 127 MiB peak working set on interval 2, with room to spare
@@ -2017,12 +2017,57 @@ def _strip_speeds(stage_moves, spins, cheb_flows, drifts_dim, axis, up, places, 
     return zip(*rates, strict=True)
 
 
-def _strip(beyond, moves, patch, up, half, counts, since=False):
-    """The heating between y = 0 and the contact, signed as that is, and the most that it can be off. ``since``: since birth, and not
-    only in the last interval."""
+def _strip_prep(beyond, moves, patch, up, half, since):
     count, span, axis = len(moves), patch['span_m'], 'xyz'.index(patch['wall'][0])
     unit, length, begin = _UNIT*math.sqrt(count), span[1]-span[0], 0. if since else math.sqrt((count-1)/count)
     flow_at = lambda v: [_during(moves, clock, axis, up, v, half) for clock in ((_BIRTH,) if count == 1 else (_FIRST, _LATER[-1]))]
+    flows = flow_at(sum(span)/2)
+    seam = flows[-1].away(1.)
+    wide = _reaches(flows)*unit
+    alike = copy(beyond)
+    alike.stages, alike.entry_k = tuple(map(copy, beyond.stages)), 0.
+    for stage in alike.stages:
+        power = np.asarray(stage.power, float)
+        stage.power = (power+power[:, ::-1])/2
+    alike.interior = alike.stages[-1]
+    again = {'since_birth': True} if since else {}
+    widest = None
+    if count > 1 and wide and not (beyond.entry_k is None and axis and not half):
+        widest = max(_reaches(flow_at(v)) for v in span)*unit
+    return SimpleNamespace(count=count, span=span, axis=axis, unit=unit, length=length, begin=begin,
+                           flow_at=flow_at, flows=flows, seam=seam, wide=wide, widest=widest, alike=alike, again=again)
+
+
+def _strip_band_specs(prep, beyond, axis, half):
+    """Second interval, in evaluation order for both the prefix and its remainder."""
+    if prep.seam:
+        yield (-prep.wide, 0.), 0.
+        yield (0., prep.wide), 0.
+    if not prep.wide or (beyond.entry_k is None and axis and not half):
+        return
+    if prep.seam and prep.widest != prep.wide:
+        yield (-prep.widest, 0.), 0.
+        yield (0., prep.widest), 0.
+    if prep.seam and axis and not half:
+        yield (-prep.widest, 0.), beyond.entry_k
+        yield (0., prep.widest), beyond.entry_k
+
+
+def _strip_band(prep, patch, y, entry_k, pre):
+    key = y, entry_k
+    if key not in pre:
+        prep.alike.entry_k = entry_k
+        pre[key] = prep.alike.warmed({**patch, 'y_m': y}, **prep.again)
+    return pre[key]
+
+
+def _strip(beyond, moves, patch, up, half, counts, since=False, *, _prep=None, _pre=None):
+    """The heating between y = 0 and the contact, signed as that is, and the most that it can be off. ``since``: since birth, and not
+    only in the last interval."""
+    prep = _prep if _prep is not None else _strip_prep(beyond, moves, patch, up, half, since)
+    count, span, axis = prep.count, prep.span, prep.axis
+    unit, length, begin = prep.unit, prep.length, prep.begin
+    flow_at, flows, seam, wide = prep.flow_at, prep.flows, prep.seam, prep.wide
     # The heating between y = 0 and the contact. That is as wide as the seam times t. Both rocks heat by the mean of the two and by
     # half their difference, one more and the other less.
     # The mean: what the wall gives grows with sqrt t, so .6 of it leaves there, and with t near an edge or for one drift, so
@@ -2045,17 +2090,18 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
     # With two intervals the unit of time is both, and p is until the end of both. The rock moves on past y = 0 as before. What
     # goes by t for one speed V can be off from that by what the other adds, t times how far they are apart. There the band's own bound
     # is the one: by the metre it wouldn't do, for `LaterBeyond` has the mean of the jump's square and never the largest.
-    flows = flow_at(sum(span)/2)
-    seam, fast, pace = flows[-1].away(1.), float(counts.others[0]), float(counts.others.sum())
-    wide = _reaches(flows)*unit
-    alike = copy(beyond)
-    alike.stages, alike.entry_k = tuple(map(copy, beyond.stages)), 0.
-    for stage in alike.stages:
-        power = np.asarray(stage.power, float)
-        stage.power = (power+power[:, ::-1])/2
-    alike.interior = alike.stages[-1]
-    again = {'since_birth': True} if since else {}
-    bands = lambda v: zip(*(alike.warmed({**patch, 'y_m': y}, **again) for y in ((-v, 0.), (0., v))), strict=True)
+    fast, pace = float(counts.others[0]), float(counts.others.sum())
+    if count == 1:
+        def bands(v, entry_k=0.):
+            prep.alike.entry_k = entry_k
+            return zip(*(prep.alike.warmed({**patch, 'y_m': y}, **prep.again) for y in ((-v, 0.), (0., v))), strict=True)
+    else:
+        pre = {} if _pre is None else _pre
+        for y, ek in _strip_band_specs(prep, beyond, axis, half):
+            _strip_band(prep, patch, y, ek, pre)
+
+        def bands(v, entry_k=0.):
+            return zip(pre[((-v, 0.), entry_k)], pre[((0., v), entry_k)], strict=True)
     heats, wide_err = bands(wide) if seam else ((0., 0.),)*2
     more = sum(heats)/2
     kelvins = [np.asarray(stage.power, float)*float(DURATION/HEAT_CAPACITY)*count for stage in beyond.stages]
@@ -2087,7 +2133,8 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
         strip = seam_sign*(strip_still+even*more)+anti
     if beyond.entry_k is None and axis and not half:
         return strip, None
-    widest, warmest = max(_reaches(flow_at(v)) for v in span)*unit, max(np.abs(v).max() for v in each)
+    widest = max(_reaches(flow_at(v)) for v in span)*unit if count == 1 else prep.widest
+    warmest = max(np.abs(v).max() for v in each)
     slip, grown, near = float(counts.others[1]), float(erfcx(-1.12*pace))**2, 2*_DEEP
     whole = (wide_err if widest == wide else list(bands(widest))[1]) if seam else (0., 0.)
     off = max(whole)
@@ -2095,8 +2142,7 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
         off = min(off, widest/near*max(list(bands(near))[1])+float(HEAT_CAPACITY)*warmest*(
             counts.most*_strays([v*unit for v in (fast, slip, counts.others[2]+counts.own)], (length, widest))
             + widest*unit*(length*fast*(.25+(grown-1)/2)+2*unit*(fast+slip)*grown)))
-    alike.entry_k = beyond.entry_k
-    enters = max(v-u for u, v in zip(whole, list(bands(widest))[1], strict=True)) if seam and axis and not half else 0.
+    enters = max(v-u for u, v in zip(whole, list(bands(widest, beyond.entry_k))[1], strict=True)) if seam and axis and not half else 0.
     off = off+enters+abs(heats[1]-heats[0])/2
     off += loose*flat*warmest*(fast*(fast*float(erfcx(-fast))+wide/unit)+counts.bent+2*unit/length*pace)
     stage_moves = (moves[0],) if count == 1 else (moves[0], moves[-1])
@@ -2696,7 +2742,7 @@ class _WallSession:
         self._pending = [wall for wall in unique_walls if wall not in self._results and wall not in self._active]
         self._admit_more(WALL_POST_SOLVE_DELTA_BYTES, parent_idle_if_all_taken=False)
 
-    def collect(self, moves, unique_walls):
+    def collect(self, moves, unique_walls, *, work=None):
         if self._closing or self._closed:
             raise RuntimeError('wall session already closed')
         if not unique_walls:
@@ -2708,6 +2754,8 @@ class _WallSession:
         if self._packed_moves is None:
             self._packed_moves = [(_pack_interior(interior), plates) for interior, plates in moves]
         self._pending = [wall for wall in unique_walls if wall not in self._results and wall not in self._active]
+        start_rss = checked_active = None
+        allowed = False
         while self._pending or self._active:
             self.poll(refill=True, parent_idle_if_all_taken=True)
             if self._pending:
@@ -2732,6 +2780,29 @@ class _WallSession:
                         self._claim_parent_rss = None
                     continue
             if self._active:
+                if not self._pending and work is not None:
+                    # The last worker may have fitted only on the promise of an idle parent.
+                    active = tuple(self._active)
+                    if active != checked_active:
+                        obs = self._observe()
+                        allowed = False
+                        if obs is not None:
+                            room_for, _, rss = obs
+                            if start_rss is None:
+                                start_rss = rss
+                            remaining = max(0, WALL_POST_SOLVE_DELTA_BYTES - max(0, rss-start_rss))
+                            allowed = room_for(remaining)['fits_now'](len(active))
+                        checked_active = active
+                    if allowed:
+                        step = next(work, None)
+                        if step is not None:
+                            try:
+                                step()
+                            except Refused:
+                                # Retry at consumption, after worker errors and cancellation.
+                                work = None
+                            continue
+                        work = None
                 _wait_conns([child.conn for child in self._active.values()], timeout=_WALL_POLL_TIMEOUT_S)
         return {wall: self._results[wall] for wall in unique_walls}
 
@@ -2756,7 +2827,7 @@ def _wall_moves(beyond):
     return list(zip(beyond.stages, beyond.plates_list, strict=True)) if beyond.since else [(beyond.interior, beyond.plates)]
 
 
-def known_walls(layer, beyond, patches, *, session=None):
+def known_walls(layer, beyond, patches, *, session=None, _extra_work=None):
     """What leaves through every face that reaches the trench, from the end of the wall to its middle, as `Known` by target.
 
     ``beyond`` is the trial's `contact_outer.Beyond` with the plates, in the second interval `contact_later_far_walls.LaterBeyond`, and
@@ -2769,19 +2840,47 @@ def known_walls(layer, beyond, patches, *, session=None):
     found, sides, walls = {}, {}, {}
     for patch in patches:
         walls.setdefault((patch['wall'], tuple(map(float, patch['span_m']))), []).append(patch)
+    pre_warm, pre_prep, pre_strip = {}, {}, {}
+    halves = (-step[1], 0.), (0., step[1])
+    windows = (False, True)[:len(moves)]
+
+    def _work():
+        for wall, span in walls:
+            axis, up = 'xyz'.index(wall[0]), wall[1] == '+'
+            half = int(span[0] >= middle[2-axis])
+            patch = {'wall': wall, 'span_m': span}
+            for since in windows:
+                key = wall, span, since
+                again = {'since_birth': True} if since else {}
+                for y in halves:
+                    def warm(key=key, patch=patch, y=y, again=again):
+                        pre_warm[key, y] = beyond.warmed({**patch, 'y_m': y}, **again)
+                    yield warm
+                prep = pre_prep[key] = _strip_prep(beyond, moves, patch, up, half, since)
+                out = pre_strip[key] = {}
+                for y, ek in _strip_band_specs(prep, beyond, axis, half):
+                    yield lambda p=prep, pt=patch, y=y, ek=ek, out=out: _strip_band(p, pt, y, ek, out)
+        if _extra_work is not None:
+            yield from _extra_work
+
     if session is not None:
-        sides = session.collect(moves, list(dict.fromkeys(patch['wall'] for patch in patches)))
+        unique = list(dict.fromkeys(wall for wall, _ in walls))
+        sides = session.collect(moves, unique, work=_work()) if len(moves) > 1 else session.collect(moves, unique)
     for (wall, span), faces in walls.items():
         axis, up = 'xyz'.index(wall[0]), wall[1] == '+'
         half = int(span[0] >= middle[2-axis])
         if wall not in sides:
             sides[wall] = _side(moves, axis, up)
         ends, counts = sides[wall]
-        for since in (False, True)[:len(moves)]:
+        for since in windows:
             parts, off = ends[half][3 if since else 0], ends[half][4:6] if since else ends[half][1:3]
             again = {'since_birth': True} if since else {}
-            warm = [beyond.warmed({'wall': wall, 'span_m': span, 'y_m': y}, **again) for y in ((-step[1], 0.), (0., step[1]))]
-            strip = _strip(beyond, moves, {'wall': wall, 'span_m': span}, up, half, counts, since)
+            key = wall, span, since
+            patch = {'wall': wall, 'span_m': span}
+            warm = [pre_warm[key, y] if (key, y) in pre_warm else beyond.warmed({**patch, 'y_m': y}, **again)
+                    for y in halves]
+            strip = _strip(beyond, moves, patch, up, half, counts, since,
+                           _prep=pre_prep.get(key), _pre=pre_strip.get(key))
             cold = {None: (parts[0], off[0]), 0.: (parts[0]+parts[2], sum(off))}
             hot = {None: warm[0][0]-strip[0], 0.: warm[0][0]}
             for patch in faces:
@@ -2805,16 +2904,39 @@ def wall_terms(name, layer, beyond, near, outside, booked, faces, collar, booked
 
     ``near`` and ``outside`` are what `contact_tiles.birth_walls` gives, and ``booked`` is the trial's, with the heat of each face
     from its first owner to its second as ``faces`` has them. ``booked_total`` has the same since birth, for the second interval."""
-    known, terms, scales = known_walls(layer, beyond, near, session=session), {}, {}
+    pre_far = {}
+
+    def far_work():
+        if booked_total is not None:
+            targets = {patch['target'] for patch in near}
+            for i, patch in enumerate(outside):
+                if patch['target'] not in targets:
+                    def total_heat(i=i, patch=patch):
+                        pre_far[True, i] = beyond.warmed(patch, since_birth=True)
+                    yield total_heat
+        for i, patch in enumerate(outside):
+            if not beyond.booked.get((id(patch), beyond.entry_k)):
+                def current_heat(i=i, patch=patch):
+                    pre_far[False, i] = beyond.warmed(patch)
+                yield current_heat
+
+    extra = far_work() if session is not None and beyond.since > 0 else None
+    known = known_walls(layer, beyond, near, session=session, _extra_work=extra)
+    terms, scales = {}, {}
 
     def held(booked, since=False):
         far = {}
-        for patch in outside:
+        for i, patch in enumerate(outside):
             # Known already covers the whole half-wall. Only the current error needs splitting.
             if since and patch['target'] in known:
                 continue
             kept = None if since else beyond.booked.get((id(patch), beyond.entry_k))
-            heat, error = kept[1] if kept else beyond.warmed(patch, **({'since_birth': True} if since else {}))
+            if kept:
+                heat, error = kept[1]
+            elif (since, i) in pre_far:
+                heat, error = pre_far[since, i]
+            else:
+                heat, error = beyond.warmed(patch, **({'since_birth': True} if since else {}))
             before = far.get(patch['target'], (0., 0.))
             far[patch['target']] = before[0]+heat, None if None in (error, before[1]) else before[1]+error
         for face in known.keys() | far.keys():
