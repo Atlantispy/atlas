@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev842 - 2027-01-01
+
+- Saving a newly built compact thermal mesh no longer measures the record's size twice. Memory reservations and saved files are unchanged. (#138)
+
 ## 0.1.0.dev841 - 2027-01-01
 
 - Optional stage profiles now show how time is spent building a thermal mesh, including face matching and cell joining where applicable. A restored mesh skips these stages. (#138)

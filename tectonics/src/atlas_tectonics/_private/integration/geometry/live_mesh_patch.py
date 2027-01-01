@@ -50,9 +50,16 @@ def _record_bytes(value, depth=0):
     return size
 
 
+_OWN_RECORD_OVERHEAD = 65536
+
+
 def own_record(record, budget):
     # Both references travel together, including through exception tracebacks.
-    return M.OwnedRow(record, M._Allocation(budget, 65536+_record_bytes(record)))
+    return M.OwnedRow(record, M._Allocation(budget, _OWN_RECORD_OVERHEAD+_record_bytes(record)))
+
+
+def owned_record_bytes(held):
+    return held._owner.size - _OWN_RECORD_OVERHEAD
 
 
 def _scope(context):

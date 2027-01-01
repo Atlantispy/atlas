@@ -1283,7 +1283,7 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
                 saved.save(mesh._json)
             return mesh
         from atlas_tectonics._private.integration.geometry.live_mesh_patch import (
-            _record_bytes, build, own_record, support_table)
+            build, own_record, owned_record_bytes, support_table)
         taken = [] if data is None else [data]
         restored_bytes = len(data) if data is not None else 0
         del data
@@ -1293,7 +1293,7 @@ def build_differential_mesh(funding, bounds, supports, *, endpoint,
                 return own_record(mesh_saves.restored_record(taken.pop(), support_table(supports), budget), budget)
             held = _build_differential_mesh(*args, **options)
             if saved is not None:
-                with budget.reserve(_record_bytes(held.value), category='differential-thermal-mesh-save-text'):
+                with budget.reserve(owned_record_bytes(held), category='differential-thermal-mesh-save-text'):
                     saved.save(mesh_saves.encoded_record(held.value))
             return held
         mesh = build(builder, (funding, bounds, supports), kwargs | {'compact': True}, compact_context)
