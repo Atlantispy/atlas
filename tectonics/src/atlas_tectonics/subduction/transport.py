@@ -256,14 +256,14 @@ class PreparedSubductionTransport:
         check_event_or_callable(cancel, 'constitutive work cancelled'); n, nnz = self._matrix.shape[0], self._matrix.nnz
         if not n: return None
         # Explicit bounded scalar-factor admission, coordinated with the root's
-        # sequential flow/transfer/heat phases. Actual retained fill still gates
-        # publication; this cap is not an allocator-enforced RSS guarantee.
+        # sequential flow/transfer/heat phases. Native padding can tighten
+        # the CSC-equivalent fill gate. The cap does not guarantee RSS.
         allowance = min(64*1024**2, int(20*n**1.5+48*nnz+1024**2))
         lease = self.budget.reserve(allowance, category='subduction-transport-factor'); lease.__enter__()
         try:
             factor = splu(self._matrix.tocsc(), permc_spec='MMD_AT_PLUS_A',
                           diag_pivot_thresh=0., options={'SymmetricMode': True})
-            actual = sum(a.nbytes for m in (factor.L, factor.U) for a in (m.data, m.indices, m.indptr))
+            actual = 12*int(factor.nnz)+8*(n+1)
             if 3*actual+self._matrix.data.nbytes > allowance:
                 raise TectonicsError('scalar thermal-transfer factor exceeds admitted fill')
             check_event_or_callable(cancel, 'constitutive work cancelled')

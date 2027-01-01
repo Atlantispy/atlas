@@ -97,8 +97,8 @@ class _HeatFactor:
 
 def _factor(matrix, budget, category):
     # Sparse factors are not bounded by matrix nnz. Admit an explicitly bounded
-    # envelope before calling SuperLU, then verify its realised retained fill.
-    # This accounts work, not process RSS or an allocator-enforced hard ceiling.
+    # envelope before SuperLU. Native padding can tighten the fill gate.
+    # The CSC-equivalent charge models work, not process RSS.
     n = matrix.shape[0]
     # Reuse headroom released by phase-local gradients. The parent 128MiB cap
     # still admits/refuses the combined work before allocation; it is unchanged.
@@ -109,17 +109,17 @@ def _factor(matrix, budget, category):
         from scipy.sparse.csgraph import reverse_cuthill_mckee
         permutation = reverse_cuthill_mckee(matrix, symmetric_mode=True)
         ordered = matrix[permutation][:,permutation].tocsc()
-        # SuperLU's documented diagonal preference retains off-diagonal pivots
-        # when needed. This is still exact LU, not ILU/drop/compression.
+        # Exact LU with diagonal preference still permits off-diagonal pivots.
         lu = splu(ordered, permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=.01,
                   options={'SymmetricMode': True})
-        actual = sum(a.nbytes for m in (lu.L, lu.U) for a in (m.data, m.indices, m.indptr))
+        factor_nnz = int(lu.nnz)
+        actual = 12*factor_nnz+8*(n+1)
         realised = 3*actual+sum(a.nbytes for a in (ordered.data,ordered.indices,ordered.indptr))+2*permutation.nbytes+4096
         if realised > allowance:
             raise TectonicsError(f'sparse factor fill exceeds admitted allowance: {realised} > {allowance} bytes; n={n}')
         return _HeatFactor(lu, permutation, dict(ordering='RCM-MMD_AT_PLUS_A',
             diagonal_pivot_threshold=.01, symmetric_mode=True,
-            factor_nnz=lu.L.nnz+lu.U.nnz, realised_accounted_bytes=realised,
+            factor_nnz=factor_nnz, realised_accounted_bytes=realised,
             admitted_bytes=allowance)), guard
     except BaseException:
         guard.__exit__(None, None, None)

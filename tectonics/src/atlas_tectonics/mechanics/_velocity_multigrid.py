@@ -73,7 +73,8 @@ class GeometricVcycle:
         self.coarse = splu(matrix.tocsc(), permc_spec='COLAMD')
         self.nbytes = sum(sparse_bytes(x[0]) + x[1].nbytes for x in self.levels)
         self.nbytes += sum(sparse_bytes(p) for p in transfers)
-        self.nbytes += sparse_bytes(self.coarse.L) + sparse_bytes(self.coarse.U)
+        # Price native fill including padding without exporting either triangle.
+        self.nbytes += 12*self.coarse.nnz + 8*(self.coarse.shape[0]+1)
 
     @staticmethod
     def smooth(matrix, inverse_diagonal, upper, rhs, x):

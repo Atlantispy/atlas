@@ -626,8 +626,8 @@ class MACPlan:
                 total += value.nbytes
             elif sparse.issparse(value):
                 total += value.data.nbytes+value.indices.nbytes+value.indptr.nbytes
-        for factor in (self._factor.L, self._factor.U):
-            total += factor.data.nbytes+factor.indices.nbytes+factor.indptr.nbytes
+        # Direct LU and ILU use native fill, including padding, at CSC-equivalent rates.
+        total += 12*self._factor.nnz+8*(self._factor.shape[0]+1)
         total += self._factor.perm_r.nbytes+self._factor.perm_c.nbytes
         total += sum(a.nbytes for side in self._values.values() for a in side.values())
         return int(total)

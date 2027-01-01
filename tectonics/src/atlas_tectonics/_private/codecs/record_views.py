@@ -1208,9 +1208,10 @@ class CompactRecord:
     def from_segment(cls, segment, metadata=None, *, check=lambda: None, use_page_cache=True):
         """Own the SegmentView until all child references/streams are released.
 
-        Metadata is the original bounded codec payload. WP1 authenticates the
-        segment bindings; this layer checks the record structure and column dispatch.
+        Ordinary internal opens use the writer's graph and read columns lazily.
+        Proof opens also walk the columns and check the graph structure.
         """
+        check()
         scope = segment.scope
         metadata_scratch = T.Scratch(scope.run_budget, 2 << 20)
         if metadata is None:
@@ -1221,12 +1222,8 @@ class CompactRecord:
             raw = metadata
             parsed, identity = _metadata(raw)
         from atlas_tectonics._private.codecs.compact_contracts import proving
-        # Decision 542: column digests only in proof mode; the store checks every chunk it reads, and the
-        # typed descriptors are still compared below.
-        if proving() and segment.cache_identity() is not None:
-            # One authenticated ordered walk, including empty columns. The
-            # segment validates physical ranges; verify full codec inventory,
-            # typed descriptors and each column digest here as before.
+        prove = proving()
+        if prove and segment.cache_identity() is not None:
             seen, current, digest, _ = set(), None, None, 0
             with segment.scan(max_owned_bytes=2*T.CHUNK) as stream:
                 for block in stream:
@@ -1238,23 +1235,23 @@ class CompactRecord:
                             seen.add(name)
                             current, digest, _ = name, sha256(), 0
                         digest.update(row.data)
-        else:
+        elif prove:
             for name, descriptor in parsed['arrays'].items():
                 with segment.info.array(name) as held:
                     pass
-                if proving():
-                    digest = sha256()
-                    with segment.iter(name, block_bytes=T.CHUNK, max_owned_bytes=2*T.CHUNK) as stream:
-                        for block in stream:
-                            with block:
-                                digest.update(block.value)
+                digest = sha256()
+                with segment.iter(name, block_bytes=T.CHUNK, max_owned_bytes=2*T.CHUNK) as stream:
+                    for block in stream:
+                        with block:
+                            digest.update(block.value)
         # Segment is intentionally owned as a dependency by this wrapper. Its
         # close is delayed until this backing allocation has no live borrows.
         owner = _owned(scope, 65536+8*len(raw), lambda: raw, 'record-segment-view',
                        dependencies=(segment._owner,))
         result = cls(owner, parsed, identity, _Segment(segment, parsed['arrays'],
                      use_page_cache=use_page_cache), check)
-        result._validate()
+        if prove:
+            result._validate()
         del metadata_scratch
         return result
 

@@ -477,7 +477,8 @@ def _solve(geometry, conductivity, old_input, capacity_input, dt_input, source_i
                       options=dict(SymmetricMode=True))
     except RuntimeError as exc:
         raise TectonicsError('precision HMM preconditioner factor failed') from exc
-    factor_nnz = factor.L.nnz+factor.U.nnz
+    # Native fill includes supernodal padding, which can tighten admission.
+    factor_nnz = int(factor.nnz)
     realised = 1024**2+_native_factor_bytes(len(free), reduced.nnz, factor_nnz)
     if realised > factor_allowance:
         raise MemoryLimitError('precision HMM realised factor fill exceeds admitted envelope')
@@ -865,7 +866,7 @@ def _solve(geometry, conductivity, old_input, capacity_input, dt_input, source_i
             internal_target='min(original relative target, ALGEBRA*minimum positive old cell enthalpy/free unknowns)',
             preconditioner='same-form paired Decimal coefficients; one global triangle mirrored after duplicate sum; assembly gamma_n row-error diagonal, not a PDE change',
             preconditioner_shift_max_decimal=str(max(shifts)),
-            preconditioner_nnz=int(reduced.nnz), factor_nnz=int(factor_nnz),
+            preconditioner_nnz=int(reduced.nnz), factor_nnz=factor_nnz,
             factor_admitted_bytes=factor_allowance, factor_realised_accounted_bytes=realised,
             work_admitted_bytes=work_bytes, matvecs=calls, max_iterations=limit,
             # Present only when the direct factorisation was used.

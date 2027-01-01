@@ -3,8 +3,9 @@
 The structural L+U ceiling n*(n+1) is valid for general pivoted square LU,
 including both diagonals. It does not rely on symmetry or an empirical fill
 multiplier. Native LU uses the EXISTING _native_factor_bytes policy unchanged;
-that policy is accounted admission, not an allocator/RSS proof. Exported L/U,
-permutation arrays and construction generations are charged separately.
+that policy is accounted admission, not an allocator/RSS proof. Permutation arrays
+and construction generations are charged separately. No CSC factor copies
+are reserved because the solve uses only native storage.
 
 Reuse R.OwnedWorkspace before allocating. The caller supplies separately
 justified simultaneous Decimal/GMP/MPFR/Python/input/codec/result charges via
@@ -59,7 +60,6 @@ class SparseLUEnvelope:
     input_array_generation_bytes: int
     conversion_work_bytes: int
     native_factor_policy_bytes: int
-    cached_factor_payload_bytes: int
     exported_permutation_bytes: int
     binary_vector_payload_bytes: int
     other_live_bytes: int
@@ -68,8 +68,7 @@ class SparseLUEnvelope:
     def retained_factor_bytes(self):
         # Deliberately retain the full native construction policy: this helper
         # has no independent proof permitting release of native capacity.
-        return _total(self.native_factor_policy_bytes, self.cached_factor_payload_bytes,
-                      self.exported_permutation_bytes)
+        return _total(self.native_factor_policy_bytes, self.exported_permutation_bytes)
 
     @property
     def total_bytes(self):
@@ -97,18 +96,10 @@ def sparse_lu_envelope(n, nnz_bound, *, binary64_vectors, other_live_bytes):
     native = _total(MIB, _native_factor_bytes(n, nnz_bound, fill))
     result = SparseLUEnvelope(n, nnz_bound, fill,
         _total(3*sparse), _compressed_payload(n, nnz_bound, 8, 1),
-        _total(64*n, 4096), native, _total(12*fill, 8*(n+1)),
+        _total(64*n, 4096), native,
         _total(8*n), _total(8*n*binary64_vectors), other_live_bytes)
     result.total_bytes  # Reject combined overflow before any sized allocation.
     return result
-
-
-def check_factor_fill(envelope, lower_nnz, upper_nnz):
-    """Realised count guard; failure is not a request to enlarge the budget."""
-    triangle = envelope.n*(envelope.n+1)//2
-    if lower_nnz > triangle or upper_nnz > triangle or lower_nnz+upper_nnz > envelope.factor_nnz_bound:
-        raise MemoryLimitError('Realised nonsymmetric factor fill exceeds the pre-admitted structural envelope')
-    return _total(MIB, _native_factor_bytes(envelope.n, envelope.input_nnz_bound, lower_nnz+upper_nnz))
 
 
 def _active_workspace(envelope, workspace):
@@ -133,25 +124,22 @@ def audit_sparse_input(matrix, envelope, *, workspace):
 
 
 def audit_factor(factor, envelope, *, workspace):
-    """Inspect exported factors ONLY inside the already reserved full envelope.
+    """Charge native L+U entries, including supernodal padding, without CSC export.
 
-    SciPy L/U properties may allocate cached CSC arrays. Their WORST payloads
-    were included before factor construction. nbytes validates exposed logical
-    buffer payloads, NOT retained capacity/native storage or its policy.
+    The combined structural bound covers both diagonals. The native count
+    can differ from the number of entries in the exported triangles.
     """
     _active_workspace(envelope, workspace)
-    lower, upper = factor.L, factor.U
-    native = check_factor_fill(envelope, int(lower.nnz), int(upper.nnz))
-    payload = 0
-    for matrix in (lower, upper):
-        payload += sum(array.nbytes for array in (matrix.data, matrix.indices, matrix.indptr))
+    nnz = int(factor.nnz)
+    if nnz > envelope.factor_nnz_bound:
+        raise MemoryLimitError('Realised nonsymmetric factor fill exceeds the pre-admitted structural envelope')
+    native = _total(MIB, _native_factor_bytes(envelope.n, envelope.input_nnz_bound, nnz))
     permutation = factor.perm_r.nbytes+factor.perm_c.nbytes
-    if (native > envelope.native_factor_policy_bytes or payload > envelope.cached_factor_payload_bytes
-            or permutation > envelope.exported_permutation_bytes):
+    if native > envelope.native_factor_policy_bytes or permutation > envelope.exported_permutation_bytes:
         raise MemoryLimitError('Realised factor accounting exceeds the pre-admitted envelope')
     workspace.checkpoint()
-    return dict(factor_L_plus_U_nnz=int(lower.nnz+upper.nnz), factor_nnz_bound=envelope.factor_nnz_bound,
-        native_policy_bytes=native, exported_csc_payload_bytes=int(payload),
+    return dict(factor_L_plus_U_nnz=nnz, factor_nnz_bound=envelope.factor_nnz_bound,
+        native_policy_bytes=native,
         permutation_payload_bytes=int(permutation), admitted_bytes=envelope.total_bytes,
         retained_factor_admitted_bytes=envelope.retained_factor_bytes,
         preallocation_admission=True, allocator_or_rss_guarantee=False,

@@ -72,9 +72,13 @@ def plate_birth_map(groups):
     return births
 
 
-def _solve_augmented(aug, cancel):
+def _solve_augmented(aug, cancel, *, lease=None, live=0):
     """Exact rational Gaussian elimination on a single in-place n x (n+1) augmented matrix."""
     n = len(aug)
+    before = lease.count - live if lease is not None else 0
+    # Logical fill and working space, including overlap with the old row.
+    def q_bytes(v):
+        return 2 * _width(v) if v else 0
     for col in range(n):
         _cancel(cancel)
         pivot = next((r for r in range(col, n) if aug[r][col]), None)
@@ -84,25 +88,59 @@ def _solve_augmented(aug, cancel):
             aug[col], aug[pivot] = aug[pivot], aug[col]
         diag = aug[col][col]
         piv_row = aug[col]
+        if lease is not None:
+            w_diag = q_bytes(diag)
+            piv_count = piv_sum = 0
+            for c in range(col + 1, n + 1):
+                if piv_row[c]:
+                    piv_count += 1
+                    piv_sum += q_bytes(piv_row[c])
         for r in range(col + 1, n):
             factor = aug[r][col]
             if not factor:
                 continue
-            scale = factor / diag
             row = aug[r]
-            row[col] = Q(0)
+            if lease is not None:
+                w_factor = q_bytes(factor)
+                w_scale = w_factor + w_diag
+                old = sum(q_bytes(row[c]) for c in range(col + 1, n + 1) if piv_row[c])
+                # Each denominator can contribute to both integers of the new entry.
+                growth = w_scale + piv_count * (2 * w_scale + 128) + 2 * (piv_sum + old)
+                lease.resize(before + live + growth)
+                live -= w_factor + old
+            scale = factor / diag
+            row[col] = _ZERO
             for c in range(col + 1, n + 1):
                 if piv_row[c]:
                     row[c] -= scale * piv_row[c]
-    sol = [Q(0)] * n
+                    if lease is not None and row[c]:
+                        live += q_bytes(row[c])
+            del scale, factor
+        if lease is not None:
+            lease.resize(before + live)
+    if lease is not None:
+        live += 64 + 8 * n
+        lease.resize(before + live)
+    sol = [_ZERO] * n
     for r in range(n - 1, -1, -1):
         _cancel(cancel)
         row = aug[r]
+        if lease is not None:
+            w_est = q_bytes(row[n]) + q_bytes(row[r]) + 128
+            for c in range(r + 1, n):
+                if row[c]:
+                    w_est += q_bytes(row[c]) + q_bytes(sol[c])
+            lease.resize(before + live + 2 * w_est)
         total = row[n]
         for c in range(r + 1, n):
             if row[c]:
                 total -= row[c] * sol[c]
         sol[r] = total / row[r]
+        del total
+        if lease is not None:
+            if sol[r]:
+                live += q_bytes(sol[r])
+            lease.resize(before + live)
     return sol
 
 
@@ -267,15 +305,17 @@ def step_origins(graph, index, home, names, *, plate_births, prior_origins=None,
             continue
 
         m = len(comp)
+        live = 0
         if lease is not None:
             before = lease.count
             # Price fill-in by the component's input widths, including the accumulated RHS.
             inputs = sum(_width(diag[u]) + _width(rhs_vec[i]) +
                          sum(_width(edge_vol[p, u]) for p in in_edges[u] if p in comp_set)
                          for i, u in enumerate(comp))
-            lease.resize(before + (m*(m+1)+m+8)*(128+4*inputs))
+            container = 64 + 8 * m + m * (64 + 8 * (m + 1))
+            lease.resize(before + container + 64 * m + 2 * inputs)
         pos = {u: idx for idx, u in enumerate(comp)}
-        aug = [[Q(0)] * (m + 1) for _ in range(m)]
+        aug = [[_ZERO] * (m + 1) for _ in range(m)]
         for row_i, u in enumerate(comp):
             row = aug[row_i]
             row[row_i] = diag[u]
@@ -283,7 +323,12 @@ def step_origins(graph, index, home, names, *, plate_births, prior_origins=None,
                 if prev in pos:
                     row[pos[prev]] -= edge_vol[(prev, u)]
             row[m] = rhs_vec[row_i]
-        sol = _solve_augmented(aug, cancel)
+        del pos
+        if lease is not None:
+            # A self-loop changes the diagonal during assembly.
+            live = container + sum(2 * _width(v) for row in aug for v in row if v)
+            lease.resize(before + live)
+        sol = _solve_augmented(aug, cancel, lease=lease, live=live)
         del row, aug
         for u, val in zip(comp, sol, strict=True):
             conc[u] = val

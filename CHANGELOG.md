@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev834 - 2027-01-01
+
+- Ordinary internal record opens now read columns on demand. Damage in unused columns may surface later or go unnoticed. Proof opens, including the full fresh restart reader, still check graph structure.
+- Sparse solvers that only need factor sizes now use SuperLU's native entry count without exporting triangular matrices. Supernode padding can increase reported fill and cause refusal near a memory limit. The LOW heat solver also drops the reservation for those exports, so some solves can now fit a tighter budget.
+- The implicit contact solver now reserves memory as it eliminates each column of an origin cycle. It keeps the same exact rational arithmetic and accounts for the assembled diagonal after self-transfers.
+
 ## 0.1.0.dev833 - 2027-01-01
 
 - A diagnostic interval 1 can continue after a seed miss if it finishes from scratch with the expected seal, no errors and no outstanding reservations. Production seed requirements stay unchanged.
