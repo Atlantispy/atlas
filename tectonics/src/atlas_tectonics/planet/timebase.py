@@ -160,7 +160,7 @@ class TimeAxis:
 
 
 def advance_time(time_s: float, duration_s: float) -> float:
-    """Advance an absolute timestamp without silently accepting a lost positive step.
+    """Add a nonnegative duration to a finite start and require a finite result.
 
     Use this admission helper before expensive state construction. It does not
     change W02's existing time interpretation or relabel historical epochs.
@@ -172,13 +172,11 @@ def advance_time(time_s: float, duration_s: float) -> float:
 
 
 def interval_end(start_s: float, duration_s: float, end_time_s: float | None = None) -> float:
-    """The published end of one interval: the declared end, never a re-sum.
+    """Return the finite declared end when supplied, otherwise the sum of start and duration.
 
-    Shared end-time rule. A caller that knows its declared output time passes it
-    as ``end_time_s``; ``duration_s`` must then be exactly ``end_time_s-start_s``
-    as evaluated in binary64 (the value actually integrated). The result is
-    ``end_time_s`` itself, because ``start+(end-start)`` can miss ``end`` by one
-    rounding unit. Without a declared end the end is ``start+duration``.
+    The caller must supply a finite start and a finite positive duration matching
+    the declared end. This helper does not check that match. Return the supplied
+    end directly because ``start+(end-start)`` can miss it by one rounding unit.
     """
     start = scalar(start_s,'interval start')
     duration = scalar(duration_s,'interval duration',positive=True)

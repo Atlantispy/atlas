@@ -508,8 +508,8 @@ Different epochs require a declared `EpochOffset` satisfying
 `t_target=t_source+offset_s`. Identical epoch labels cannot have a nonzero relative
 offset. Direct axis conversion combines origins before rescaling so an avoidable
 large absolute intermediate does not erase small local intervals. Unsupported
-range, lost nonzero offsets and unresolvable positive advances are errors, not
-zero timesteps. W02's historical epochs and time checks are unchanged.
+range, lost nonzero offsets and unresolvable partition substeps are errors.
+W02's historical epochs and time checks are unchanged.
 
 The SI-second unit is explicit. A Julian year is an explicitly selected fixed
 31,557,600 seconds (365.25 fixed days); a million Julian years multiplies that by
@@ -542,7 +542,7 @@ unchanged tolerance in `cases/w01_geometry.json`.
 
 The public metric checks finite metres after unit conversion; zero-length imported
 edges are rejected under the direct-construction rules; cancellation also applies
-to empty results. `tests/test_w01_geometry_corrections.py` retains the original
+to empty results. `tests/planet/test_w01_geometry_corrections.py` retains the original
 review probes and adversarial extensions. Earlier acceptance constants and
 historical evidence are unchanged.
 
@@ -771,7 +771,7 @@ admitted, none of 14,833 placed as far outside was refused, and none of 30,280
 contacts at a shared vertex between full-precision coordinates was refused.
 These are samples on the pinned GEOS 3.13.1, not a proof.
 
-`tests/test_w01_geometry_corrections.py` (`CollectionRuleRegressions`) checks the
+`tests/planet/test_w01_geometry_corrections.py` (`CollectionRuleRegressions`) checks the
 refusals on each route, the unchanged kind, measures and bytes of admitted
 collections, fixed and sampled real overlay outputs, an exact and an inexact point
 contact, an exactly collinear contact judged as its MultiPolygon is, closed
@@ -1115,7 +1115,7 @@ return the same complete descriptor without referring to the original database.
 
 This is a property library, not spatial sampling, heat evolution, an equation of
 state or geological acceptance. The complete factual register is maintained beside
-its implementation in `src/atlas_tectonics/earth_material_data.py`; every property
+its implementation in `src/atlas_tectonics/materials/earth_material_data.py`. Every property
 names its source/table and original quantity. `cases/w01_earth_materials.json`
 registers independent source anchors and interpretation tests. The library includes
 material classes as well as mineral endmembers; it does not claim every entry is
@@ -1244,8 +1244,8 @@ source's observational accuracy equals its printed numerical precision.
 `cases/plate_reference_r1.json` registers source files, raw Git identities, expected
 counts, conventions, numerical/source error bounds, observation scales and evidence
 roles before further generator tuning. Runtime code is in
-`plate_reference_dataset.py` and `plate_reference_acceptance.py`; explicit source
-preparation is in `tools/prepare_plate_reference.py`.
+`src/atlas_tectonics/plates/reference_dataset.py` and `src/atlas_tectonics/plates/reference_acceptance.py`.
+Explicit source preparation is in `tools/check/prepare_plate_reference.py`.
 
 The closed-polygon area is computed independently by Gauss-Bonnet
 `A = (2*pi - sum(turning)) mod 4*pi` and signed spherical triangle solid angles.
@@ -1405,7 +1405,7 @@ momentum residuals, all-cell uncorrected divergence, pressure gauge and discrete
 work balance are checked even when MINRES returns success. The force-normalised
 residual tolerances are new R4.1 choices; no historical tolerance is changed.
 
-`tools/visual_stokes_r4_1.py` renders actual solved velocity/pressure/divergence,
+`tools/report/visual_stokes_r4_1.py` renders actual solved velocity/pressure/divergence,
 the explicitly **authored** temperature used to construct buoyancy, and continuous
 solution refinement. Face-to-centre averaging is display interpolation only;
 raw staggered arrays and provenance are retained. No temperature evolution or

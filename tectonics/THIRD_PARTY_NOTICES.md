@@ -44,7 +44,7 @@ holds the wrapper source, the Zstandard, Zig and mingw-w64 licences and a
 
 ## Material knowledge and external software
 
-`earth_material_data.py` and the material-library records retain property sources,
+`src/atlas_tectonics/materials/earth_material_data.py` and the material-library records retain property sources,
 units, original conditions and interpretation limits. Bibliographic citations
 are not permission to redistribute entire source publications; this package does
 not vendor those publications. Do not reinterpret a property source as a general
@@ -56,7 +56,7 @@ apply. This inventory is not a legal audit of every historical Atlas directory,
 which remains outside the isolated tectonics package.
 
 **Optional external thermodynamics.** The experimental G25 provider
-(`tools/magemin_g25.py` with its Julia worker `tools/magemin_g25.jl`) can drive a
+(`tools/run/magemin_g25.py` with its Julia worker `tools/run/magemin_g25.jl`) can drive a
 separately installed Julia with MAGEMin_C and native MAGEMin, pinned by version and
 commit in [its method record](docs/I01_THERMO_PROVIDER_CONTRACT.md). Atlas does not
 include, download, install or redistribute Julia or MAGEMin; the tests do not

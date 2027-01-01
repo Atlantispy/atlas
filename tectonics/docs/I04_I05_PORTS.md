@@ -67,7 +67,7 @@ consumers (the starting family's producer and the D1 balance) use the same code 
 
 | Port | Direction | Support | Owner and timing | Refusal codes |
 | --- | --- | --- | --- | --- |
-| **P1 columns** | I05 → I04 | **Trace support**: the midpoint of every plate-boundary edge, twice (left, then right) | I05; Part A uses authored or starting-family columns, labelled as such. Evaluated at `endpoint_s = start_s`. | `missing value` (absent layer, name or datum); `unresolved column`; `unsupported` (water without an admitted source, `detail = water_source`; a kernel refusal, `detail` = the kernel message; rock lighter than water, `detail = REFUSED_WATER_IN_ROCK_COLUMN`) |
+| **P1 columns** | I05 → I04 | **Trace support**: the midpoint of every plate-boundary edge, twice (left, then right) | I05; Part A uses authored or starting-family columns, labelled as such. Evaluated at `endpoint_s = start_s`. | `missing value` (blank or invalid name, or unmatched water fields), `unresolved column` (no declared column or a point marked unknown), `stale identity` (`detail = datum_id` when the mantle reference density disagrees with the family columns), `unsupported` (kernel message in `detail` or `REFUSED_CORE_PLACEMENT_ABSENT` for finite rigidity) |
 | **P4 belt and basal state** | I05 → I04 | — | reserved | `unsupported` |
 | **P5 motion** | I04 → I05, via I03 | the per-plate support | I04. Issued only by `integration_driving.motion_port` from a solved balance, at `endpoint_s = start_s`, `omega` held over the interval (explicit) | `missing value` (a balance bound to no parent state and interval; a plate without a value); `stale identity` (any header field that differs from the balance, `detail` names it); `unsupported` (a Part A endpoint not at the start of the interval). Deforming-region velocities have no field |
 | **P8 force-driven sides** | I04 → I05 | strip sides | I04 or I09; **not issued in v1** (no admitted open-base strip exists) | each `I01_BASAL_CLOSURE` refusal maps to `unsupported` with the I01 code in `detail`, for example `REFUSED_SIDE_INFLOW`, `REFUSED_UNIT`, `REFUSED_OVERDETERMINED_COMPONENT`, `REFUSED_INCOMPATIBLE_NORMAL_FLUX`, `REFUSED_PRESSURE_NULLSPACE` and `REFUSED_LOCAL_FIELD_UNSPECIFIED` |
@@ -76,13 +76,11 @@ consumers (the starting family's producer and the D1 balance) use the same code 
 - Per support point, layers bottom to top: `thickness_m` (m), `reference_density_kg_m3`, `alpha_per_k` (1/K),
   `bottom_temperature_k` and `top_temperature_k` (K). This is the `I01_GPE` representation. The port
   sets no layer limit; the separate gravity check `tools/check/check_i01_gpe.py` keeps its own limit of 32.
-- Optional `water_depth_m`, admitted only from:
-  - a `test:`-labelled test input; or
-  - a declared D5 producer. None exists yet (I08), so the list is empty.
-
-  Any other source refuses.
+- Supply optional `water_depth_m` with a nonblank `water_source` string of at most 256 characters.
+  An absent or invalid label with depths gives `missing value` with detail `water_source`.
+  A label without depths gives `missing value` with detail `water_depth_m`.
 - Reference mass and effective load are derived and reported separately.
-- The GPE kernel keeps its refusals: an anomaly above 0.1, negative mantle fill, rock lighter than water.
+- The GPE kernel refuses an anomaly above 0.1 or negative mantle fill. Water depths are used only when the Airy regime is chosen. With no regime they are ignored, and `finite` is refused.
 
 **P5 motion.**
 - `omega_rad_s` (rad/s) per plate, in the network's axes.
@@ -165,6 +163,5 @@ The earlier `fv-cell-mean` columns and split material traces are [retired](../..
 - It does not move material, create inventory or replace the I03↔I05 transport port.
 - It does not make P3 an I05 product. Thermal thickness cannot manufacture an elastic core.
 - It does not admit a healing law or a pore-pressure evolution law.
-- It does not admit water from any source other than a `test:`-labelled test input or a declared D5 producer (none
-  exists yet).
+- It does not supply a D5 water producer. A source label alone does not establish scientific provenance.
 - It does not decide I05's transport or constitutive content. I05 writes those against this record.

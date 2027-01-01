@@ -369,7 +369,7 @@ The result is the join's unchanged dictionary plus an `elastic_core` record cont
 
 ## 8. Controls and what each establishes
 
-The focused tests are in `tests/plate_physics/test_i01_elastic_core.py` (using the
+The focused tests are in `tests/integration/test_i01_elastic_core.py` (using the
 helpers in `tools/check/check_i01_elastic_core.py`; its standalone `--output`
 CLI was retired in #111). The case `cases/i01_elastic_core_v1.json` freezes tolerances,
 inputs and a 60 s cooperative budget before execution.

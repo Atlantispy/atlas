@@ -11,7 +11,6 @@ import sys
 MODULE = "atlas_tectonics.integration.parallel.worker_bootstrap"
 WORKER = "atlas_tectonics.integration.parallel.worker"
 SCHEMA = "atlas.private.pressure-worker-startup.r2"
-MAX_STARTUP_BYTES = 1 << 20
 PYTHON_ENV = {"PYTHONHASHSEED": "0"}
 THREAD_ENV = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 # The child has no PYTHONPATH (the allow-list forbids it), so a stub sets sys.path from the record before
@@ -36,17 +35,10 @@ def _path(value):
     return path.resolve()
 
 
-def _pairs(values):
-    result = {}
-    for key, value in values:
-        result[key] = value
-    return result
-
-
 def _json(raw):
     def invalid(value):
         raise ValueError("non-finite worker startup JSON: " + value)
-    return json.loads(raw, object_pairs_hook=_pairs, parse_constant=invalid)
+    return json.loads(raw, parse_constant=invalid)
 
 
 def _encode(value):
@@ -139,7 +131,7 @@ def launch(directory, *, numba_cache_dir=None, j3_cache_key=None, piece_times=Fa
 
 
 def run_worker(startup_path, marker_directory):
-    """Child entry, after the stub has set sys.path: check the record, then run the worker module."""
+    """Read the startup record after the stub sets sys.path and run the worker module."""
     startup = _path(startup_path)
     state = _json(startup.read_bytes())
     job = _path(state["directory"])

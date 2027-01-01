@@ -319,7 +319,7 @@ call leaves no partial state.
 
 ## 8. Controls and what each establishes
 
-The fast focused tests are in `tests/plate_physics/test_i01_water_gpe.py` (using the
+The fast focused tests are in `tests/integration/test_i01_water_gpe.py` (using the
 helpers in `tools/check/check_i01_water_gpe.py`; its standalone `--output` CLI was
 retired in #111). The case
 `cases/i01_water_gpe_v1.json` freezes tolerances, inputs and a 60 s cooperative budget

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev836 - 2027-01-01
+
+- Removed a discarded frame copy during initial partition preparation and redundant JSON conversion during pressure worker startup.
+- Desktop storage now checks directories and their ancestors for links before server use. This avoids rejecting Windows short names solely because their spelling differs from the full path.
+- Corrected module and test paths, time-step documentation and the P1 water-source and refusal descriptions.
+
 ## 0.1.0.dev835 - 2027-01-01
 
 - Prepared restarts now hash compact interval files as they copy them. Preflight and finalisation still verify every member in full.

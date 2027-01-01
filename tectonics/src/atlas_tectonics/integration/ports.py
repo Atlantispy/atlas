@@ -29,8 +29,6 @@ from atlas_tectonics.materials.materials import _json
 SCHEMA = 'atlas.i04-port.v1'
 TRACE_SUPPORT = 'atlas.i04-trace-support.v1'
 PLATE_SUPPORT = 'atlas.i04-plate-support.v1'
-# Water depths are admitted only from a labelled test input ('test:' prefix) or a declared D5 producer. No D5
-# producer exists yet (I08), so the producer list is empty.
 
 MISSING_VALUE = 'missing value'
 STALE_IDENTITY = 'stale identity'
@@ -192,8 +190,7 @@ class Columns(_state._Immutable):
 
     Layers of point i are rows offsets[i]:offsets[i+1] (the I01_GPE representation: thickness, reference density,
     expansivity, absolute bottom and top temperature). ``unknown[i]`` marks a point whose material the producer
-    could not resolve; consumers refuse it. Water depth is present only from a 'test:'-labelled test input or a
-    declared D5 producer (none exists yet).
+    could not resolve. Consumers refuse it. Optional water depths carry a source label.
     """
     header: Header
     offsets: np.ndarray = field(repr=False)
@@ -227,9 +224,8 @@ def columns_port(header, offsets, thickness_m, reference_density_kg_m3, alpha_pe
                  top_temperature_k, *, unknown=None, sources, water_depth_m=None, water_source=None):
     """Issue one P1 value. Values are copied and frozen.
 
-    ``sources`` names, per point, the declared material or provenance (a nonblank name). Water depth requires a
-    ``water_source`` that is a 'test:'-prefixed label (with a nonblank label after the prefix) or a declared D5
-    producer (none exists yet); any other source is refused.
+    ``sources`` names the material or provenance at each point. Supply ``water_depth_m`` and
+    ``water_source`` together or omit both. The label must be a nonblank string of at most 256 characters.
     """
     offsets = np.asarray(offsets)
     counts = np.diff(offsets)

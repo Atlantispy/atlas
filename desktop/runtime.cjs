@@ -1,12 +1,18 @@
 'use strict';
-const { join } = require('node:path');
-const { mkdir, lstat, realpath } = require('node:fs/promises');
+const { dirname, join, resolve } = require('node:path');
+const { mkdir, lstat } = require('node:fs/promises');
 
 async function plainDirectory(path) {
   await mkdir(path, { recursive: true });
-  const info = await lstat(path);
-  if (!info.isDirectory() || info.isSymbolicLink() || (await realpath(path)).toLowerCase() !== path.toLowerCase()) {
-    throw new Error('Atlas storage must be a plain local directory.');
+  let current = resolve(path);
+  while (true) {
+    const info = await lstat(current);
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      throw new Error('Atlas storage must be a plain local directory.');
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
   }
 }
 

@@ -3348,8 +3348,6 @@ def _initial_partition_sources(funding, sphere, *, budget):
     from atlas_tectonics.integration import support as U
     r = funding.descriptor()
     network = sphere.network
-    frames = network.frames
-    del frames
     material = U.required(sphere.material)
     patches = {p.patch_id: p for p in material.patches}
     face_plate = {face.face_id: None for face in network.faces}
