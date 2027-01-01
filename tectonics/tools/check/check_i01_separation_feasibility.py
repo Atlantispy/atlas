@@ -194,7 +194,7 @@ class Band:
         dt = horizon/steps
         # A sufficient explicit stability bound on elastic/plastic and softening rates.
         bound = (self.loading.stiffness_pa_m*self.law.band_width_m
-                 + float(np.max(self.peak))-self.residual)/self.law.plastic_viscosity_pa_s
+                 + (float(np.max(self.peak))-self.residual)/self.law.softening_history)/self.law.plastic_viscosity_pa_s
         if self.loading.creep_viscosity_pa_s is not None:
             bound += self.loading.stiffness_pa_m*self.law.band_width_m/self.loading.creep_viscosity_pa_s
         if dt*bound > 0.1:

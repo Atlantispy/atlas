@@ -508,7 +508,8 @@ def _new_state(job_id, attempt, total):
                 computed_outputs=0, restored_outputs=0, timings=timings, error=None)
 
 
-def _execute(directory, request, request_sha, backend, *, fresh, sources, max_new_outputs=None):
+def _execute(directory, request, request_sha, backend, *, fresh, sources, max_new_outputs=None,
+             resolved_options=None):
     """``sources`` is the build now loaded, as the caller has just read it. It need not be the request's; every
     check during the attempt is that it has not changed."""
     previous = None if fresh else _state(directory)
@@ -555,10 +556,12 @@ def _execute(directory, request, request_sha, backend, *, fresh, sources, max_ne
                 _control(directory / 'status.json', preparing)
                 began = True
                 state.pop('phase')
-                initial = backend.prepare(saved, request['options'], cancel=cancel)
+                initial = backend.prepare(saved, request['options'], cancel=cancel,
+                                          _resolved_options=resolved_options)
                 initial_body = _encoded(initial)
             cancel.check()
-            if request['schedule_s'][-1] > initial['max_elapsed_s']:
+            # A resumed submission may predate admission before staging.
+            if resolved_options is None and request['schedule_s'][-1] > initial['max_elapsed_s']:
                 _fail('INVALID_REQUEST')
             prefix = dict(schema=PREFIX_SCHEMA, job_id=directory.name, request_sha256=request_sha,
                           initial_sha256=_sha(initial_body))
@@ -659,13 +662,21 @@ def submit(root, job_id, source, *, options, schedule_s, max_wall_seconds=MAX_SE
             if original != request:
                 _fail('REQUEST_CONFLICT')
             return _status(directory, allow_waiting=False, request=original)
+        import tectonics.tools.run.new_world_native as native
+        try:
+            resolved = native._options(options)
+        except ContractError as exc:
+            _fail(exc.code)
+        if schedule_s[-1] > resolved['max_elapsed_s']:
+            _fail('INVALID_REQUEST')
         if sum(bool(jobs.JOB_ID.fullmatch(p.name)) for p in root.iterdir()) >= jobs.MAX_JOBS:
             _fail('JOB_LIMIT')
         # Published complete by one rename: never a job directory without its frozen input, request and status.
         jobs._stage(directory, tuple(zip(STAGED, (input_bytes, request_body, jobs._encode(staged)), strict=True)))
         with jobs._claim(directory, _control, staged, dict(staged, state='interrupted')):
             return _execute(directory, request, _sha(request_body), backend, fresh=True,
-                            sources=request['sources'], max_new_outputs=max_new_outputs)
+                            sources=request['sources'], max_new_outputs=max_new_outputs,
+                            resolved_options=resolved)
 
 
 def resume(root, job_id, *, max_new_outputs=None):

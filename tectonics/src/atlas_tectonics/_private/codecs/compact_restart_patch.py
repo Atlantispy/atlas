@@ -953,7 +953,7 @@ def decoded_member(blob, name, resources, budget, cancel, *, category):
 
 def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
                                cancel, artifacts, record, save):
-    """Same physical predicates, with bounded projection and streamed capture."""
+    """Report counts and minimum positive volume with bounded projection and streamed capture."""
     from atlas_shared.execution.profiling import diagnostic_captures_enabled
     from atlas_tectonics.integration.heat.mimetic_heat import _q
     check = lambda: resources.check(cancel)
@@ -964,7 +964,7 @@ def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
     with coverage_projection(mesh, budget=budget, check=check) as projected:
         record['observed_preadvance_counts'] = dict(cells=len(projected['cells']), faces=len(projected['faces']))
         save()
-        # The gate reads the closed graph's cells only (their ids and end volumes). Decode that member
+        # The report uses only the closed graph's cell end volumes. Decode that member
         # and leave the rest, most of which is measure receipts, as the bytes it already is.
         with decoded_member(graph._json, 'cells', resources, budget, cancel,
                             category='private-original-coverage-cells') as decoded:
@@ -975,7 +975,7 @@ def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
                 def decode(pair):
                     check()
                     return _q(pair)
-                result = coverage.physical_coverage(projected, decoded.value, graph.geometry_id, decode)
+                result = coverage.physical_coverage(projected, decoded.value, decode)
                 result['minimum_positive_booked_volume_m3'] = coverage._copy_value(
                     result['minimum_positive_booked_volume_m3'], check)
                 check()

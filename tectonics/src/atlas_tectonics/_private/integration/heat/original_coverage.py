@@ -63,7 +63,7 @@ def save_operands(artifacts, **operands):
 
 
 
-def physical_coverage(mesh, graph, graph_id, decode):
+def physical_coverage(mesh, graph, decode):
     """The pinned R1 report, from one pass over the graph's cells and the mesh's two counts.
 
     R1 lists every mesh and graph identifier and every decoded volume, then uses
@@ -84,7 +84,6 @@ def physical_coverage(mesh, graph, graph_id, decode):
     counts, historical = (len(mesh['cells']), len(mesh['faces'])), dict(cells=855, faces=7523)
     return dict(cells=counts[0], faces=counts[1], graph_cells=len(graph['cells']),
         positive_booked_cells=positive, required_boundary_faces=len(mesh['required_thermal_boundary_faces']),
-        exact_positive_cell_coverage=True, endpoint_binding_verified=True,
         minimum_positive_booked_volume_m3=smallest['end_volume_m3'],
         historical_counts=historical, historical_counts_match=counts == tuple(historical.values()),
         historical_mesh_equality_proven=False,
@@ -212,13 +211,12 @@ def _coverage_bytes(mesh, graph, resources, cancel):
     return containers + 2 * slots + arithmetic.scalar_work(rational_slots=16) + 16 * largest_encoded
 
 
-def check_saved(mesh_blob, graph_blob, graph_id, resources, budget, cancel=None, observe_counts=None,
+def check_saved(mesh_blob, graph_blob, resources, budget, cancel=None, observe_counts=None,
                 *, issued_graph=False):
     """Check immutable saved operands without issuing native objects or writing.
 
-    A report proves the existing physical-coverage predicates only. It does not
-    prove that saved bytes are a current live owner, an accepted endpoint, or
-    historically the same mesh. The caller must bind their source/provenance.
+    The counts and minimum positive volume do not establish cell correspondence,
+    endpoint binding or historical mesh equality. The caller binds provenance.
 
     Saved graph bytes are decoded whole: that decode is what refuses a truncated
     or malformed record. ``issued_graph`` is for the canonical bytes of a live
@@ -237,7 +235,7 @@ def check_saved(mesh_blob, graph_blob, graph_id, resources, budget, cancel=None,
                 def decode(pair):
                     resources.check(cancel)
                     return _q(pair)
-                result = physical_coverage(compact.value, decoded.value, graph_id, decode)
+                result = physical_coverage(compact.value, decoded.value, decode)
                 result['minimum_positive_booked_volume_m3'] = _copy_value(
                     result['minimum_positive_booked_volume_m3'], lambda: resources.check(cancel))
                 resources.check(cancel)
@@ -253,7 +251,7 @@ def inspect_preadvance(mesh, graph, bounds, resources, budget, cancel, artifacts
     def observe_counts(counts):
         record['observed_preadvance_counts'] = counts
         save()
-    result = check_saved(mesh._json, graph._json, graph.geometry_id, resources, budget,
+    result = check_saved(mesh._json, graph._json, resources, budget,
                          cancel=cancel, observe_counts=observe_counts, issued_graph=True)
     record['current_physical_coverage'] = result
     save()

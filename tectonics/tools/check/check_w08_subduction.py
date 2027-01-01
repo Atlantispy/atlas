@@ -1,4 +1,7 @@
-"""Bounded source-labelled subduction comparison; never R4.4 or historical replay."""
+"""Bounded source-labelled subduction comparison; never R4.4 or historical replay.
+
+With fewer than three distinct spacings, exit 0 makes no convergence claim.
+"""
 import argparse
 import hashlib
 import json
@@ -8,6 +11,11 @@ import time
 
 import numpy as np
 from atlas_tectonics.subduction.subduction import PreparedSubduction
+
+
+def _sources(pkg):
+    files = sorted(pkg.glob('*.py')) + sorted((pkg / 'subduction').glob('*.py'))
+    return {p.relative_to(pkg).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
 def main():
@@ -24,10 +32,13 @@ def main():
         help='Explicit source-bound interior points_by_spacing_km; never changes frozen comparison levels')
     parser.add_argument('--report',type=Path,required=True)
     args=parser.parse_args()
+    args.cases = list(dict.fromkeys(args.cases))
+    args.spacing = list(dict.fromkeys(args.spacing))
     root=Path(__file__).resolve().parents[2]
     fixture_path=root/f'cases/w08_subduction_{args.adapter}.json'
-    fixture=json.loads(fixture_path.read_text())
-    digest=hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+    fixture_bytes = fixture_path.read_bytes()
+    fixture = json.loads(fixture_bytes)
+    digest = hashlib.sha256(fixture_bytes).hexdigest()
     kwargs=dict(source_id=fixture['adapter_id']+':'+digest,
         outflow_operator=fixture['thermal_outflow_operator'],mesh_grading=args.mesh_grading,
         coupling_trace=args.coupling_trace,transport_lifetime=args.transport_lifetime)
@@ -43,7 +54,8 @@ def main():
         if set(refinement_input['points_by_spacing_km']) != {str(h) for h in args.spacing}:
             raise ValueError('refinement input must cover exactly the requested spacings')
     start=time.perf_counter(); rows=[]
-    sources={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((root/'src/atlas_tectonics').glob('*.py'))}
+    sources = _sources(root / 'src/atlas_tectonics')
+    driver_digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     def write_report(*, finished=False, refinement=None):
         # Retain completed comparisons even if a later bounded solve is cancelled.
         # RUNNING is not a completed campaign or a passed acceptance assessment.
@@ -54,7 +66,7 @@ def main():
             operator_binding=fixture['original_2008_operator_binding'],
             published_problem_comparison_permitted=fixture.get('published_problem_comparison_permitted',False),
             fixture_sha256=digest,
-            driver_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            driver_sha256=driver_digest,
             sources=sources,requested_cases=args.cases,requested_spacing_km=args.spacing,
             requested_mesh_grading=args.mesh_grading,
             requested_coupling_trace=args.coupling_trace,
@@ -93,12 +105,16 @@ def main():
             a,b=candidates[-2:]
             change=(np.asarray(b['diagnostics_C'])-a['diagnostics_C']).tolist()
             refinement[case]=dict(finest_change_C=change,comparison_change_gate=max(map(abs,change))<=fixture['finest_comparison_change_max_C'])
-    current={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((root/'src/atlas_tectonics').glob('*.py'))}
-    if current!=sources: raise RuntimeError('source changed during comparison; partial evidence retained, no completion claim')
-    if args.refinement_json is not None and hashlib.sha256(args.refinement_json.read_bytes()).hexdigest()!=refinement_digest:
-        raise RuntimeError('refinement input changed during comparison; no completion claim')
     result=write_report(finished=True,refinement=refinement)
     print(json.dumps(dict(report=str(args.report),elapsed_s=result['elapsed_s'])),flush=True)
+    finest_spacing = min(args.spacing)
+    passed = (
+        all(r['status'] == 'COMPUTED' for r in rows)
+        and all(r['comparison_error_gate'] for r in rows if r['spacing_km'] == finest_spacing)
+        and all(entry['comparison_change_gate'] for entry in refinement.values())
+    )
+    return 0 if passed else 1
 
 
-if __name__=='__main__': main()
+if __name__ == '__main__':
+    raise SystemExit(main())

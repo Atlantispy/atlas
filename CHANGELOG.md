@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev826 - 2027-01-01
+
+### Fixed
+
+- Fresh new-world jobs now reject invalid native options and schedules beyond the resolved
+  horizon before staging. Existing requests retain replay and conflict precedence.
+- Pressure integration releases split parents as it goes. Physical coverage reports omit
+  two unsupported claims about positive cells and endpoint binding.
+- W08 records solver sources, ignores repeated cases and spacings, and returns failure for
+  any refusal, failed finest-grid error gate or failed refinement change gate.
+- The I01 feasibility tool includes the softening history scale in its stability bound.
+
 ## 0.1.0.dev825 - 2027-01-01
 
 ### Fixed

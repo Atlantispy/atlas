@@ -84,7 +84,7 @@ def source_binding():
         return dict(adapters=now, native_execution_id=context.identity)
 
 
-def prepare(project, options, *, cancel=None):
+def prepare(project, options, *, cancel=None, _resolved_options=None):
     """Sample a genuine saved world once; no layout/structure/motion generation."""
     from tectonics.tools.run.new_world_native import assemble_input
     from tectonics.tools.run.new_world_project import SavedProject
@@ -94,7 +94,7 @@ def prepare(project, options, *, cancel=None):
     # source_binding checks the loaded structure and motion adapters (_adapter_binding); assemble_input checks
     # the saved structure and motion against their own stored recipes, whichever build made them.
     binding = source_binding()
-    native = assemble_input(project, options, cancel=cancel)
+    native = assemble_input(project, options, cancel=cancel, _resolved_options=_resolved_options)
     result = dict(schema=SCHEMA, method=METHOD, status='WORKING NON-CANON',
         project_id=project.manifest['project_id'], plan_id=plan['plan_id'],
         atlas_id=project.atlas.atlas_id, structure_id=project.structure.structure_id,

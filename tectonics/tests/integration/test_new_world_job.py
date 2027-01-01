@@ -65,7 +65,7 @@ class FakeBackend:
             raise ValueError('invalid saved initial')
         return initial
 
-    def prepare(self, saved, options, *, cancel=None):
+    def prepare(self, saved, options, *, cancel=None, _resolved_options=None):
         self.preparations += 1
         initial = dict(schema='fake-initial', max_elapsed_s=10., source_binding=self.source_binding(),
                        sampled=[1.,2.,3.], input_sha256=hashlib.sha256(saved).hexdigest(), options=options)
@@ -376,7 +376,9 @@ class NewWorldJobTests(unittest.TestCase):
         with self.assertRaises((ValueError,OSError)):
             job.submit(self.jobs_root, self.ident, '../unsafe.atlas', options={}, schedule_s=[0.])
         self.assertEqual(self.backend.preparations, 0)
-        result = self.submit(schedule_s=[0.,11.])['job']
+        with mock.patch.object(job, '_load_project', side_effect=PermissionError()):
+            self.submit(schedule_s=[0.,11.])
+        result = job.resume(self.jobs_root, self.ident)['job']
         self.assertEqual(result['state'], 'failed')
         self.assertFalse((self.directory / 'initial.json').exists())
 
@@ -454,13 +456,14 @@ class SubmissionLimitTests(unittest.TestCase):
         return root
 
     def test_more_than_256_long_float_outputs_stay_readable_and_resumable(self):
-        def prepare(saved, options, *, cancel=None):
+        def prepare(saved, options, *, cancel=None, _resolved_options=None):
             initial = dict(schema='fake-initial', max_elapsed_s=1e16, source_binding=self.backend.source_binding(),
                            sampled=[1.], input_sha256=hashlib.sha256(saved).hexdigest(), options=options)
             return dict(initial, initial_id=identity(initial))
         schedule = [0.] + [index * self.MYR / 7 for index in range(1, 257)]
         with mock.patch.object(self.backend, 'prepare', side_effect=prepare):
-            answer = self.submit(schedule_s=schedule, max_new_outputs=200)['job']
+            answer = self.submit(options={'cells_across': 6, 'max_elapsed_s': 1e16},
+                                 schedule_s=schedule, max_new_outputs=200)['job']
         self.assertEqual((answer['state'], answer['completed_outputs']), ('partial', 200))
         prefix = (self.directory / 'prefix.json').read_bytes()
         resumed = job.resume(self.jobs_root, self.ident)['job']

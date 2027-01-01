@@ -223,7 +223,7 @@ def _promote(state, atlas, budget, cancel):
         body_order=state.body_order, library=state.library, budget=budget, cancel=cancel)
 
 
-def assemble_input(saved_project, options:dict, *, cancel=None):
+def assemble_input(saved_project, options:dict, *, cancel=None, _resolved_options=None):
     """Produce bounded JSON-safe native inputs, without evolving the saved world.
 
     fraction is measured along the original directed atlas edge. Auto selection
@@ -240,7 +240,7 @@ def assemble_input(saved_project, options:dict, *, cancel=None):
     from tectonics.tools.run.new_world_motion import check_motion
     binding = source_binding()
     _check_cancel(cancel)
-    opts = _options(options)
+    opts = _options(options) if _resolved_options is None else _resolved_options
     if type(saved_project) is not SavedProject or not saved_project.configuration_compatible:
         _fail('A current compatible SavedProject is required.')
     project = saved_project

@@ -4,7 +4,6 @@ The hydrostatic pressure here is a declared force reference, never solved mean
 stress. Curved radial factors are enclosed, not replaced by layer/face means.
 SPDX-License-Identifier: AGPL-3.0-only
 """
-from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass
 from fractions import Fraction as Q
@@ -149,7 +148,7 @@ def _integrate(poly, a, b, evaluator, *, width, max_leaves, budget):
         return (_ZERO_PAIR,)*3, 0
     if len(poly)-2 > max_leaves:
         raise PressureCouplingRefused('pressure integration initial polygon exceeds leaf budget')
-    heap, totals, serial = [], [[_ZERO, _ZERO] for _ in range(3)], 0
+    heap, totals, serial, leases = [], [[_ZERO, _ZERO] for _ in range(3)], 0, {}
     precision = max(80, 8+width.denominator.bit_length()-abs(width.numerator).bit_length()+2*max_leaves.bit_length())
     denominator = 1 << precision
     def outward(pair):
@@ -158,7 +157,7 @@ def _integrate(poly, a, b, evaluator, *, width, max_leaves, budget):
         lo = (pair[0]*denominator).__floor__()
         hi = (pair[1]*denominator).__ceil__()
         return Q(lo, denominator), Q(hi, denominator)
-    with ExitStack() as stack:
+    try:
         def add(triangle, depth):
             nonlocal serial
             with V._work((*a, *b, *(x for p in triangle for x in p)), budget, convert_values=False):
@@ -167,8 +166,8 @@ def _integrate(poly, a, b, evaluator, *, width, max_leaves, budget):
                 bound = tuple(outward(_scale(v, area)) for v in bound)
             values = (*a, *b, *(x for p in triangle for x in p), *(x for v in bound for x in v))
             size = 4096+16*sum((V._bits(v)+7)//8 for v in values)
-            lease = budget.reserve(size, category='owned-pressure-leaf'); lease.__enter__()
-            stack.callback(lease.__exit__, None, None, None)
+            lease = budget.reserve(size, category='owned-pressure-leaf')
+            leases[serial] = lease; lease.__enter__()
             for total, pair in zip(totals, bound):
                 total[0] += pair[0]; total[1] += pair[1]
             score = max(v[1]-v[0] for v in bound)
@@ -185,7 +184,7 @@ def _integrate(poly, a, b, evaluator, *, width, max_leaves, budget):
                     polygon=[[V._encoded(q) for q in point] for point in poly]),
                     sort_keys=True, separators=(',', ':')))
                 raise error
-            _, _, triangle, depth, bound = heapq.heappop(heap)
+            score_neg, key, triangle, depth, bound = heapq.heappop(heap)
             for total, pair in zip(totals, bound):
                 total[0] -= pair[0]; total[1] -= pair[1]
             # Bisect longest physical edge, retaining every positive-area part.
@@ -195,9 +194,15 @@ def _integrate(poly, a, b, evaluator, *, width, max_leaves, budget):
                 return O._dot(v, v)
             i = max(range(3), key=length); j, k = (i+1)%3, (i+2)%3
             midpoint = tuple((x+y)/2 for x, y in zip(triangle[i], triangle[j]))
-            add((triangle[i], midpoint, triangle[k]), depth+1)
-            add((midpoint, triangle[j], triangle[k]), depth+1)
+            children = ((triangle[i], midpoint, triangle[k]), (midpoint, triangle[j], triangle[k]))
+            del score_neg, triangle, bound, pair
+            leases.pop(key).__exit__(None, None, None)
+            add(children[0], depth+1)
+            add(children[1], depth+1)
         return tuple(tuple(v) for v in totals), len(heap)
+    finally:
+        for lease in leases.values():
+            lease.__exit__(None, None, None)
 
 
 def _density_range(profile, radial):
