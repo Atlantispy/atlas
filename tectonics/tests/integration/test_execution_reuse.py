@@ -207,7 +207,7 @@ from atlas_tectonics.integration.parallel.execution import ExecutionPolicy,Kerne
 THERMAL=ThermalParameters('synthetic','lease owner checks',300.,1300.,1.)
 THREADS=ExecutionPolicy(mode='threads',max_workers=2)
 def native():return sorted((x['filepath'],x['num_threads']) for x in threadpool_info())
-def leases():return [execution._LIMIT_USERS,execution._POOL_SLOTS]
+def leases():return execution._LIMIT_USERS
 def limited():return all(n==1 for _,n in native())
 def workers():return sum(t.name.startswith('atlas-kernel') for t in threading.enumerate())
 def drive(executor):return len(list(executor.temperatures([(np.arange(8.),1.)]*3,THERMAL)))
@@ -248,19 +248,19 @@ class LeaseOwnerTests(unittest.TestCase):
 def next_executor():
     with KernelExecutor(THREADS) as executor:
         first=[drive(executor),leases(),limited()]
-        box['executor'].close()   # late: its share and CPU slots were reclaimed when this executor was entered
+        box['executor'].close()   # late: its share was reclaimed when this executor was entered
         return first+[leases(),limited(),drive(executor)]
 attempt('next_executor',next_executor)
 out['after']=[leases(),native()==before,workers()]''')
-        self.assertEqual(out,{'abandoned':[1,2],'next_executor':[3,[1,2],True,[1,2],True,3],'after':[[0,0],True,0]})
+        self.assertEqual(out,{'abandoned':1,'next_executor':[3,1,True,1,True,3],'after':[0,True,0]})
 
     def test_executor_of_an_ended_thread_is_closed_from_another_thread_but_never_driven(self):
         out=self.scenario('''abandon()
 attempt('close',lambda:box['executor'].close())
 out['after_close']=[leases(),native()==before,workers()]
 attempt('next_executor',mine);out['after']=[leases(),native()==before,workers()]''')
-        self.assertEqual(out,{'close':None,'after_close':[[0,0],True,0],
-                              'next_executor':[3,[1,2],True],'after':[[0,0],True,0]})
+        self.assertEqual(out,{'close':None,'after_close':[0,True,0],
+                              'next_executor':[3,1,True],'after':[0,True,0]})
 
     def test_collected_executor_with_another_limit_does_not_refuse_the_next(self):
         out=self.scenario('''two=ExecutionPolicy(mode='serial',max_workers=1,inner_threads=2)
@@ -273,8 +273,8 @@ def plain_share():   # the share a solver plan takes around one operation
 out['abandoned']=collected();attempt('plain_share',plain_share)
 out['abandoned_again']=collected();attempt('next_executor',mine)
 out['after']=[leases(),native()==before,workers()]''')
-        self.assertEqual(out,{'abandoned':[[1,0],2],'plain_share':[[1,0],1,True,[0,0],True],
-                              'abandoned_again':[[1,0],2],'next_executor':[3,[1,2],True],'after':[[0,0],True,0]})
+        self.assertEqual(out,{'abandoned':[1,2],'plain_share':[1,1,True,0,True],
+                              'abandoned_again':[1,2],'next_executor':[3,1,True],'after':[0,True,0]})
 
     def test_later_thread_with_the_ended_owners_identifier_is_not_the_owner(self):
         out=self.scenario('''abandon();found={}
@@ -298,8 +298,8 @@ out['abandoned']=[leases(),box['plain'] is None]   # a plain share carries no ow
 attempt('refused',mine);out['still_held']=leases()
 execution._release_native_limit()   # what closing the plain share's holder does, from any thread
 attempt('next_executor',mine);out['after']=[leases(),native()==before]''')
-        self.assertEqual(out,{'abandoned':[[2,2],True],'refused':'TectonicsError','still_held':[2,2],
-                              'next_executor':[3,[1,2],True],'after':[[0,0],True]})
+        self.assertEqual(out,{'abandoned':[2,True],'refused':'TectonicsError','still_held':2,
+                              'next_executor':[3,1,True],'after':[0,True]})
 
     def test_executor_whose_lease_was_reclaimed_is_never_driven_again(self):
         # During interpreter shutdown the main thread reports itself ended while code still runs on it.
@@ -320,8 +320,8 @@ def next_executor():
 attempt('next_executor',next_executor)
 reclaimed.set();thread.join(30)
 out['after']=[leases(),native()==before,workers()]''')
-        self.assertEqual(out,{'drive_after_reclaim':'TectonicsError','next_executor':[3,[1,2],[1,2],3],
-                              'after':[[0,0],True,0]})
+        self.assertEqual(out,{'drive_after_reclaim':'TectonicsError','next_executor':[3,1,1,3],
+                              'after':[0,True,0]})
 
     def test_owner_not_known_to_have_ended_keeps_its_lease(self):
         # The interpreter gives no definite answer for a thread it did not start. One that refuses to answer stands
@@ -336,12 +336,12 @@ thread=Unanswerable(target=run);thread.start();entered.wait(30)
 attempt('next_executor',mine);out['held']=leases()
 leave.set();thread.join(30)
 out['after']=[leases(),native()==before,workers()]''')
-        self.assertEqual(out,{'next_executor':'TectonicsError','held':[1,2],
-                              'after':[[0,0],True,0]})
+        self.assertEqual(out,{'next_executor':'TectonicsError','held':1,
+                              'after':[0,True,0]})
 
     def test_ended_owners_lease_is_not_reclaimed_while_a_job_it_submitted_still_runs(self):
-        # The owner ends in the middle of a stream: a job it submitted is still running in its pool. Its CPU slots
-        # stay counted and its limit stays applied until that job is done; only then is the lease reclaimed.
+        # The owner ends with a submitted job still running. Its limit stays applied
+        # until that job is done. Only then is the lease reclaimed.
         out=self.scenario('''import time
 from atlas_tectonics.integration.parallel.execution import _AdmittedCall
 started=threading.Event();finish=threading.Event()
@@ -361,13 +361,13 @@ while True:   # the job is done a moment after it is told to finish
     if out['once_it_is_done']!='TectonicsError' or time.monotonic()>deadline:break
     time.sleep(.005)
 box['executor'].close();out['after']=[leases(),native()==before,workers()]''')
-        self.assertEqual(out,{'job_running':True,'abandoned':[1,2],'while_it_runs':'TectonicsError',
-                              'still_held':[[1,2],True],'once_it_is_done':[3,[1,2],True],'after':[[0,0],True,0]})
+        self.assertEqual(out,{'job_running':True,'abandoned':1,'while_it_runs':'TectonicsError',
+                              'still_held':[1,True],'once_it_is_done':[3,1,True],'after':[0,True,0]})
 
     def test_ended_owners_executor_closed_by_two_threads_at_once_is_closed_once(self):
         # Any thread may close an ended thread's executor, so two may try together. The first is held inside its
         # pool shutdown, before anything is returned. The second must wait for it, not run the close as well:
-        # two closes side by side return the executor's CPU slots, or its share, a second time.
+        # two closes side by side would return the executor's share a second time.
         out=self.scenario('''abandon();pool=box['executor']._pool;shutdown=pool.shutdown
 inside=threading.Event();release=threading.Event();shutdowns=[]
 def held(**options):
@@ -382,9 +382,9 @@ out['second_waits']=second.is_alive();out['held']=leases()
 release.set();first.join(30);second.join(30)
 out['pool_shutdowns']=len(shutdowns);out['after']=[leases(),native()==before,workers()]
 attempt('next_executor',mine);out['finally']=leases()''')
-        self.assertEqual(out,{'first_inside':True,'second_waits':True,'held':[1,2],'first':None,'second':None,
-                              'pool_shutdowns':1,'after':[[0,0],True,0],'next_executor':[3,[1,2],True],
-                              'finally':[0,0]})
+        self.assertEqual(out,{'first_inside':True,'second_waits':True,'held':1,'first':None,'second':None,
+                              'pool_shutdowns':1,'after':[0,True,0],'next_executor':[3,1,True],
+                              'finally':0})
 
 
 class CacheExecutionTests(unittest.TestCase):

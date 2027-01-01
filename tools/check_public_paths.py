@@ -15,7 +15,7 @@ import stat
 import sys
 
 SCAN_ROOTS = ('tectonics/docs', 'tectonics/cases')
-# Planned by docs/REPOSITORY_LAYOUT.md: scanned once the folder exists, so today's tree passes and fails as before.
+# Scan shared/ when present. Minimal fixtures may omit it.
 OPTIONAL_ROOTS = ('shared',)
 TEXT_SUFFIXES = frozenset({'.json', '.md', '.log', '.txt'})
 PLACEHOLDER = 'LOCAL_USER'

@@ -36,15 +36,6 @@ def _path(value):
     return path.resolve()
 
 
-def _ordinary(path):
-    target = None
-    for item in (path, *path.parents):
-        info = item.lstat()
-        if item == path:
-            target = info
-    return target
-
-
 def _pairs(values):
     result = {}
     for key, value in values:
@@ -136,7 +127,6 @@ def launch(directory, *, numba_cache_dir=None, j3_cache_key=None, piece_times=Fa
     """Create a bounded startup record and return command/env; never spawn."""
     _validate_interpreter()
     job = _path(str(directory))
-    _ordinary(job)
     state = {"schema": SCHEMA, "paths": _paths(), "runtime": _runtime(), "directory": str(job)}
     startup = job / "startup.json"
     # Existing dispatch directories are one-shot. Never replace an old launch.

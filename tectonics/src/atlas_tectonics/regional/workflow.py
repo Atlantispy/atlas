@@ -22,7 +22,7 @@ from atlas_tectonics.regional.forcing import (PreparedRegionalForcing, save_regi
                                load_regional_forcing, _source_from_record)
 from atlas_tectonics.regional.workflow_geometry import RegionalColumnSupport, build_workflow_cells
 from atlas_tectonics.materials.materials import (MaterialCohort, MaterialState,
-    material_timestep_limit, save_material_state, load_material_state, _end_time)
+    material_timestep_limit, save_material_state, load_material_state, _end_time, _ROUNDOFF)
 from atlas_tectonics.integration.reuse import ExecutionContext, PreparedInput, ReuseController, cached_material_transport, content_record
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import is_sha256, json_sha256
@@ -278,11 +278,31 @@ new linked candidate states during the call, then transfers ownership to caller.
 
     def advance(self, state, duration_s=None, *, left, right, store=None,
                 cache_policy=None, cancel=None):
+        """Advance within the frozen forcing interval.
+
+        Omission requests the rounded remainder, capped at the forcing end.
+        An explicit overshoot rounds back to that end only if both the excess
+        relative to forcing duration and the adjustment relative to requested
+        duration fit the material clock's round-off allowance.
+        """
         self._live(cancel)
         end = _end_time(self._root.material, state.forcing.duration_s)
-        remaining = end-state.material.time_s
-        dt = remaining if duration_s is None else scalar(duration_s, 'duration_s', positive=True)
+        remaining = end - state.material.time_s
+        if duration_s is None:
+            if remaining <= 0:
+                return state
+            dt = remaining
+        else:
+            dt = scalar(duration_s, 'duration_s', positive=True)
+            if remaining <= 0:
+                raise TectonicsError('requested interval exceeds frozen forcing interval')
         target = _end_time(state.material, dt)
+        if target > end:
+            if duration_s is not None and (target - end > _ROUNDOFF * state.forcing.duration_s
+                    or abs(remaining - dt) / dt > _ROUNDOFF):
+                raise TectonicsError('requested interval exceeds frozen forcing interval')
+            dt = remaining
+            target = end
         adviser = material_timestep_limit(state.material, self._velocity.array,
             left=left, right=right, scheme=state.scheme, backend=state.backend, budget=self._budget)
         cap = adviser.maximum_duration_s
@@ -298,6 +318,8 @@ new linked candidate states during the call, then transfers ownership to caller.
                 interval = target-current.material.time_s
                 if cap is not None:
                     interval = min(interval, cap)
+                if current.material.time_s + interval > end:
+                    interval = math.nextafter(interval, 0.0)
                 candidates.enter_context(self._budget.reserve(
                     current.material.nbytes+16384+8192*len(current.material.cohorts),
                     category='workflow-candidate-history'))

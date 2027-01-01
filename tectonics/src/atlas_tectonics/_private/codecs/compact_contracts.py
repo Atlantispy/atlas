@@ -20,7 +20,6 @@ NATIVE_CHUNK_BYTES = 64 * 1024
 SEGMENT_CHUNK_REFERENCES = 2048
 SEGMENT_MANIFEST_BYTES = 256 * 1024
 ROOT_METADATA_MAX = 64 * 1024
-SEGMENT_REF_BYTES = 4096
 INDEX_FANOUT = 256
 INDEX_MAX_DEPTH = 8
 MAX_OPEN_FILES = 8
@@ -49,27 +48,12 @@ def _schema(value: object, expected: str) -> None:
         raise ContractError('unknown contract schema')
 
 
-def _fields(value: object, fields: frozenset[str], name: str) -> dict:
-    return cast(dict, value)
-
-
 def _canonical(value: dict) -> bytes:
     try:
         return json.dumps(value, sort_keys=True, separators=(',', ':'),
                           ensure_ascii=True, allow_nan=False).encode('ascii')
     except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ContractError('contract is not canonical finite JSON') from exc
-
-
-def _pairs(pairs: list[tuple[str, object]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        result[key] = value
-    return result
-
-
-def _nonfinite(value: str) -> None:
-    raise ContractError('nonfinite JSON number: ' + value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,22 +163,6 @@ class SegmentRef:
         return cls(row['schema'], SnapshotLocator.from_wire(row['root_key']),
                    LogicalIdentity.from_wire(row['identity']), row['logical_bytes'],
                    BindingIndexRef.from_wire(row['array_bindings']), row['merkle_root'])
-
-    @classmethod
-    def from_json(cls, raw: bytes | str) -> SegmentRef:
-        """Accept only bounded canonical UTF-8 JSON, including exact key ordering."""
-        try:
-            encoded = raw.encode('utf-8') if type(raw) is str else raw
-            if len(encoded) > SEGMENT_REF_BYTES:
-                raise ContractError('SegmentRef exceeds 4096 encoded bytes')
-            value = json.loads(encoded.decode('utf-8'), object_pairs_hook=_pairs,
-                               parse_constant=_nonfinite)
-        except (UnicodeError, ValueError, RecursionError) as exc:
-            if isinstance(exc, ContractError):
-                raise
-            raise ContractError('invalid SegmentRef JSON') from exc
-        result = cls.from_wire(value)
-        return result
 
 
 # Decision 542 (designs/next-producer-open-r1.md): the open of an adopted head proves only while this is true.

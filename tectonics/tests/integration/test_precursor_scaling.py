@@ -67,8 +67,8 @@ def foreign_lease():
 
 
 def leases():
-    """Process-wide executor claims: (native-thread lease users, CPU pool slots)."""
-    return execution._LIMIT_USERS, execution._POOL_SLOTS
+    """Process-wide executor native-thread lease users."""
+    return execution._LIMIT_USERS
 
 
 def native_limits():
@@ -362,7 +362,7 @@ def unrelated():
 def close():p.close();return 'ok'
 before=native()
 caller=threading.Thread(target=attempt,args=('first',sample));caller.start();caller.join()
-out['leases']=[execution._LIMIT_USERS,execution._POOL_SLOTS];out['limits_restored']=native()==before
+out['leases']=execution._LIMIT_USERS;out['limits_restored']=native()==before
 # Started once the first caller has gone: if its thread identifier is handed straight back, this thread takes it.
 keep=threading.Event();spare=threading.Thread(target=keep.wait);spare.start()
 caller=threading.Thread(target=attempt,args=('second',sample));caller.start();caller.join()
@@ -379,7 +379,7 @@ print(json.dumps(out))
         out=json.loads(result.stdout.strip().splitlines()[-1]);self.maxDiff=None
         self.assertEqual(len(out['first']),64,out)
         self.assertEqual(out,{'first':out['first'],'second':out['first'],'constructor':out['first'],
-            'leases':[0,0],'limits_restored':True,'unrelated_executor':'ok','close':'ok','closed':True,'reserved':0})
+            'leases':0,'limits_restored':True,'unrelated_executor':'ok','close':'ok','closed':True,'reserved':0})
 
     def test_threaded_calls_on_one_plan_take_turns(self):
         gate=WorkerGate();p=PreparedPrecursor(state(mixed_case()),execution_policy=policy())

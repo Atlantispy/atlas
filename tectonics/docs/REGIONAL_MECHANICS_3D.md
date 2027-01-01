@@ -15,7 +15,7 @@ the synthetic examples.
 
 ## Responsibility and inputs
 
-`atlas_tectonics.regional_execution3d.PreparedRegionalStokes3D` solves an
+`atlas_tectonics.regional.execution3d.PreparedRegionalStokes3D` solves an
 axis-aligned finite Cartesian box. x and y are horizontal; z increases upward
 from the bottom. All three velocity components are solved. The caller supplies
 positive viscosity at volume quadrature points, body force, optional retained
@@ -908,7 +908,7 @@ viscosity.
 
 ### What the checks establish
 
-`tests/test_regional_solver_selection3d.py` checks:
+`tectonics/tests/regional/test_regional_solver_selection3d.py` checks:
 - **Admission.** On several grids and boundary sets, the predicted admission
   bytes equal both methods' actual peak reservations.
 - **Routing.** Plans route inside and outside the range. The plan is refused

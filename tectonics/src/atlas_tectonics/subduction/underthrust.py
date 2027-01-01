@@ -31,6 +31,7 @@ from atlas_tectonics.integration.reuse import ExecutionContext, content_record
 from atlas_tectonics.plates.deformation_network import _check_parcel_overlap
 
 MAX_PARCELS = 4096
+_ROLES = {'footwall': 0, 'hangingwall': 1, 'host': 2}
 MAX_RECEIVERS = 64
 MAX_KNOTS = 64
 ROUND = float(128*np.finfo(float).eps)
@@ -296,7 +297,7 @@ class PreparedUnderthrust:
             self.epoch_id = epoch_id; self.source_id = source_id; self.host_space_source_id = host_space_source_id
             self._times = tuple(times); self.receiver_regions = receiver_regions
             self.destination_ids = (*names, exterior_id)
-            self._roles = tuple(0 if p.role == 'footwall' else 1 if p.role == 'hangingwall' else 2 for p in parcels)
+            self._roles = tuple(_ROLES[p.role] for p in parcels)
             self._receivers = tuple(receivers); self._tree = STRtree([p._geom for p in receivers])
             originals = tuple(p.polygon for p in parcels)
             _check_parcel_overlap(originals, resource, limits, cancel, 'section overlap pair limit exceeded', 'occupied section parcels/receivers overlap')

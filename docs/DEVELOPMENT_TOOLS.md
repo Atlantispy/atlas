@@ -112,7 +112,7 @@ and the run is branded. The recipient then supplies:
 | --- | --- |
 | A Python 3.12 outside the save, with no user site-packages and at most one `.pth` file | hashed once when it differs from the earlier run's (about 7,900 files, 410 MB: two walks and one read of every file; one listing walk afterwards) |
 | Atlas: a checkout's `tectonics/src`, or a package folder of its own named by that one `.pth` | a package in the shared `site-packages` is refused |
-| `atlas_shared` importable from inside that Python's tree or the package folder | it must hold the 0.1.47 `save_points.py` of this version; the version number does not show that |
+| `atlas_shared` importable from inside that Python's tree or the package folder | it must hold a `save_points.py` that can rebase a carried profile. The version number alone does not show that |
 | The issue record and its successor grid | `--issue-record`, `--successor-grid` |
 | The save with its `store` and `queries` folders beside its outputs | the save's own layout |
 
@@ -173,7 +173,7 @@ run is evidence about the tests it ran, and only those. In particular:
 ## Test tiers: `SLOW_TESTS` and `--ci`
 
 `tectonics/verify.py` keeps every test in full discovery. `SLOW_TESTS` names measured slow tests by exact test ID, or
-by class ID where the class fixture dominates. `--ci` omits them, either alone (the full discovery, native checks
+by class ID where the class fixture dominates. The current list has 19 entries at the 30 s threshold. `--ci` omits them, either alone (the full discovery, native checks
 included) or with one focused profile:
 
 ```text
@@ -358,15 +358,17 @@ to SHA-256), `steps`, `completed`, `passed` and `wall_seconds`). Each step recor
 1. equal tree hashes (and `--expect-tree`);
 2. no CR byte in a patch or a changed file; patch paths relative and outside `.atlas-dev/`; the combined patch names
    exactly the chain's changed paths; optional `--forbid-paths` and `--expect-paths` lists;
-3. `check_public_paths`, the two focused static-check test modules and the default
-   `check_before_commit`; the latter runs `tectonics/tests/integration/test_digest_line_endings.py` on the Git-normalised candidate export;
+3. `check_public_paths`, one focused static-check module (`tests/test_public_paths.py`) and the default
+   `check_before_commit`; the latter runs `tectonics/tests/integration/test_digest_line_endings.py` and the default I01/I02 selection
+   (`test_i0[12]_*.py`) on the Git-normalised candidate export. The selection is skipped only for a nonempty
+   set of allowlisted regular file additions or modifications with no skipped entries.
 4. one tier through `run_tests_parallel.py`: `quick`, `full`, `impact` or `none`, with `--workers N` (default: CPU
    count minus 2) and `--pattern` (repeatable; default: the candidate's `verify.py` full discovery).
    - `--slow-file` supplies a registry when the candidate tree has none.
    - `impact` needs `--impact-map`. It commits the candidate inside the scratch clone, selects BASE..HEAD, and runs
      the selection one unit per process. It also runs the root `tests/` suite when a change lies outside what the
-     recorded suite covers. In that root-suite branch, the two exact root modules already passed by STATIC are
-     reused in the same combined checkout and tested interpreter; the summary names them in
+     recorded suite covers. In that root-suite branch, the exact root module already passed by STATIC is
+     reused in the same combined checkout and tested interpreter; the summary records the stem `test_public_paths` in
      `root_tests.reused_static_modules`. Remaining modules retain ordinary discovery, package fixtures and import
      failures. With `--skip-static`, root discovery runs in full and the reused list is empty.
 
@@ -399,7 +401,7 @@ now in the serial group.
 The I01/I02 and I03 timings predate the short default bytecode cache. Their parallel workers recompiled every package
 module, so the parallel times are, if anything, pessimistic.
 
-`SLOW_TESTS` at a 30 s threshold has 22 entries (37 tests, about 19% of the measured unit-seconds). A 60 s threshold
+`SLOW_TESTS` at a 30 s threshold had 22 entries (37 tests, about 19% of the measured unit-seconds). A 60 s threshold
 would have had 5 entries (about 6%).
 
 The historical impact map covered 602 units / 5,356 tests. Package edits

@@ -417,13 +417,11 @@ class CombinedResourcesTests(unittest.TestCase):
         bytes_equal(self,values[0],half_space_temperature(np.arange(64.),1.,THERMAL))
 
     def test_failed_pool_creation_releases_slots_and_memory(self):
-        before=execution._POOL_SLOTS
         with KernelExecutor(ExecutionPolicy(mode='processes',max_workers=2,
                             process_baseline_bytes=MIB),budget=self.budget) as ex:
             with mock.patch.object(execution,'ProcessPoolExecutor',side_effect=RuntimeError('no pool')):
                 with self.assertRaises(RuntimeError):list(ex.temperatures([(np.arange(8.),1.)],THERMAL))
             self.assertEqual(ex.statistics()['reserved_bytes'],0)
-            self.assertEqual(execution._POOL_SLOTS,before)
         self.assertEqual(self.budget.reserved_bytes,0)
 
 

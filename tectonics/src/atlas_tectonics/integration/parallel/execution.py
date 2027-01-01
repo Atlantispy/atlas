@@ -73,7 +73,6 @@ _LIMIT_VALUE = None
 _LIMIT_HANDLE = None
 _LIMIT_OWNER = None
 _PROCESS_LIMIT_HANDLE = None
-_POOL_SLOTS = 0
 
 
 class _LimitOwner:
@@ -108,8 +107,8 @@ class _LimitOwner:
 
     def idle(self):
         # A submitted job cannot be interrupted. Until it is done it runs under
-        # this limit, on CPU slots its pool claimed, even if nobody will read its
-        # result. done() does not wait for finished() to have dropped the job.
+        # this limit even if nobody will read its result. done() does not
+        # wait for finished() to have dropped the job.
         return all(job.done() for job in self.jobs)
 
 
@@ -126,7 +125,7 @@ def _acquire_native_limit(threads, *, tracked=False):
     have ended keeps its shares as well, and so does an ended one while a job
     it submitted to a pool is still running.
     """
-    global _LIMIT_USERS, _LIMIT_VALUE, _LIMIT_HANDLE, _LIMIT_OWNER, _POOL_SLOTS
+    global _LIMIT_USERS, _LIMIT_VALUE, _LIMIT_HANDLE, _LIMIT_OWNER
     from threadpoolctl import threadpool_limits
     import scipy.special  # load relevant native libraries before recording limits
     thread = threading.current_thread()
@@ -136,11 +135,10 @@ def _acquire_native_limit(threads, *, tracked=False):
                     or not _LIMIT_OWNER.idle()):
                 raise TectonicsError("native thread controls must have one driving Python thread")
             # The owner has ended holding only tracked shares, which it can
-            # neither drive nor return, and every job it submitted is done. Every
-            # pool that claimed CPU slots was its own and runs nothing now:
-            # restore its limit and start a new lease for this thread.
+            # neither drive nor return, and every job it submitted is done.
+            # Restore its limit and start a new lease for this thread.
             _LIMIT_HANDLE.restore_original_limits()
-            _LIMIT_USERS = _POOL_SLOTS = 0
+            _LIMIT_USERS = 0
             _LIMIT_HANDLE = _LIMIT_VALUE = _LIMIT_OWNER = None
         if _LIMIT_USERS and _LIMIT_VALUE != threads:
             raise TectonicsError("conflicting process-wide native thread budgets")
@@ -277,7 +275,7 @@ class KernelExecutor:
     native calls are drained on cancellation; cancelling is not killing a kernel.
     One thread enters, drives and closes an executor. One left open by a thread
     that has ended can be closed, never driven, from any thread; its native-thread
-    share and CPU slots are also recovered by the next lease taken on another
+    share is also recovered by the next lease taken on another
     thread, once every job that thread had submitted is done. If several threads
     close such an executor at once, one closes it and the others wait for it.
     """
@@ -287,7 +285,6 @@ class KernelExecutor:
         self._shared_budget = select_budget(budget)
         self._budget = WorkBudget(policy.max_work_bytes, parent=self._shared_budget)
         self._pool_reservation = None
-        self._pool_slots = 0
         self._pool = None
         self._closed = False
         self._closing = threading.Lock()
@@ -335,13 +332,6 @@ class KernelExecutor:
             if self._pool_reservation is not None:
                 self._pool_reservation.__exit__(None, None, None)
                 self._pool_reservation = None
-            if self._pool_slots:
-                global _POOL_SLOTS
-                with _LIMIT_LOCK:
-                    # A lease reclaimed after its thread ended took these slots with it.
-                    if self._lease is _LIMIT_OWNER:
-                        _POOL_SLOTS -= self._pool_slots
-                self._pool_slots = 0
             if self._entered:
                 _release_native_limit(self._lease)
                 self._entered = False
@@ -487,15 +477,6 @@ class KernelExecutor:
                                or x["num_threads"] != self.policy.inner_threads for x in blas):
                 raise TectonicsError("threaded matrix backend not verified; use serial or spawn mode explicitly")
         if self._pool is None:
-            # Independent executors must not each assume exclusive use of the CPU.
-            # Claim actual pool capacity once, until shutdown has drained its jobs
-            # (or, if the driving thread ended without closing, until a lease
-            # reclaimed from it has found every submitted job done).
-            global _POOL_SLOTS
-            slots = self.policy.max_workers * self.policy.inner_threads
-            with _LIMIT_LOCK:
-                _POOL_SLOTS += slots
-                self._pool_slots = slots
             try:
                 if self.policy.mode == "processes":
                     reservation = self._shared_budget.reserve(
@@ -513,13 +494,10 @@ class KernelExecutor:
                 if self._pool_reservation is not None:
                     self._pool_reservation.__exit__(None, None, None)
                     self._pool_reservation = None
-                with _LIMIT_LOCK:
-                    _POOL_SLOTS -= self._pool_slots
-                self._pool_slots = 0
                 raise
         future = self._pool.submit(_run_job,job)
         # The lease knows its unfinished jobs: it is not reclaimed from an ended
-        # thread, and these CPU slots are not dropped, while one still runs.
+        # thread while one still runs.
         lease = self._lease
         with _LIMIT_LOCK:
             lease.jobs.add(future)

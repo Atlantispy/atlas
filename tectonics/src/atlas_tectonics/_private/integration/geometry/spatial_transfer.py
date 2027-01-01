@@ -8,7 +8,6 @@ partition and acceptance validation belong to the workflow, not this seam.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from fractions import Fraction as Q
 import hashlib
 import json
 from typing import cast
@@ -34,7 +33,6 @@ _STATE = frozenset(('schema', 'state_id', 'owner_id', 'funding_id', 'time_s', 'i
     'grid_id', 'thermal_mesh_id', 'thermal_mesh', 'cells', 'projection_accounts',
     'measure_policy', 'native_material_quadrature_m3'))
 _STATE_OPTIONAL = ('finite_stock_state', 's8-layer-v1')
-_STOCKS = ('volume_m3', 'mass_kg', 'enthalpy_j', 'source_kappa_mass_kg')
 _STATE_HEADER = ('schema', 'state_id', 'owner_id', 'funding_id', 'time_s', 'intervals',
     'parent_state_id', 'collar_state_id', 'support_id', 'trajectory_id', 'grid_id', 'thermal_mesh_id')
 TRANSFER_SCHEMA = 'atlas.evolved-spatial-funding-transfer.v2'
@@ -123,11 +121,6 @@ def validate_projected_payload(owner, body, arrays, state_id):
     return dict(state_id=state_id, metadata=_stream_stats(body)[0], arrays=bindings)
 
 
-def validate_current_parent(owner, state, spatial_state):
-    """One accounted decode for actual parent validation, never two mesh trees."""
-    return None
-
-
 def _retained_snapshot(body, arrays, identity, metadata, allocation, budget):
     """Transfer-only immutable snapshot admission; identical ordinary wire bytes.
 
@@ -175,60 +168,6 @@ def _record_identity(record, arrays, identity_key):
     body = {k: v for k, v in record.items() if k != identity_key}
     bindings = _bindings(arrays)
     return body, bindings
-
-
-def _funding_equations(record, arrays, collar, compatibility):
-    """Recheck saved allocations/account equations, without re-funding geometry.
-
-    Original source/containment certificates remain external authenticated
-    evidence. These checks do NOT replace their independent acceptance.
-    """
-    N._keys(record, _FUNDING, _FUNDING_OPTIONAL, label='original funding')
-    N._keys(record['source'], ('sphere_state_id', 'network_id', 'material_id', 'moving_id'), label='funding source')
-    N._keys(record['integration_request'], ('max_cell_volume_width_m3', 'max_field_errors', 'max_leaves'),
-            label='original funding request')
-    N._keys(record['integration_request']['max_field_errors'], _STOCKS[1:], label='funding field error limits')
-    cells = collar.cell_geometries()
-    keys = tuple(map(tuple, record['component_keys']))
-    ncomponents = len(collar._native._composition)
-    for name, array in arrays.items():
-        expected = (ncomponents, *collar.cells) if name == 'component_mass_kg' else collar.cells
-    volumes = dict.fromkeys(keys, Q(0))
-    projections = dict.fromkeys(_STOCKS[1:], Q(0))
-    for box, row in zip(cells, record['cell_accounts'], strict=True):
-        N._keys(row, ('cell_id', 'component_volumes_m3', 'component_bounds_m3',
-            'component_max_deviation_m3', 'field_error_bounds', 'exact_minus_projected'), label='funded cell')
-        values = tuple(map(_q, row['component_volumes_m3']))
-        for key, value, bounds, error in zip(keys, values, row['component_bounds_m3'],
-                                            row['component_max_deviation_m3'], strict=True):
-            low, high = map(_q, bounds)
-            volumes[key] += value
-        for name in projections:
-            projections[name] += _q(row['exact_minus_projected'][name])
-    sources, remainders = {}, {}
-    for rows, target in ((record['source_accounts'], sources), (record['exterior_remainder'], remainders)):
-        for row in rows:
-            expected = (('patch_id', 'sublayer', 'source', 'debit', 'component_volume_max_deviation_m3',
-                         'component_mass_projection') if target is sources else
-                        ('patch_id', 'sublayer', 'radial_layer', 'geometry', 'geometry_volume_enclosure_m3', 'stocks'))
-            N._keys(row, expected, label='original funding source account')
-            key = row['patch_id'], row['sublayer']
-            target[key] = row
-    basal = {key: dict.fromkeys(_STOCKS, Q(0)) for key in sources}
-    if 'basal_inventory' in record:
-        saved = record['basal_inventory']
-        N._keys(saved, ('schema', 'base_funding_id', 'side', 'reservoirs', 'stocks', 'exact_debits',
-                       'disjointness', 'pressure_work'), ('compartment_kind',), label='original basal funding')
-        for row in saved['exact_debits']:
-            key = tuple(row['source_key'])
-            for name in _STOCKS:
-                amount = _q(row['exact'][name])
-                basal[key][name] += amount
-    totals = dict.fromkeys(_STOCKS, Q(0))
-    for key, row in sources.items():
-        for name in _STOCKS:
-            _, debit, _ = (_q(row['source'][name]), _q(row['debit'][name]), _q(remainders[key]['stocks'][name]))
-            totals[name] += debit
 
 
 @dataclass(frozen=True)
@@ -295,7 +234,7 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
                      if type(a) is np.ndarray)
     from atlas_tectonics._private.integration.geometry import geometry_transfer as G
     # Inputs are borrowed caller-owned parsed records. This phase adds one
-    # native provenance decode, current definitions, funding equation rows,
+    # native provenance decode, current definitions,
     # two cell-ID sets, one projected field and the streaming codec stack.
     # In particular, it does NOT decode or copy the supplied 190 MB mesh.
     codec = max(_codec_work_bytes(v) for v in
@@ -313,7 +252,6 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
     original, spatial = historical_owner_definition, historical_spatial_record
     funding_body, funding_fields = _record_identity(funding_record, funding_arrays, 'funding_id')
     spatial_body, spatial_fields = _record_identity(spatial, spatial_arrays, 'state_id')
-    _funding_equations(funding_record, funding_arrays, collar, comparison)
     expected_definition = dict(original, collar_plan_id=collar.plan_id)
     expected_definition['owner_id'] = N._hash(content_record({k: v for k, v in expected_definition.items() if k != 'owner_id'}))
     new_body = dict(spatial_body, owner_id=expected_definition['owner_id'],

@@ -3,6 +3,21 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev828 - 2027-01-01
+
+### Fixed
+
+- Regional workflows stay within the frozen forcing interval. An explicit overshoot rounds
+  back only when both the excess relative to forcing duration and the adjustment relative
+  to requested duration fit the material clock allowance. Larger overruns and explicit
+  advances after completion raise TectonicsError. An omitted duration keeps the rounded
+  remainder capped at the endpoint and returns a finished state unchanged. If adding a
+  step would cross the endpoint, the shorter step can leave a further step to budget.
+- Underthrust rejects unknown parcel roles with KeyError. The supported roles are
+  footwall, hangingwall and host.
+- Removed discarded funding calculations, unused pool counters, redundant worker path
+  lookups and an unused segment reader. Updated the restart, verification and solver docs.
+
 ## 0.1.0.dev827 - 2027-01-01
 
 ### Fixed
