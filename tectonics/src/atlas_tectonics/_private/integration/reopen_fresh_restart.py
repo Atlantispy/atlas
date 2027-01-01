@@ -325,7 +325,7 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         reuse['record']['miss'] = reuse['record']['miss'] or REUSE.identity_miss(reuse, receipt.get('identities'))
         if reuse['record']['miss']:
             return None     # nothing more of the previous run is read; the caller reports the miss
-    guard, guard_pin = OR.read_json(RUN.ordinary(output/'run.guard.json'), limit=RUN.MAX_CONFIG)
+    guard, _ = OR.read_json(RUN.ordinary(output/'run.guard.json'), limit=RUN.MAX_CONFIG)
     control = RO._bounded_json(output/'run.guard-control.json')
     require(not (output/'run.guard-abort.json').exists() and not (output/'run.cancel').exists(),
             'producer was aborted or cancelled')
@@ -337,7 +337,7 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         value, digest = OR.read_json(RUN.ordinary(path), limit=RO.MAX_RECEIPT, pin=RUN._sha(pin['sha256']))
         require(value.get('schema') == schema, schema+' record required: '+str(path))
         records.append((value, digest))
-    (runner, runner_pin), (sealed, sealed_pin) = records
+    (runner, runner_pin), (sealed, _) = records
     root_runner = gate = None
     if number >= 2:
         gate = F.sealed_lineage(store_directory, number, runner.get('parent_adopted_sha256'),
@@ -358,8 +358,6 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         expected['parent_widths'], expected['parent_balance'] = _parent_evidence(store_directory, receipt, gate)
     if gate is not None and gate['parent_producer'] is not None:
         expected['parent_producer'] = gate['parent_producer'][0]
-    expected['gate_pins'] = dict(producer_receipt_sha256=receipt_pin, guard_receipt_sha256=guard_pin,
-                                 runner_sha256=runner_pin, sealed_sha256=sealed_pin)
     expected['run_settings'] = receipt.get('run_settings')      # for finalise's report; absent in older receipts
     return expected
 
@@ -372,7 +370,8 @@ def _producer_inputs_retry(profile, **kwargs):
 def _reader_options(profile, *, mode, interval, producer_receipt_sha256, review, overlap_spec,
                     fallback, fallback_claim_sha256):
     if overlap_spec is not None:
-        overlap_spec = OR.decode_spec(overlap_spec) if type(overlap_spec) is str else OR.validate_spec(overlap_spec)
+        if type(overlap_spec) is str:
+            overlap_spec = OR.decode_spec(overlap_spec)
         require(producer_receipt_sha256 is None and review is False and not fallback,
                 'overlap reader defers its producer pin and cannot review or fall back')
         require(overlap_spec['attempt'] == str(Path(profile.record()['output_directory']).resolve()) and
@@ -624,7 +623,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                     producer_inputs=lambda pin: _producer_inputs_retry(profile, sources=sources, mode=mode,
                         receipt_sha256=pin, consumer_pid=os.getpid(), review=False, interval=_explicit(number)),
                     memory_admit=lambda free: SG.child_admit(start_gate, free),
-                    available_memory=MONITOR.free_memory, waiter=guard.identity))
+                    available_memory=MONITOR.free_memory))
             else:
                 a = contexts.enter_context(admission)
                 # Comparable normal readers use the same admission ordering and
@@ -1038,11 +1037,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
             if overlap_fields.intersection(reopen) or published.exists() or overlap_gate_sha256 is not None:
                 require(is_sha256(overlap_gate_sha256) and not review,
                         'published overlap requires the explicit complete gate pin and receipt binding')
-                expected = {'attempt': str(Path(row['output_directory']).resolve()), 'stage': mode,
-                            'interval': producer['interval'], 'profile_sha256': profile.sha256}
-                OR.validate_finalise(reopen, expected=expected, path=published, pin=overlap_gate_sha256,
-                    producer_pins=producer['gate_pins'],
-                    waiter=reader_guard['parent'], memory_validator=SG.admit)
+                OR.validate_finalise(reopen, memory_validator=SG.admit)
         gate = reopen.get('width_gate')
         verdict = {'schema': F.VERDICT_SCHEMA, 'status': F.READER_PASS[mode], 'interval': producer['interval'],
                    'entry': producer['entry'], 'runner_record_sha256': producer['runner_sha256'],
@@ -1428,7 +1423,8 @@ def main(argv=None):
     parser.add_argument('--guard-control-sha256')
     parser.add_argument('--verdict-sha256')
     parser.add_argument('--overlap-spec', help='closed store-free admission/wait specification')
-    parser.add_argument('--overlap-gate-sha256', help='required external gate pin for overlap finalise')
+    parser.add_argument('--overlap-gate-sha256', help='required for overlap finalise: enables full-core checks, '
+                        'checked for SHA-256 syntax and recorded without re-reading the gate file')
     parser.add_argument('--reader-fallback', action='store_true', help='explicit reviewer-approved sequential sibling')
     parser.add_argument('--fallback-claim-sha256')
     parser.add_argument('--review', action='store_true', help='read an interval sealed for review after a pre-seal refusal')

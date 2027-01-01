@@ -171,7 +171,7 @@ def _footprint(atlas, state, index, opts, *, budget, cancel):
 PLANAR_DEPTH_RADIUS_RATIO = 0.05
 
 
-def _column_envelope(column, polygons, volume, gradient, elapsed, radius, epoch=0.):
+def _column_envelope(column, polygons, volume, gradient, elapsed, radius):
     """Refuse an affine scenario that thickens crust past the declared column.
 
     Only bounds the repository already declares are used: the sampled column's
@@ -179,7 +179,7 @@ def _column_envelope(column, polygons, volume, gradient, elapsed, radius, epoch=
     depth/radius ratio that admitted the planar column approximation. For the
     constant-gradient map, det F(t) = det exp(G t) = exp(tr(G) t) exactly, so the
     area ratio is monotonic and the thickest crust over [0, T] is h0/min(1, J(T)).
-    The duration is the one the producer integrates, (epoch+T)-epoch, and the
+    The producer integrates the binary64 elapsed horizon T directly. The
     margin covers the native map's accepted relative area error (MAP_ERROR).
     Thinning has no declared bound and is not limited here.
     """
@@ -188,7 +188,7 @@ def _column_envelope(column, polygons, volume, gradient, elapsed, radius, epoch=
     areas = [abs(math.fsum(a[0]*b[1]-b[0]*a[1] for a, b in zip(p, p[1:]+p[:1], strict=True)))/2 for p in polygons]
     initial = [math.fsum(row[j] for row in volume)/areas[j] for j in range(len(polygons))]
     trace = float(np.trace(np.asarray(gradient)))
-    integrated = max(elapsed, (epoch+elapsed)-epoch)
+    integrated = elapsed
     ratio = min(1., math.exp(trace*integrated))
     lithosphere = float(column.lithosphere_thickness_m)
     planar = PLANAR_DEPTH_RADIUS_RATIO*radius
@@ -344,7 +344,7 @@ def assemble_input(saved_project, options:dict, *, cancel=None, _resolved_option
             _fail('Footprint plus finite Euler sweep exceeds the 0.05-radian local scenario envelope.')
         projected_radius = radius*math.tan(swept_cap)
         speed_error = omega*projected_radius
-        envelope = _column_envelope(column, polygons, volume, gradient, elapsed, radius, case.time_s)
+        envelope = _column_envelope(column, polygons, volume, gradient, elapsed, radius)
         metadata = dict(schema='atlas.new-world-native-input.v1', status='WORKING NON-CANON',
             source_binding=binding, options=opts, edge_index=index, edge_id=atlas.edge_ids[index],
             left_plate_id=edge.left_plate_id, right_plate_id=edge.right_plate_id,

@@ -247,10 +247,12 @@ class PreparedEvolution:
             self._envelope = column_envelope_limit(n)
             self._mantle = self.initial['support']['mantle_density_kg_m3']
             local_isostatic_change(self._h0, self._h0, self._rho, self._mantle)
-            event = AffineMotionInterval(n['epoch_time_s'] + self.initial['max_elapsed_s'],
+            # Integrate elapsed seconds directly. A saved signed zero is part of the motion plan ID.
+            epoch = n['epoch_time_s']
+            event = AffineMotionInterval(self.initial['max_elapsed_s'],
                 n['gradient_s'], n['velocity_m_s'], n['anchor_m'], self.initial['initial_id'])
             motion = self._stack.enter_context(PreparedAffineMotion(self._polygons, (event,),
-                parcel_ids=tuple(n['parcel_ids']), time_s=n['epoch_time_s'],
+                parcel_ids=tuple(n['parcel_ids']), time_s=epoch if epoch == 0.0 else 0.0,
                 source_id=self.initial['initial_id'], budget=self._budget, cancel=cancel))
             self._material = self._stack.enter_context(PreparedPlanarMaterials(motion,
                 tuple(MaterialCohort(**c) for c in n['cohorts']), self._h0,
@@ -270,10 +272,10 @@ class PreparedEvolution:
         if type(elapsed_s) not in (int, float) or not math.isfinite(elapsed_s) or not 0 <= elapsed_s <= self.initial['max_elapsed_s']:
             _fail('Output lies outside the admitted finite forcing interval.')
         n = self.initial['native_input']
-        absolute = n['epoch_time_s'] + elapsed_s
-        if elapsed_s and absolute == n['epoch_time_s']:
-            _fail('Absolute epoch cannot resolve the requested elapsed time.')
-        state = self._material.evaluate(absolute, cancel=self._cancel)
+        epoch = n['epoch_time_s']
+        absolute = epoch + elapsed_s
+        # Preserve the original sign of zero in motion state IDs at either zero epoch.
+        state = self._material.evaluate(absolute if epoch == 0.0 else elapsed_s, cancel=self._cancel)
         envelope = n['metadata']['column_envelope']
         if float(np.max(np.sum(state.thickness_m, axis=0))) > self._envelope:
             _fail('Evolved crust exceeds the admitted column envelope; nothing is published.')

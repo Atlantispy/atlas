@@ -208,11 +208,10 @@ class ColumnEnvelopeTests(unittest.TestCase):
         thinning = bridge._column_envelope(column, square, volume, [[5e-12, 0.], [0., 0.]], 1e12, 1e6)
         self.assertEqual(thinning['minimum_area_ratio'], 1.)
         self.assertEqual(thinning['admitted_max_crust_thickness_m'], 300.)
-        # At a late epoch the producer integrates (epoch+T)-epoch, not T.
-        epoch, elapsed = 1.4e17, 2400072202077.37
-        late = bridge._column_envelope(column, square, volume, [[-1e-13, 0.], [0., 0.]], elapsed, 1e6, epoch)
-        self.assertEqual(late['integrated_duration_s'], max(elapsed, (epoch+elapsed)-epoch))
-        self.assertGreater(late['integrated_duration_s'], elapsed)
+        # Motion and the envelope use the same duration regardless of the epoch.
+        elapsed = 2400072202077.37
+        late = bridge._column_envelope(column, square, volume, [[-1e-13, 0.], [0., 0.]], elapsed, 1e6)
+        self.assertEqual(late['integrated_duration_s'], elapsed)
 
 
 if __name__ == '__main__':

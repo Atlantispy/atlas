@@ -98,11 +98,11 @@ Runtime basis: CPython documents process-serialisation/import requirements, nest
    a store inherits the store's run budget even when cache admission bypasses I/O.
 3. **Shared pressure could cause a scheduling loop.** Admission now drains already
    pending work when it can help, otherwise refuses without copying. A failed pool
-   creation releases its reservations/slots. An initially cancelled stream does
+   creation releases its reservations. An initially cancelled stream does
    not leave the executor permanently marked active. Reservations for running
    calls are held until they finish; native kernels are not killed by cancellation.
-4. **Concurrent pools could each assume exclusive CPU use.** Pool capacity is
-   claimed across executors. Existing native-thread controls remain. Spawn baseline
+4. **Concurrent pools could each assume exclusive CPU use.** Each `ExecutionPolicy` checks its own CPU capacity,
+   while process-wide native-thread leases and memory reservations remain shared across executors. Spawn baseline
    allowances are held until shutdown; no new automatic preference for process
    execution is introduced. It stays an explicit alternative for matched tests.
 5. **Preparation and close could overlap.** A store with active preparation refuses
@@ -187,13 +187,13 @@ collection of it returned neither the lease nor the slots. Now the owner is the
 `Thread` object itself. While the owner is alive the rules are unchanged: other
 threads are refused, and only the driving thread drives or closes its executor.
 Once the owner has ended, any thread may close an executor it left open, which
-returns that executor's pool, CPU slots and share; such an executor is never driven
+returns that executor's pool and share; such an executor is never driven
 again. If several threads close it at once, one closes it and the others wait for
 that close, so nothing is returned twice.
 The next thread to take a lease, by entering an executor or through a solver
 plan, also reclaims the lease itself: the
 thread counts that applied before the ended thread's lease are restored, its shares
-and CPU slots are dropped, and a new lease starts for that thread. An
+are dropped, and a new lease starts for that thread. An
 executor whose lease was reclaimed refuses further use, and closing it returns
 nothing a second time and does not disturb the new lease. Nothing happens at the
 moment the owner ends: the limit stays applied until one of those two events.
@@ -210,10 +210,10 @@ keyed by its identifier, which CPython 3.12 never reports as ended: such an owne
 is identified no better than before and its lease is not reclaimed. Any owner
 that the interpreter does not definitely report as ended is treated the same way.
 A thread that ends in the middle of a stream can leave jobs running in its pool.
-They cannot be interrupted, and until they are done they occupy the CPU slots that
-pool claimed and run under the ended thread's limit. Its lease is therefore not
+They cannot be interrupted, and until they are done they run under the ended
+thread's limit. Its lease is therefore not
 reclaimed while a job it submitted is unfinished: other threads stay refused,
-instead of being admitted beside those jobs with the slot count reset, and are
+instead of being admitted beside those jobs, and are
 accepted once the jobs are done or that executor has been closed, which waits for
 them. Each pool job is registered with its lease for this purpose.
 And an executor left open by a thread that is still alive remains that thread's
@@ -253,7 +253,7 @@ Before this repair the first threaded request created a pool lazily and the plan
 kept it until close. That tied the plan, the process-wide native-thread limit and
 the pool's CPU slots to whichever thread made that request: other threads were
 refused, and the plan could not be closed once that thread had gone. Now the
-executor ends with the request. An idle plan holds no worker pool, CPU slot or
+executor ends with the request. An idle plan holds no worker pool or
 native-thread limit and may be closed from any thread; a close is refused only
 while a call is active. Threaded requests on one plan take turns under the dispatch
 lock. They are serialised, not run in parallel, and this adds no wider
@@ -265,10 +265,10 @@ instead of once per plan; a compatible lease already held by the calling thread 
 shared for the request and left in place. While another live thread holds a
 native-thread lease, or the calling thread holds one with a different inner-thread
 count, the request raises the executor's existing `TectonicsError` before any job
-is submitted, releases its reservation and leaves the plan usable. So does a
-request whose pool would exceed the CPU slots left by executor pools the calling
-thread already holds. A threaded
-request is therefore refused, not queued, while a threaded request on another plan
+is submitted, releases its reservation and leaves the plan usable.
+
+A threaded request is therefore refused, not queued,
+while a threaded request on another plan
 is running on a different thread. The refusal arrives after input capture and, for
 cells, after whole-request validation. The accepted cost is that the worker pool is
 rebuilt, and the native-thread limit set and restored, for every threaded request;
@@ -1010,15 +1010,15 @@ threaded call that was itself refused, for example while another thread held the
 native-thread lease, left an executor that had never started, and every later
 threaded call on that plan was refused as well. Now each threaded evaluation
 creates, drives and closes its own executor on the calling thread. An idle plan
-holds no worker pool, CPU slot or native-thread limit and may be closed from any
+holds no worker pool or native-thread limit and may be closed from any
 thread; a close is refused only while an evaluation is active. Any thread may make
 a threaded evaluation, one at a time: an overlapping call on the same plan is
 refused, as before, not queued, and this adds no wider thread-safety guarantee.
 While another live thread holds a native-thread lease, or the calling thread holds one
 with a different inner-thread count, the evaluation raises the executor's existing
 `TectonicsError` before any job is submitted, releases its reservation and leaves
-the plan usable. So does an evaluation whose pool would exceed the CPU slots left
-by executor pools the calling thread already holds.
+the plan usable.
+
 The accepted cost is that the worker pool is rebuilt, and the
 native-thread limit set and restored, for every threaded evaluation; no timing of
 that cost is recorded here. The normal serial route creates no executor and is

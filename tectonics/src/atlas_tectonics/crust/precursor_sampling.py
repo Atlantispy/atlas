@@ -365,7 +365,7 @@ class PreparedPrecursor:
     KernelExecutor provides admitted parallel batches; no second scheduler or
     alternative persistence service is added.
     Each threaded request creates, drives and closes its own executor on the
-    calling thread: the plan keeps no worker pool, CPU slots or native-thread
+    calling thread: the plan keeps no worker pool or native-thread
     lease between calls and is not bound to a thread. Threaded requests on one
     plan take turns under its dispatch lock; they do not run in parallel. A live
     native-thread lease on another thread, or a conflicting limit, refuses that

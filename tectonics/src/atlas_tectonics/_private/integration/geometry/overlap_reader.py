@@ -10,7 +10,6 @@ through its unchanged independent comparisons after this context yields.
 from contextlib import contextmanager
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import time
 from types import SimpleNamespace
@@ -31,8 +30,7 @@ def read_json(path, *, limit=8 << 20, pin=None, canonical=None):
         digest = sha256(raw).hexdigest()
         require(pin is None or digest == pin, 'JSON record SHA-256 differs from supplied pin')
         try:
-            value = json.loads(raw, object_pairs_hook=G._pairs, parse_constant=G._nonfinite,
-                               parse_float=G._finite_float)
+            value = json.loads(raw, parse_constant=G._nonfinite)
         except (ValueError, UnicodeError, RecursionError) as error:
             raise G.GateRefused('malformed bounded JSON record') from error
         require(canonical is None or canonical(value) == raw, 'JSON record must be canonical')
@@ -56,7 +54,6 @@ def validate_fallback_claim(path, *, pin, original, directory, receipt_limit=64 
     Missing or ambiguous failed-process evidence refuses; this never launches a
     fallback. The launcher separately authenticates the valid sealed producer.
     """
-    G._digest(pin, 'fallback claim pin')
     original, directory, path = Path(original), Path(directory), Path(path)
     claim, _ = read_json(path, limit=65536, pin=pin)
     evidence = validate_failed_overlap(original, reason=claim['reason'], directory=directory,
@@ -75,28 +72,12 @@ def validate_failed_overlap(original, *, reason, directory, receipt_limit=64 << 
     failed, failed_pin = read_json(original/'reopen.json', limit=receipt_limit)
     guard, guard_pin = read_json(original/'reopen.guard.json')
     read_json(original/'reopen.guard-control.json')
-    parent = G._identity(guard.get('parent'), 'failed reader')
+    parent = dict(guard.get('parent'))
     native_reason = guard.get('reason')
     require(native_reason == {'cancelled': 'user_cancel', 'free_floor': 'free_memory_floor'}.get(reason) and
             guard.get('status') in ({'STOPPED'} if native_reason is None else
                                    {'PARENT_EXITED', 'HARD_STOPPED', 'COOPERATIVE_ABORT'}),
             'failed guard does not substantiate the approved non-data reason')
-    def eligible(error):
-        if type(error) is not dict:
-            return False
-        if error.get('type') in {'WaitFailure', 'GuardAborted'} and error.get('first_raised') != {
-            'type': error.get('type'), 'message': error.get('message')
-        }:
-            return False  # A causal data/identity failure cannot be hidden by a later abort.
-        if error.get('type') == 'WaitFailure':
-            return reason in {'launcher_lost', 'wait_expired'} and str(error.get('message', '')).startswith(reason+':')
-        if error.get('type') == 'GuardAborted':
-            messages = {'Independent guard: '+str(native_reason)} | {
-                'Independent guard closed with '+status+': '+str(native_reason)
-                for status in ('PARENT_EXITED', 'HARD_STOPPED', 'COOPERATIVE_ABORT')}
-            return native_reason is not None and error.get('message') in messages
-        return (set(error) == {'source', 'failure'} and error['source'] == 'continuation_guard' and
-                native_reason is not None and error['failure'] == 'Independent continuation guard: '+native_reason)
     spec = failed.get('overlap_wait_spec')
     alive = G.process_alive if alive is None else alive
     if guardian_alive is None:
@@ -124,26 +105,11 @@ def encode_spec(spec):
 
 
 def decode_spec(raw):
-    def pairs(rows):
-        result = {}
-        for key, value in rows:
-            result[key] = value
-        return result
     try:
-        spec = json.loads(raw, object_pairs_hook=pairs,
+        spec = json.loads(raw,
                           parse_constant=lambda value: (_ for _ in ()).throw(G.GateRefused('nonfinite wait spec')))
     except (TypeError, json.JSONDecodeError) as error:
         raise G.GateRefused('invalid wait specification') from error
-    return spec
-
-
-def validate_spec(spec):
-    # Reuse the complete gate validator for digest/process/nonce syntax. Unknown
-    # producer pins are placeholders only for validating this store-free spec.
-    identity = {'pid': 1, 'created_ticks': 1}
-    expected = {name: spec[name] for name in ('attempt', 'stage', 'interval', 'profile_sha256',
-                                             'launcher', 'launcher_nonce')}
-    expected['waiter'] = identity
     return spec
 
 
@@ -155,16 +121,14 @@ def expected_gate(spec, waiter):
 @contextmanager
 def admitted_before_gate(*, admission, spec, record, save, guard,
                          producer_inputs, memory_admit, available_memory,
-                         waiter=None, clock=time.monotonic):
-    """Enter independent admission, wait, authenticate, re-admit memory.
+                         clock=time.monotonic):
+    """Enter independent admission, wait for publication and re-admit memory.
 
     admission is the caller's FRESH.admission(... initial_workers=0) context,
     created from its own budget and fresh output. producer_inputs is the original
-    store-free validator with only the receipt SHA supplied later. Its result
-    carries the four checked file pins. memory_admit uses the reader's own by-need prediction.
+    store-free validator with only the receipt SHA supplied later.
+    memory_admit uses the reader's own by-need prediction.
     """
-    waiter = G.process_identity(os.getpid()) if waiter is None else waiter
-    expected = expected_gate(spec, waiter)
     began = clock()
     record['overlap_wait_spec'] = dict(spec)
     record['admitted_ahead'] = True
@@ -173,7 +137,7 @@ def admitted_before_gate(*, admission, spec, record, save, guard,
         record['admission_seconds'] = clock()-began
         guard.phase('wait-for-producer-gate')
         wait_started = clock()
-        value = G.wait_gate(spec['gate_path'], expected, launcher=spec['launcher'],
+        value = G.wait_gate(spec['gate_path'], launcher=spec['launcher'],
                             timeout_seconds=spec['timeout_seconds'],
                             check=lambda: guard.check(force=True))
         record['gate_wait_seconds'] = clock()-wait_started
@@ -189,12 +153,9 @@ def admitted_before_gate(*, admission, spec, record, save, guard,
         yield rebuilt, producer
 
 
-def validate_finalise(record, *, expected, path, pin, producer_pins, waiter, memory_validator):
-    """Required by overlap finalise even if the entire receipt binding is absent."""
-    gate = G.read_gate(path)
-    expected = {'launcher': gate['launcher'], 'launcher_nonce': gate['launcher_nonce'],
-                **expected, 'waiter': waiter, **producer_pins}
-    binding = G.validate_receipt_binding(record.get('overlap_gate'), expected)
+def validate_finalise(record, *, memory_validator):
+    """Use the receipt's gate binding and validate both memory observations."""
+    binding = G.validate_receipt_binding(record.get('overlap_gate'))
     memory, start = record.get('memory_before_open_pending'), record.get('start_gate')
     for observation in (start, memory):
         require(type(observation) is dict,

@@ -180,12 +180,8 @@ def _overlap_fixture(folder):
         **expected,
     }
     return {
-        'gate_file': gate_file,
         'gate_payload': gate_payload,
         'gate_pin': gate_pin,
-        'expected': expected,
-        'producer_pins': producer_pins,
-        'waiter': waiter,
         'spec': spec,
     }
 
@@ -341,7 +337,6 @@ elif action == 'overlap_path1':
                 producer_inputs=lambda pin: {'receipt_sha256': pin},
                 memory_admit=lambda free: SG.child_admit(encoded, free),
                 available_memory=lambda: free_bytes,
-                waiter=payload['waiter'],
             ) as (rebuilt, producer):
                 entered = True
             res = {'ok': True, 'rebuilt': rebuilt, 'producer': producer}
@@ -360,30 +355,14 @@ elif action == 'overlap_path1':
 elif action == 'overlap_path2_pass':
     out = {}
     for label, record in payload['records'].items():
-        out[label] = capture(lambda r=record: OR.validate_finalise(
-            r,
-            expected=payload['expected'],
-            path=payload['gate_file'],
-            pin=payload['gate_pin'],
-            producer_pins=payload['producer_pins'],
-            waiter=payload['waiter'],
-            memory_validator=SG.admit,
-        ))
+        out[label] = capture(lambda r=record: OR.validate_finalise(r, memory_validator=SG.admit))
     out['route2'] = capture(lambda: RG._validate(payload['route2_key'], payload['route2_snapshots']))
     print(json.dumps(out))
 
 elif action == 'overlap_path2_refusals':
     results = []
     for item in payload['cases']:
-        res = capture(lambda r=item['record']: OR.validate_finalise(
-            r,
-            expected=payload['expected'],
-            path=payload['gate_file'],
-            pin=payload['gate_pin'],
-            producer_pins=payload['producer_pins'],
-            waiter=payload['waiter'],
-            memory_validator=SG.admit,
-        ))
+        res = capture(lambda r=item['record']: OR.validate_finalise(r, memory_validator=SG.admit))
         results.append({'name': item['name'], **res})
     route2_results = []
     for item in payload['route2_cases']:
@@ -570,27 +549,11 @@ class StartGateSeedInProcessTests(_SeedGateTestCase):
                 'start_gate': obs,
                 'memory_before_open_pending': obs,
             }
-            binding = isolated.validate_finalise(
-                record,
-                expected=fix['expected'],
-                path=fix['gate_file'],
-                pin=fix['gate_pin'],
-                producer_pins=fix['producer_pins'],
-                waiter=fix['waiter'],
-                memory_validator=SG.admit,
-            )
+            binding = isolated.validate_finalise(record, memory_validator=SG.admit)
             self.assertEqual(binding['gate_sha256'], fix['gate_pin'])
             tampered = dict(record, memory_before_open_pending=_admitted_observation(_decision(), seed=1))
             with self.assertRaisesRegex(SG.StartGateRefused, 'seed 0'):
-                isolated.validate_finalise(
-                    tampered,
-                    expected=fix['expected'],
-                    path=fix['gate_file'],
-                    pin=fix['gate_pin'],
-                    producer_pins=fix['producer_pins'],
-                    waiter=fix['waiter'],
-                    memory_validator=SG.admit,
-                )
+                isolated.validate_finalise(tampered, memory_validator=SG.admit)
 
 
 class StartGateSeedSubprocessTests(_SeedGateTestCase):
@@ -695,7 +658,7 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
             fix = _overlap_fixture(folder)
             ok = _run_child(
                 'overlap_path1',
-                {'decision': decision, 'spec': fix['spec'], 'waiter': fix['waiter']},
+                {'decision': decision, 'spec': fix['spec']},
                 pythonhashseed='0',
             )
             self.assertTrue(ok['res']['ok'], ok['res'])
@@ -708,7 +671,7 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
                 with self.subTest(seed=seed):
                     bad = _run_child(
                         'overlap_path1',
-                        {'decision': decision, 'spec': fix['spec'], 'waiter': fix['waiter']},
+                        {'decision': decision, 'spec': fix['spec']},
                         pythonhashseed=seed,
                     )
                     self.assertFalse(bad['res']['ok'], bad)
@@ -740,11 +703,6 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
             r2_key, r2_snaps = _route2_fixture(folder, full_obs)
             payload = {
                 'records': records,
-                'expected': fix['expected'],
-                'gate_file': str(fix['gate_file']),
-                'gate_pin': fix['gate_pin'],
-                'producer_pins': fix['producer_pins'],
-                'waiter': fix['waiter'],
                 'route2_key': r2_key,
                 'route2_snapshots': r2_snaps,
             }
@@ -829,11 +787,6 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
             out = _run_child(
                 'overlap_path2_refusals',
                 {
-                    'expected': fix['expected'],
-                    'gate_file': str(fix['gate_file']),
-                    'gate_pin': fix['gate_pin'],
-                    'producer_pins': fix['producer_pins'],
-                    'waiter': fix['waiter'],
                     'cases': [{'name': c['name'], 'record': c['record']} for c in cases],
                     'route2_key': r2_key,
                     'route2_cases': route2_cases,

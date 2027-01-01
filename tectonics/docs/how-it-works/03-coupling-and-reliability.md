@@ -842,7 +842,7 @@ instead of waiting its turn
 The native-thread limit has one owning thread at a time, recorded as the thread
 itself and not as its identifier, which the system reuses. Should that thread end
 with an executor still open, any thread may close that executor, and the next
-thread to take the limit reclaims it and the pool's CPU slots once every job the
+thread to take the limit reclaims it once every job the
 ended thread had submitted is done; before the
 same repair every other thread stayed refused for the rest of the process
 ([executor contract](../OPTIMISATION_REFERENCE.md#execution-reuse-delivery)).

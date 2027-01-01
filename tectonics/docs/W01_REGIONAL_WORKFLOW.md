@@ -37,8 +37,8 @@ with PreparedRegionalWorkflow.from_state(restored, budget=budget) as plan:
     continued = plan.advance(restored, left=left_boundary, right=right_boundary)
 ```
 
-An omitted duration advances to the original S6 endpoint. A supplied positive
-duration can cover a prefix. The unchanged W02 adviser determines substeps;
+Omitting the duration advances through the rounded remainder to the original S6 endpoint, returning the current state if none remains. A positive duration can cover a prefix.
+An explicit overshoot rounds back to that endpoint only if both the excess relative to forcing duration and the adjustment relative to requested duration fit the material clock's round-off allowance. Otherwise the request is refused. The unchanged W02 adviser determines substeps;
 the default remains MUSCL/Numba, with no numerical fallback or interval extension.
 Boundary reservoirs/composition must be explicit, including all required inflow.
 Each accepted step retains its parent, cohort exchanges and numerical receipt.

@@ -163,9 +163,9 @@ def _merge_cells(plan, parts, cells):
 
 def _drive(plan, tasks, cancel, aborted):
     # One executor per dispatch: entered, driven and closed by the calling thread
-    # while it holds the plan's dispatch lock. Its worker pool, CPU slots and the
+    # while it holds the plan's dispatch lock. Its worker pool and the
     # process-wide native-thread lease end with the call, so an idle plan holds
-    # none of them and belongs to no thread. Another thread's live lease, or a
+    # neither and belongs to no thread. Another thread's live lease, or a
     # conflicting native-thread limit, refuses the call here, before any job is
     # submitted, and leaves the plan usable.
     kernel = replace(plan.execution_policy.kernel, mode='threads')

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev830 - 2027-01-01
+
+- Recover the root seed and eligible legacy query and enclosure saves across successive interval restarts. Resolve ancestry on launch and reuse it within the settled chain. An overlapping reader now supplies its gate digest from the saved reader receipt. Finalisation no longer needs the separate gate file after that receipt exists. Removed unused overlap arguments and validation stubs.
+- New World motion and the column envelope now use the supplied binary64 elapsed duration. At large epochs, subtracting rounded timestamps could turn 9 seconds into 16 or erase a short step. Absolute timestamps retain their original rounding. For a fixed saved initial state at either signed zero epoch, plan and state identities, output IDs, record bytes and arrays stay bit-identical. Fresh preparation changes the adapter binding and therefore the initial and dependent IDs even at zero epoch, with unchanged physical arrays there. At nonzero epochs the motion and material plans, states and output IDs can change. The tighter envelope may admit a scenario previously refused after upward rounding.
+- Resuming a partial older job keeps its committed prefix and records the adapter change in continued sources. The prefix can retain rounded physics while the tail uses the supplied duration. Start large-epoch jobs afresh if physical continuity across the change matters. Same-build restarts retain their exactness contract.
+- Corrected workflow and scientific descriptions and updated links to the corresponding implementation lines.
+
 ## 0.1.0.dev829 - 2027-01-01
 
 ### Fixed

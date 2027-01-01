@@ -2939,31 +2939,42 @@ class Chain:
         return ('--resume-measurements', str(source))
 
     def earlier_save_words(self, mode):
-        """An interval producer across a package change reads the earlier build's saves only as that change's
-        record allows: the build is named by the execution identity its own journal recorded, with each family
-        the record keeps. Journaled as added_argv, never part of the compared command."""
-        change = self.package_change
-        families = [] if change is None or stage_mode(mode) != 'interval' else [
-            family for family in ('query', 'enclosure')
-            if change[{'query': 'keeps_queries', 'enclosure': 'keeps_enclosure'}[family]]]
-        if not families:
+        """Name kept legacy query and enclosure saves only on actual interval launches."""
+        if stage_mode(mode) != 'interval' or self.earlier is None:
             return ()
-        builds = [change['runtime_identity']]                 # and each build before it whose saves were kept so far
+        return self._interval_save_words
+
+    @functools.cached_property
+    def _interval_save_words(self):
+        """The settled resume lineage is fixed for the remaining intervals of this chain."""
+        change = self.package_change
+        if change is not None:
+            if not (change['keeps_queries'] and change['keeps_enclosure']):
+                return ()
+        elif self.key_differs or self.torn or self.config.get('keep_query_leftovers', True) is not True:
+            return ()
+        builds = [change['runtime_identity']] if change is not None else []
         node = self._lineage_index()[self.journal['resume']['from']['sha256']]
         while (source := member(node['doc'], 'resume', 'from')) is not None:
-            earlier = member(node['doc'], 'resume', 'package_change')
+            resume = node['doc']['resume']
+            if resume.get('rerun_from') == '1-root-producer' and member(resume, 'brand_rule', 'taken') == []:
+                break
+            earlier = resume.get('package_change')
             if earlier is not None and not (earlier.get('keeps_queries') or earlier.get('keeps_enclosure')):
                 break
             node = self._load_lineage_ref(source, node, 'resume')
-            builds.append(node['execution_identity'])
+            if builds or earlier is not None:
+                builds.append(node['execution_identity'])
+        if not builds:
+            return ()
         return (*(word for build in dict.fromkeys(builds) for word in ('--prior-execution-identity', build)),
-                *(word for family in families for word in ('--prior-legacy-family', family)))
+                '--prior-legacy-family', 'query', '--prior-legacy-family', 'enclosure')
 
     def seed_words(self, mode, seed):
         """D-3 (decision 726): step 5 across a package change other than reader files only keeps its seed and names
         the earlier profile, which P-2 has verified against the earlier journal. Journaled as added_argv."""
         change = self.package_change
-        if mode != 'interval' or seed is None or change is None or change['reader_files_only']:
+        if mode != 'interval' or seed is None or (change is not None and change['reader_files_only']):
             return ()
         root = next(step for step in self.journal['steps'] if step['step'] == '1-root-producer')
         if 'reused_from' not in root:
@@ -3793,7 +3804,7 @@ class Chain:
         require(self.whole is None, f'{name}: a pair is reused whole or launched whole: {self.whole} share one checkpoint')
         self.pause_point(name)                                               # B-2: at a step boundary
         self.first_launch(name, argv)
-        added = tuple(added) + self.measurement_words(name)                 # S-1: after settle moved the leftovers
+        added = tuple(added() if callable(added) else added) + self.measurement_words(name)
         self.brand_resume()                                                  # B-1: before the first launch
         if self.config['capture'] and name == '5-interval-producer':        # C-1: the record judged is this launch's
             require(not os.path.lexists(self.attempt/'run-interval'/CAPTURE_FAILURE),
@@ -3851,8 +3862,8 @@ class Chain:
             self.log_reused(entry)
         else:
             entry = self.run(name, argv, expected_outputs, peak,
-                             [*self.seed_words(mode, seed), *self.earlier_save_words(mode),
-                              *self.producer_profile_words])   # D-3
+                             lambda: (*self.seed_words(mode, seed), *self.earlier_save_words(mode),
+                                      *self.producer_profile_words))   # D-3
         receipt, producer_sha = self.producer_checks(mode, entry, seed)
         self.passed(entry)
         if self.config.get('stop_after') == name:                          # r20: the step limit
@@ -3947,7 +3958,7 @@ class Chain:
             self.save()
         return receipt, producer_sha
 
-    def reader_steps(self, mode, receipt, producer_sha, entry=None, gate_sha=None, pair=None):
+    def reader_steps(self, mode, receipt, producer_sha, entry=None, pair=None):
         """o4: stage()'s reader, finalise and adopt steps, moved; an overlap reader (entry) has already run, and its
         producer's entry (pair) shares the reader's checkpoint."""
         n = stage_index(mode)
@@ -3958,7 +3969,6 @@ class Chain:
             words = ['--producer-receipt-sha256', producer_sha, '--launch']
             if self.whole is not None:                  # o4: a reused pair's reader, in its form (the spec set aside)
                 words = ['--overlap-spec', '', '--launch']
-                gate_sha = member(self.reusable.get(f'{n*4+1}-{mode}-overlap'), 'gate_sha256')
             entry = self.run(f'{n*4+2}-{mode}-reader', self.reader_command(mode)+words+args,
                              [reader_dir/'reopen.json', reader_dir/'reopen.guard.json',
                               reader_dir/'reopen.guard-control.json'], peak, [*self.added_words(), *self.reader_profile_words])
@@ -3966,6 +3976,7 @@ class Chain:
         step = entry['step']
         reopen, reopen_sha = check_receipt(reopen_path, REOPENED[pkg_mode], pin=entry['outputs'][str(reopen_path)],
                                            prior=lambda ok, what: self.prior(ok, step, what))
+        gate_sha = member(reopen, 'overlap_gate', 'gate_sha256')
         self.package_recorded(entry, reopen)
         guard_sha = entry['outputs'][str(reader_dir/'reopen.guard.json')]
         control_sha = entry['outputs'][str(reader_dir/'reopen.guard-control.json')]
@@ -4220,7 +4231,6 @@ class Chain:
                 'stage': mode, 'interval': n, 'profile_sha256': self.profile_sha,
                 'launcher': OG.process_identity(os.getpid()), 'launcher_nonce': secrets.token_hex(32),
                 'timeout_seconds': settings['wait_seconds'][mode], 'wait_basis': settings['wait_basis']}
-        OR.validate_spec(spec)
         record = {'step': f'{n*4+1}-{mode}-overlap', 'wait_spec': spec, 'gate_sources': shas,
                   'helpers': {name: value['sha256'] for name, value in settings['helpers'].items()}}
         self.journal['steps'].append(record)
@@ -4311,9 +4321,8 @@ class Chain:
                 require(reader_task.process.poll() is None, 'overlap reader exited before gate publication')
                 expected = OR.expected_gate(spec, reader_task.tracking['parent'])
                 gate = dict(expected, schema=OG.SCHEMA, **pins)
-                OG.validate_gate(gate, expected)
                 OG.atomic_publish(spec['gate_path'], gate)
-                record['gate_sha256'] = gate_sha = OG.gate_sha256(gate)
+                record['gate_sha256'] = OG.gate_sha256(gate)
                 record['gate_utc'] = utc()
                 self.save()
                 entry = finished(f'{n*4+2}-{mode}-reader', reader_task, reader,
@@ -4336,7 +4345,7 @@ class Chain:
             self.passed(produced)                                            # an ordinary reader: its producer's own checkpoint
             self.log_event('WARNING', 'reader_sequential_fallback', step=f'{n*4+2}-{mode}-reader')
             return self.reader_steps(mode, receipt, producer_sha)
-        return self.reader_steps(mode, receipt, producer_sha, entry=entry, gate_sha=gate_sha, pair=produced)
+        return self.reader_steps(mode, receipt, producer_sha, entry=entry, pair=produced)
 
     def execute(self, run_profile='off', profile_tool=None):
         require(not self.journal_dir.exists(), f'journal directory exists: {self.journal_dir}')

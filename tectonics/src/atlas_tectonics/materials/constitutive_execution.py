@@ -105,7 +105,7 @@ class PreparedRheology:
     were not faster with threads. An explicit auto/threads policy reuses bounded
     scheduling for verified workload-specific choices, never different physics.
     Each threaded evaluation creates, drives and closes its own executor on the
-    calling thread: the plan keeps no worker pool, CPU slots or native-thread
+    calling thread: the plan keeps no worker pool or native-thread
     lease between calls and is not bound to a thread. One evaluation runs at a
     time; an overlapping call is refused, not queued. A live native-thread lease
     on another thread, or a conflicting limit, refuses that evaluation and leaves
@@ -195,9 +195,9 @@ class PreparedRheology:
                             return result
                         yield _AdmittedCall(run,accept,aborted.set,size,512*size+131072)
                 # One executor per evaluation: entered, driven and closed by the
-                # calling thread while this plan is marked active. Its worker pool,
-                # CPU slots and the process-wide native-thread lease end with the
-                # call, so an idle plan holds none of them and belongs to no thread.
+                # calling thread while this plan is marked active. Its worker pool
+                # and the process-wide native-thread lease end with the
+                # call, so an idle plan holds neither and belongs to no thread.
                 # Another thread's live lease, or a conflicting native-thread limit,
                 # refuses the call here, before any job is submitted, and leaves the
                 # plan usable.
