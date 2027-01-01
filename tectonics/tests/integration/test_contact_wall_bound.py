@@ -476,10 +476,10 @@ class TwoIntervals(unittest.TestCase):
         import struct
 
         fhex = lambda pair: tuple(struct.pack('<d', float(v)).hex() for v in pair)
-        # Pre-change binary64 (<d) reference outputs captured on dev808.
+        # With fsum the two x+ heats move -1 and -2 ULP from the dev808 SkylakeX references.
         want_x = {
-            False: ('e04f4b38c0cfb542', '4d0a1b5f0b31c142'),
-            True: ('d3eb4dc98574ba42', '5ac7981cec26c442'),
+            False: ('df4f4b38c0cfb542', '4d0a1b5f0b31c142'),
+            True: ('d1eb4dc98574ba42', '5ac7981cec26c442'),
         }
         want_z = ('f131bcd4f2f8b442', '65c69b3f729a2742')
 
@@ -487,7 +487,7 @@ class TwoIntervals(unittest.TestCase):
         moves = list(zip(beyond.stages, beyond.plates_list, strict=True))
         orig_warmed = type(beyond).warmed
 
-        # Positive case: x+ has widest == wide -> 2 warmed() calls (not 4), 0-ULP identical to dev808.
+        # Equal widths let x+ reuse both warmed bands while preserving the exact heat and error.
         x_patch = dict(wall='x+', span_m=(0., FAR))
         x_flows = [walls._during(moves, v, 0, True, FAR/2, 1) for v in (walls._FIRST, walls._LATER[-1])]
         x_counts = walls._Counts([[v]*len(walls._CHEB) for v in x_flows])

@@ -267,7 +267,7 @@ class BirthSheet:
             delta = shifted[axis]-coord
             other = backtrace_stages(self.endless, *shifted, f, cancel=self.cancel)
             other_smooth = self._smooth_heating(shifted, f, cells)
-            grad[..., axis] += ((other.heating+other_smooth-path.heating-smooth)
+            grad[..., axis] += ((other.heating-path.heating)+(other_smooth-smooth)
                                 +dclock*(other.clock-path.clock))/delta
             del other
         return temperature, grad

@@ -230,10 +230,13 @@ python -B tools/run_tests_parallel.py --compare RUN_A/summary.json RUN_B/summary
 
   The run refuses a cache inside `src` or `tests`, and fails if any local `.pyc` exists there at the end.
 - **Serial group.** `--serial-unit ID` and `SERIAL_UNITS` in the tool run units after the parallel phase, one at a
-  time, each in its own new process. One unit is registered: `test_regional_multigrid3d.MultigridPlanTests`. Its test
+  time, each in its own new process. The runner isolates `test_regional_multigrid3d.MultigridPlanTests`. Its test
   `test_default_budget_admits_a_nine_cube_...` failed in 2 of 7 shared-worker full runs and passed in every other
   run, including alone on the same trees. Its outcome depends on which units ran earlier in the same process. The
-  conventional serial order passes; the cause is not yet identified.
+  conventional serial order passes. The cause is not yet identified.
+  Eight heat classes also run in separate processes because retained memory can trigger a skip or a budget refusal.
+  These are `InwardFinish`, `LowBeside`, `WorkerAllowance`, `GeometryCellRelease`, `Layers`, `RangeCheckOne`,
+  `MovingRepresentedSplitAndHistory` and `HeatAccuracyTests`. Their memory limits stay unchanged.
 - **Reference.** `--serial` runs the whole selection in one process in discovery order: the conventional run that
   parallel outcomes are compared with.
 - **Records.** Results stream to `RUN/results.jsonl` as units finish, in `--run-dir RUN` (default: a new temporary

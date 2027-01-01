@@ -3,6 +3,22 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev823 - 2027-01-01
+
+### Fixed
+
+- Contact gradients now subtract matching heating terms before adding the differences. In the birth-sheet
+  fixture the Haswell x and z residuals at the wall (4.851e-17 and 5.821e-17 K/m) fall to zero.
+  The SkylakeX y gradient falls by 8.327e-17 K/m (3 ULP). Carried sheets share this calculation,
+  so wall loads and retained temperature profiles can change in their last digits.
+- Two-stage contact strips use `math.fsum` on rounded products. The tested Haswell and SkylakeX
+  dispatches agree on the reference cases. Relative to the dev808 SkylakeX values, x+ heat falls
+  by 1/256 J for the interval and 2/256 J since birth (1 and 2 ULP). Both error values and the z+
+  control stay unchanged. Saved wall terms and cumulative heat can change. These examples do not
+  establish accuracy over a full run or reproducibility on other processors.
+- The parallel test runner gives eight heat classes fresh processes so memory left by earlier tests
+  cannot consume their budgets. Budget limits and refusal tests stay in place.
+
 ## 0.1.0.dev822 - 2027-01-01
 
 ### Fixed

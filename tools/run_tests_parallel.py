@@ -50,8 +50,27 @@ SCHEMA = 'atlas.dev.parallel-test-run.v2'
 # each in its own fresh process. MultigridPlanTests.test_default_budget_admits_a_nine_cube_... expects the multigrid
 # factor reservation and failed in 2 of 7 shared-worker full runs at 30a79e6 (passing in the others, in every
 # fresh-per-unit run, and alone on the same trees): its outcome depends on earlier units in the same process.
-SERIAL_UNITS = ('test_regional_multigrid3d.MultigridPlanTests',
-                'tests.regional.test_regional_multigrid3d.MultigridPlanTests')
+# Memory retained by earlier units can also make metered heat tests skip or refuse work.
+SERIAL_UNITS = (
+    'test_regional_multigrid3d.MultigridPlanTests',
+    'tests.regional.test_regional_multigrid3d.MultigridPlanTests',
+    'test_heat_inward_finish.InwardFinish',
+    'tests.integration.test_heat_inward_finish.InwardFinish',
+    'test_heat_low_beside.LowBeside',
+    'tests.integration.test_heat_low_beside.LowBeside',
+    'test_heat_low_beside.WorkerAllowance',
+    'tests.integration.test_heat_low_beside.WorkerAllowance',
+    'test_heat_low_beside.GeometryCellRelease',
+    'tests.integration.test_heat_low_beside.GeometryCellRelease',
+    'test_heat_layers.Layers',
+    'tests.integration.test_heat_layers.Layers',
+    'test_moving_heat_split.RangeCheckOne',
+    'tests.integration.test_moving_heat_split.RangeCheckOne',
+    'test_moving_heat_split.MovingRepresentedSplitAndHistory',
+    'tests.integration.test_moving_heat_split.MovingRepresentedSplitAndHistory',
+    'test_heat_accuracy.HeatAccuracyTests',
+    'tests.integration.test_heat_accuracy.HeatAccuracyTests',
+)
 THREAD_VARIABLES = ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS',
                     'VECLIB_MAXIMUM_THREADS', 'BLIS_NUM_THREADS')
 OUTCOMES = ('success', 'failure', 'error', 'skipped', 'expected_failure', 'unexpected_success')

@@ -1912,20 +1912,21 @@ def _shares(flows, begin):
     ds_arr = np.concatenate(all_ds)
     u_arr = np.sqrt(s_arr)
     share = np.abs(np.where(u_arr < _CHANGE, flows[0].away(u_arr), flows[1].away(u_arr)) * u_arr) / reach
-    whole_u = float(ds_arr @ u_arr)
+    # Keep the strip weights independent of BLAS reduction order.
+    whole_u = math.fsum(ds_arr * u_arr)
     loose_w = 1.01 * math.sqrt(math.pi) * np.abs(share - even) * ds_arr / whole_u
-    loose = float(loose_w @ (u_arr**3))
-    bends = float(loose_w @ s_arr)
+    loose = math.fsum(loose_w * (u_arr**3))
+    bends = math.fsum(loose_w * s_arr)
     w0, still_k, steady_k, hk_list = np.zeros(count), np.zeros(count), np.zeros(count), []
     for k in range(count):
         ta, tb = k / count, (k + 1) / count
         w0[k] = ((1.0 - ta) ** 1.5 - max(0.0, 1.0 - tb) ** 1.5) - (max(0.0, b2 - ta) ** 1.5 - max(0.0, b2 - tb) ** 1.5)
         gk = np.sqrt(np.maximum(0.0, s_arr - ta)) - np.sqrt(np.maximum(0.0, s_arr - tb))
-        denom_k = float(ds_arr @ gk)
-        still_k[k] = float(ds_arr @ (share * gk)) / denom_k if denom_k > 0 else 0.0
+        denom_k = math.fsum(ds_arr * gk)
+        still_k[k] = math.fsum(ds_arr * (share * gk)) / denom_k if denom_k > 0 else 0.0
         hk = np.minimum(s_arr, tb) - np.minimum(s_arr, ta)
         hk_list.append(hk)
-        steady_k[k] = math.sqrt(math.pi) * float(ds_arr @ (share * hk)) / whole_u
+        steady_k[k] = math.sqrt(math.pi) * math.fsum(ds_arr * (share * hk)) / whole_u
     return w0, still_k, steady_k, even, loose, bends, (loose_w, s_arr, hk_list)
 
 
@@ -2074,8 +2075,8 @@ def _strip(beyond, moves, patch, up, half, counts, since=False):
         flat = flat_base * (1.0 - begin**3)
         flat_k = flat_base * w0
         mean_k = np.array([0.5 * (b[0] + b[1]) for b in both_each])
-        strip_still = float((still_k * flat_k) @ mean_k)
-        more -= float(flat_k @ mean_k)
+        strip_still = math.fsum((still_k * flat_k) * mean_k)
+        more -= math.fsum(flat_k * mean_k)
 
         anti, quadrature = _drift_heat(flows, begin, length, both_each, [d*unit for d in drifts_dim], seam_sign, unit)
         strip = seam_sign*(strip_still+even*more)+anti
