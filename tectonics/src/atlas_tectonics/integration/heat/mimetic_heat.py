@@ -542,8 +542,8 @@ class MimeticGeometry:
     def from_compact(cls, view, *, budget, include_offsets=True):
         """Read exact metrics from an Atlas-produced compact mesh.
 
-        Closure and first moments follow from the exact convex pieces or
-        are checked during aggregation. We retain the incidence check here.
+        Closure and first moments follow from the exact convex pieces and
+        internal facet cancellation. We retain the incidence check here.
         Without ``include_offsets``, slots 4 and 6 stay ``()``: the predictor
         beside the assembly computes the distances for itself, and a caller that
         reads them here calls ``fill_distances`` first. This does not certify

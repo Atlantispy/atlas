@@ -277,25 +277,6 @@ class MeshMpqMigrationTests(unittest.TestCase):
             finally:
                 E._OVERLAP_OWNER.reset(token)
             self.assertEqual(len(seen), 1)
-
-        # _admitted_closure_fails instrumented hook receives pure Python ints and Fraction.
-        seen_closure = []
-        orig_closure = E._closure_fails
-        def oracle(terms, volume):
-            seen_closure.append((terms, volume))
-            for row, scale in terms:
-                self.assertIs(type(scale), int)
-                for item in row:
-                    self.assertIs(type(item), int)
-            self.assertIs(type(volume), Q)
-            self.assertIs(type(volume.numerator), int)
-            self.assertIs(type(volume.denominator), int)
-            return orig_closure(terms, volume)
-        with mock.patch.object(E, '_closure_fails', side_effect=oracle):
-            self.assertFalse(E._admitted_closure_fails([([0] * 12, 1)], Q(0), budget))
-            if lib is not None:
-                self.assertFalse(E._admitted_closure_fails([([lib.mpz(0)] * 12, lib.mpz(1))], lib.mpq(0), budget))
-        self.assertGreaterEqual(len(seen_closure), 1)
         self.assertEqual(budget.reserved_bytes, 0)
 
     def test_ring3_and_metrics_edge_cases(self):
@@ -337,10 +318,10 @@ class MeshMpqMigrationTests(unittest.TestCase):
                 sample_face = dict(area_vector_m2=[E._enc(Q(1, 2)), E._enc(Q(1, 3)), E._enc(Q(0))],
                                    centroid_m=[E._enc(Q(1, 5)), E._enc(Q(1, 7)), E._enc(Q(2, 3))])
                 for sign in (-1, 1, 2):
-                    self.assertEqual(
-                        E._signed_face(sample_face, sign, (1, 1, 1), 2),
-                        E._signed_face(sample_face, sign, (1, 1, 1), 2, gmp=lib),
-                    )
+                    got_py = E._signed_face(sample_face, sign, (1, 1, 1), 2)
+                    got_gmp = E._signed_face(sample_face, sign, (1, 1, 1), 2, gmp=lib)
+                    self.assertIs(type(got_py), bool)
+                    self.assertIs(got_py, got_gmp)
 
         # Degenerate metrics
         empty_normal = E._face_normal(())

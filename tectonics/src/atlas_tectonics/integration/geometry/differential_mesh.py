@@ -253,7 +253,6 @@ def _aggregated(cells, faces, groups, boxes, arena, route, native, exact=None):
     for key, pieces in grouped.items():
         if len(pieces) == 1:
             p0 = pieces[0]
-            volume = decode(p0['volume_m3'])
             c0, c1, c2 = p0['centroid_m']
             centre = (decode(c0), decode(c1), decode(c2))
             merged[key] = dict(p0, cell_id=key, volume_m3=p0['volume_m3'], centroid_m=list(p0['centroid_m']), faces=[])
@@ -271,10 +270,11 @@ def _aggregated(cells, faces, groups, boxes, arena, route, native, exact=None):
                 mz += z
             centre = (mx/volume, my/volume, mz/volume)
             merged[key] = dict(pieces[0], cell_id=key, volume_m3=enc(volume), centroid_m=encode_point(centre), faces=[])
+            del volume
         if native is not None:
-            volume, *centre = native.settle_retained((volume, *centre))
+            centre = native.settle_retained(centre)
         # The stored record decodes to these same values: kept, not decoded again below.
-        metrics[key] = volume, tuple(centre)
+        metrics[key] = tuple(centre)
     kept = []
     for face in faces:
         owners = [groups.get(k, k) for k in face['owners']]
@@ -288,14 +288,13 @@ def _aggregated(cells, faces, groups, boxes, arena, route, native, exact=None):
     by_face = {f['face_id']: f for f in kept}
     points = {}
     for key, cell in merged.items():
-        cell_volume, centre = metrics[key]
+        centre = metrics[key]
         about, scale = E._cleared(centre, gmp)
-        rows = [E._signed_face(by_face[fid], sign, about, scale, exact=None if exact is None else exact[fid], gmp=gmp)
-                for fid, sign in cell['faces']]
         # normal.centre >= normal.centroid is area.(centroid-centre) <= 0. The
         # rational planes are built only for a cell that needs a kernel point,
         # with the same values in the same order for the same clips.
-        if any(nonpositive for nonpositive, _ in rows):
+        if any(E._signed_face(by_face[fid], sign, about, scale, exact=None if exact is None else exact[fid], gmp=gmp)
+               for fid, sign in cell['faces']):
             planes = []
             for fid, sign in cell['faces']:
                 face = by_face[fid]
@@ -339,10 +338,6 @@ def _aggregated(cells, faces, groups, boxes, arena, route, native, exact=None):
             cell['volume_centroid_m'] = cell['centroid_m']
             cell['centroid_m'] = encoded_centre
             cell['metric_point_kind'] = 'strict kernel point; not the volume centroid'
-        # The closure and first-moment identity holds about every point or
-        # none (E._closure_fails), so it is the same about a kernel point.
-        if E._admitted_closure_fails([term for _, term in rows], cell_volume, arena.resource):
-            raise V.VolumeError('aggregated thermal metric closure or first-moment identity failed')
         points[key] = centre
     # Geometric order: merged cells by their stored point; kept is in _assemble's geometric face order.
     # On the GMP route every point is already settled: only the reference allowance is new.

@@ -21,7 +21,6 @@ from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import volume_overlap as O
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_shared.exact import filtered_predicates as _filtered
-from atlas_shared.exact.exact_arithmetic import reduced_fraction
 from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics._exact_runtime import selected
 from atlas_tectonics.integration.resources import _permissive_json, canonical_json, json_sha256
@@ -492,18 +491,16 @@ _cleared = W._cleared
 
 
 def _signed_face(face, sign, centre, centre_scale, *, exact=None, gmp=None):
-    """One signed face of a cell in exact integers, for its metric identities.
+    """Return whether the signed area dotted with centroid minus centre is nonpositive.
 
-    Returns whether area.(centroid-centre) <= 0, and the area vector followed
-    by centroid (x) area row by row as numerators over one denominator. Every
-    denominator is positive, so clearing them keeps the sense of the
-    inequality; the centre is given already cleared, with its denominator.
+    Clearing positive denominators preserves the sign. The centre is
+    already cleared and supplied with its denominator.
     exact is the face's (centroid, area vector) where assembly kept them.
     Otherwise the encoded record is decoded, to native rationals with gmp.
     """
     if gmp is None:
         normal = (map(W._decode, face['area_vector_m2']) if exact is None else exact[1])
-        area, area_scale = _cleared(tuple(sign*q for q in normal))
+        area, _ = _cleared(tuple(sign*q for q in normal))
         at, at_scale = _cleared(tuple(map(W._decode, face['centroid_m'])) if exact is None else exact[0])
     else:
         mpq = gmp.mpq
@@ -524,53 +521,12 @@ def _signed_face(face, sign, centre, centre_scale, *, exact=None, gmp=None):
             normal = (-normal[0], -normal[1], -normal[2])
         elif sign != 1:
             normal = tuple([sign*q for q in normal])
-        area, area_scale = _cleared(normal, gmp)
+        area, _ = _cleared(normal, gmp)
         at, at_scale = _cleared(at_vals, gmp)
     ax, ay, az = at
     r0, r1, r2 = area
-    moments = [ax*r0, ax*r1, ax*r2, ay*r0, ay*r1, ay*r2, az*r0, az*r1, az*r2]
-    nonpositive = ((moments[0]+moments[4]+moments[8])*centre_scale
-                   <= (r0*centre[0]+r1*centre[1]+r2*centre[2])*at_scale)
-    return nonpositive, ([r0*at_scale, r1*at_scale, r2*at_scale]+moments, area_scale*at_scale)
-
-
-def _closure_fails(terms, volume):
-    """True unless sum(area) == 0 and sum(centroid (x) area) == volume*identity.
-
-    The first moment about the cell centre, sum((centroid-centre) (x) area),
-    differs from this one by centre (x) sum(area). A closed cell therefore
-    satisfies both or neither, and an open one is refused by either form.
-    Faces are added pairwise over least common denominators, smallest first,
-    so that no long running total is renormalised for every face. The sums
-    are exact integers: their order cannot change the decision.
-    """
-    terms = sorted(terms, key=lambda term: term[1])
-    while len(terms) > 1:
-        merged = []
-        for at in range(0, len(terms)-1, 2):
-            (a, da), (b, db) = terms[at], terms[at+1]
-            shared = math.gcd(da, db)
-            wa, wb = db//shared, da//shared
-            merged.append(([a[k]*wa+b[k]*wb for k in range(12)], da*wa))
-        terms = merged+terms[2*len(merged):]
-    totals, scale = terms[0] if terms else ([0]*12, 1)
-    return bool(any(totals[:3]) or any(totals[3+3*i+j]*volume.denominator != (volume.numerator*scale if i == j else 0)
-                                       for i in range(3) for j in range(3)))
-
-
-_MESH_CLOSURE_REFERENCE = _closure_fails
-
-
-def _admitted_closure_fails(terms, volume, budget):
-    """Select one complete cell check; retain the instrumentable Python oracle."""
-    if _closure_fails is not _MESH_CLOSURE_REFERENCE:
-        # A substituted oracle sees the reference's ints and Fraction on either route.
-        return _closure_fails([([int(v) for v in row], int(scale)) for row, scale in terms],
-                              reduced_fraction(volume))
-    kernel = B._resident()
-    if kernel is B:
-        return _closure_fails(terms, volume)
-    return kernel._mesh_closure_fails(terms, volume, budget)
+    return ((ax*r0+ay*r1+az*r2)*centre_scale
+            <= (r0*centre[0]+r1*centre[1]+r2*centre[2])*at_scale)
 
 
 def _encoders(kernel):

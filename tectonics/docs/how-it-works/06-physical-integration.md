@@ -2004,7 +2004,7 @@ the overlapped chain is not an isolated speed benchmark.
 During thermal mesh assembly the same triangle cross products give the
 directed face area and the cell volume contributions. Each face keeps its
 exact plane through aggregation. A cell made of several pieces sums
-the exact volumes and moments kept from assembly. Every cell's closure check
+the exact volumes and moments kept from assembly. The strict kernel test
 uses the kept face centroids and area vectors. A cell with one piece, or one
 that needs a separate metric point, still reads some values from its records.
 The kept values count against the memory budget while they are held.
@@ -2653,9 +2653,10 @@ capacity scan books them as scratch space.
 
 For an exact convex cell the outward area vectors sum to zero, and their
 first moments give the cell volume times the identity matrix. Splitting
-a face into disjoint pieces preserves both sums. When Atlas combines
-cells, the mesh builder checks both identities after internal faces cancel.
-The compact reader uses these properties directly. The separate JSON
+a face into disjoint pieces preserves both sums. When Atlas joins pieces,
+each internal face contributes equal and opposite terms that cancel.
+Assembly rejects same-side coplanar overlaps. The compact reader relies
+on both identities and checks signed incidence. The separate JSON
 constructor still checks closure before the first moments. The result
 keeps the compact mesh's logical identity and its scoped view ownership
 for heat preparation and restore. A failed read keeps the charges

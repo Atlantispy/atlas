@@ -1,9 +1,9 @@
 """GMP-resident twins of exact geometry kernels.
 
 Complete operations: convex clipping and volume (the algorithms of
-integration_volume_bounds._box/_clip/_volume) and the Rodrigues projection
+integration_volume_bounds._box/_clip/_volume), the Rodrigues projection
 enclosure (integration_cone_zero.projection_bounds with its alternating
-series), exterior-mesh cell closure, and mimetic first moments. Each is the
+series), and mimetic first moments. These follow the
 reference algorithms with equivalent exact predicates, on gmpy2
 mpq/mpz values in place of Fraction/int. Every constructed coordinate remains the same canonical rational;
 classification uses a certified strict sign or the original exact integer
@@ -32,9 +32,9 @@ route never admits what the Python route refuses. A failed
 GMP allocation ends the process and cannot be unwound, which is why nothing
 here relies on catching one (docs/EXACT_ARITHMETIC_BACKEND.md).
 
-Cell closure and mimetic moments add advance arithmetic and native working-set leases;
-the Python oracle had no inner lease. No new native operation starts before
-both admit. Successful closure clears its native values before returning the
+Mimetic moments add advance arithmetic and native working-set leases.
+The Python oracle had no inner lease. No new native operation starts before
+both admit. A successful check clears its native values before returning the
 leases; a failed operation keeps them charged while its exception or traceback
 retains its frames, using the existing escaping-workspace owner.
 
@@ -78,7 +78,7 @@ HEADER_BYTES = 72
 _library = selected.library()
 if _library is not None:
     mpq, mpz = _library.mpq, _library.mpz
-    _numer, _denom, _lcm, _gcd = _library.numer, _library.denom, _library.lcm, _library.gcd
+    _numer, _denom, _lcm = _library.numer, _library.denom, _library.lcm
     _zero, _one = mpq(0), mpq(1)
 _sizeof = sys.getsizeof
 
@@ -1063,75 +1063,6 @@ def _triple_generators(normals):
     dens = (d1*d2, d2*d0, d0*d1)
     generators = tuple(tuple(_exact(mpq(-x if neg else x, den)) for x in vec) for vec, den in zip(raw, dens, strict=True))
     return _exact(mpq(det, d0*dens[0])), generators
-
-
-def _mesh_closure_allowance(terms, volume):
-    """Advance bounds for one cell's integer closure, without native allocation.
-
-    Each row has twelve integer numerators and a positive common denominator.
-    D bounds every denominator product. A group's numerator is bounded by its
-    largest input numerator, the group's denominator bits and its sum count.
-    Four full generations cover input/merged rows plus lingering last-pair
-    references. Integer storage also allows the tested 64-limb recycled block
-    and two spare limbs; the arithmetic lease separately covers GMP work space.
-    """
-    numerator_bits = denominator_bits = widest = 0
-    for row, denominator in terms:
-        denominator_bits += denominator.bit_length()
-        for value in row:
-            width = max(1, value.bit_length())
-            numerator_bits += width
-            widest = max(widest, width)
-    count = len(terms)
-    growth = max(1, count.bit_length())+1
-    volume_bits = max(1, volume.numerator.bit_length())+volume.denominator.bit_length()
-    # The extra denominator product covers unreduced multiplication temporaries;
-    # final comparisons also multiply by a volume numerator or denominator.
-    product_bits = widest+2*denominator_bits+growth+volume_bits+8
-    bits = numerator_bits+denominator_bits+volume_bits+product_bits
-    generation_bits = numerator_bits+13*denominator_bits+12*count*growth
-    slots = 4*(13*count+2)+32
-    native_bytes = (1024+512*(count+1)+(4*generation_bits+volume_bits+7)//8
-                    +slots*(OBJECT_BYTES+8*(RECYCLED_LIMBS+2)))
-    return bits, 13*count+2, native_bytes
-
-
-def _mesh_closure_fails(terms, volume, budget):
-    """Complete admitted twin of exterior_mesh._closure_fails; only bool leaves.
-
-    Python face-distance checks have already run. Both admissions precede all
-    mpz conversion; a native refusal propagates, never selecting another route.
-    The native working set is temporary; an escaping failure retains its charge.
-    """
-    from atlas_shared.execution.budgets import _preserve_workspace
-
-    bits, count, native_bytes = _mesh_closure_allowance(terms, volume)
-    with ExitStack() as admitted:
-        admitted.enter_context(_work(bits, count, budget))
-        admitted.enter_context(budget.reserve(native_bytes, category='exact-native-mesh-closure'))
-        merged = a = b = da = db = shared = wa = wb = None
-        try:
-            native = [([mpz(value) for value in row], mpz(denominator)) for row, denominator in terms]
-            native.sort(key=lambda term: term[1])
-            while len(native) > 1:
-                merged = []
-                for at in range(0, len(native)-1, 2):
-                    (a, da), (b, db) = native[at], native[at+1]
-                    shared = _gcd(da, db)
-                    wa, wb = db//shared, da//shared
-                    merged.append(([a[k]*wa+b[k]*wb for k in range(12)], da*wa))
-                native = merged+native[2*len(merged):]
-            totals, scale = native[0] if native else ([0]*12, 1)
-            failed = bool(any(totals[:3]) or any(
-                totals[3+3*i+j]*volume.denominator != (volume.numerator*scale if i == j else 0)
-                for i in range(3) for j in range(3)))
-            del native, merged, a, b, da, db, shared, wa, wb, totals, scale
-            return failed
-        except BaseException as error:
-            # This local also owns the leases when only the traceback survives,
-            # including native arguments retained by an instrumented callback.
-            _failure_owner = _preserve_workspace(error, admitted)
-            raise
 
 
 def _mimetic_moment_allowance(vectors, centres, indexes, volume):
