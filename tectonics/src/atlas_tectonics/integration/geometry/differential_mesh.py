@@ -563,7 +563,7 @@ def _support_cells(support, *, endpoint, integration_width, max_leaves, budget, 
             if measure is None:
                 measure = AE.measure_endpoint(volumes, endpoints, logical, endpoint=endpoint,
                     max_width_m3=integration_width, max_leaves=max_leaves,
-                    positive_witness=True,
+                    positive_witness=True, _end_shell=endpoint == 'end',
                     _funded=(None if endpoints is None else endpoints.claim), _checkpoint=_checkpoint).record()
                 if measures is not None:
                     measures[cache_key] = measure
@@ -796,7 +796,7 @@ def _witness_grid(supports, lines, *, endpoint, integration_width, max_leaves,
                 if measure is None:
                     measure = AE.measure_endpoint(volumes, endpoints, logical, endpoint=endpoint,
                         max_width_m3=integration_width, max_leaves=max_leaves,
-                        positive_witness=True,
+                        positive_witness=True, _end_shell=endpoint == 'end',
                         _funded=(None if endpoints is None else endpoints.claim), _checkpoint=_checkpoint).record()
                     arena._retain(4096+2*_width(measure), category='thermal-certified-volume-cache')
                     measures[key] = measure
@@ -942,7 +942,7 @@ def _passing(supports, endpoints):
 
 @contextmanager
 def _endpoint_pass(supports, *, endpoint, booked, local_width, max_leaves, budget, parallel, measures=None):
-    """Scope optional endpoint workers strictly to one active CVB pass."""
+    """Scope optional endpoint workers strictly to one active CVB pass. An end pass has none: the shell stop leaves too little work."""
     if parallel is None:
         yield None
         return
@@ -1099,7 +1099,8 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
                     category='thermal-certified-volume-cache'))
             if end_geometry_provider is None:
                 with _endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
-                                    max_leaves=max_leaves, budget=budget, parallel=parallel,
+                                    max_leaves=max_leaves, budget=budget,
+                                    parallel=None if endpoint == 'end' else parallel,
                                     measures=measures) as endpoints, _passing(supports, endpoints) as passing:
                     shared, measures, refinements = _witness_grid(passing, lines, endpoint=endpoint,
                         integration_width=local_width, max_leaves=max_leaves,
@@ -1134,7 +1135,7 @@ def _build_differential_mesh(funding, bounds, supports, *, endpoint,
         unbooked = []
         support_cells = _support_cells if end_geometry_provider is None else (lambda support, **options: _Q297_AUTHORITY.support_cells(end_geometry_provider, support, **options))
         with (_endpoint_pass(supports, endpoint=endpoint, booked=booked, local_width=local_width,
-                             max_leaves=max_leaves, budget=budget, parallel=parallel)
+                             max_leaves=max_leaves, budget=budget, parallel=None if endpoint == 'end' else parallel)
               if end_geometry_provider is None and measures is None else nullcontext(None)) as endpoints, \
                 (_passing(supports, endpoints) if end_geometry_provider is None else nullcontext(supports)) as passing:
             extra = (dict(pose_memo=pose_memo, endpoints=endpoints, _checkpoint=_endpoint_checkpoints)

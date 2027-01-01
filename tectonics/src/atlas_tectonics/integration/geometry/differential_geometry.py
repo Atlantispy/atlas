@@ -7660,9 +7660,35 @@ def _require_component_id(component, logical_cell_id):
         raise V.VolumeError('unknown physical support component')
 
 
+def _component_shell_range(layer, cell, literals, constraints, time, level, arena):
+    """Exact shell volume of the polyhedra just inside and just outside the posed planes."""
+    from atlas_shared.execution.budgets import _preserve_workspace
+    from .shell_volume import shell_volume
+    K, scale, box, poly, found = B._resident(), [], None, None, []
+    posed = {name: _component_point_pose(name, constraints[name], time, level, arena) for name, _ in literals}
+    with B._ChildArena(arena) as scratch:
+        try:
+            box = K._owned_box(cell, scratch)
+            # Without a pose error both polyhedra are the same one.
+            for inner in ((True, False) if any(error for _, error, _ in posed.values()) else (True,)):
+                poly = box
+                for literal in literals:
+                    poly = K._clip(poly, K._plane(_literal_plane(literal, posed, cell, inner, scale)), scratch)
+                    if not poly:
+                        break
+                found.append(shell_volume(poly, layer.bottom_radius_m, layer.top_radius_m, 96, scratch) if poly else (Q(0), Q(0)))
+            arena.keep((found[0][0], found[-1][1]), 2)
+            return found[0][0], found[-1][1]
+        except BaseException as error:      # its frames may still hold a polyhedron: keep that paid for
+            _failure_owner = _preserve_workspace(error, scratch.stack)
+            raise
+        finally:
+            box = poly = found = None
+
+
 def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
         endpoint, max_width_m3, max_leaves, positive_witness, budget, relative_error, _funded=None, _checkpoint=None, _component_index=None,
-        _geometry=None, _shared_geometry=None, _shared_cache=None):
+        _geometry=None, _shared_geometry=None, _shared_cache=None, _end_shell=False):
     if _component_index is None:
         candidate_id = None
         component = next((c for c in record['components']
@@ -7696,6 +7722,8 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
         from atlas_tectonics.integration.geometry.component_volume_parallel import request_for
         request = request_for(support, logical_cell_id, endpoint,
                               record[endpoint+'_time_s'], width, max_leaves)
+        if _end_shell:
+            request['end_shell'] = True
         resumed = _checkpoint.before(support, request, budget)
         if resumed is not None:
             return resumed
@@ -7727,6 +7755,7 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
         fine = min(W._quantum(pair[1], 1 << 50),
                    W._quantum(relative_error*pair[1], max_leaves))
         return _volume_outward(pair, min(quantum, fine))
+    _end_shell = _end_shell and positive_witness and relative_error is None and not loose_witness
     layer_squares = [None, None]
     def measure_leaf(current_cell, level, arena, detail=None, mask=0, shrink=True):
         tight = [None] if shrink else None
@@ -7844,6 +7873,14 @@ def _component_volume_bounds_decoded(support, logical_cell_id, record, arena, *,
             if not serial:
                 storage.push(queue, (low-high, 0, root or cell, 0, low, high, mask))
                 root = None
+            # No waiting box can hold a larger inner polyhedron: the point is final, so the shell gives the volume.
+            if _end_shell and witness and not any(item[5] > witness for item in queue):
+                _end_shell = False
+                a, b = _component_shell_range(layer, cell, component['constraints'], record['constraints'], time, offset, arena)
+                a, b = outward((max(low, a), min(high, b)))
+                if b-a <= width:
+                    low, high = a, b
+                    break
             if leaves == 16 and positive_witness and relative_error is None and not witness and not low and high:
                 try:
                     proved = (_wp20_corotating_zero(component['constraints'], record['constraints'], arena) is not None or

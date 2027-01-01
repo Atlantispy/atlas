@@ -96,18 +96,20 @@ class ComponentVolumeQueries:
         return False
 
     def measure(self, logical_cell_id, *, endpoint, max_width_m3, max_leaves,
-                positive_witness=False, relative_error=None, _funded=None, _checkpoint=None, _component_index=None):
+                positive_witness=False, relative_error=None, _funded=None, _checkpoint=None, _component_index=None,
+                _end_shell=False):
         try:
             return self._measure(logical_cell_id, endpoint=endpoint,
                 max_width_m3=max_width_m3, max_leaves=max_leaves,
-                positive_witness=positive_witness, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint, _component_index=_component_index)
+                positive_witness=positive_witness, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint, _component_index=_component_index,
+                _end_shell=_end_shell)
         except BaseException:
             self._failed = True
             self._geometry = self._shared_geometry = None
             raise
 
     def _measure(self, logical_cell_id, *, endpoint, max_width_m3, max_leaves,
-                 positive_witness, relative_error, _funded, _checkpoint, _component_index):
+                 positive_witness, relative_error, _funded, _checkpoint, _component_index, _end_shell):
         support, budget = cast(D.DifferentialSupport, self._support), self._budget
         with _QueryArena(budget) as arena:
             if self._owner is None:
@@ -149,7 +151,7 @@ class ComponentVolumeQueries:
                     max_leaves=max_leaves, positive_witness=positive_witness,
                     budget=budget, relative_error=relative_error, _funded=_funded, _checkpoint=_checkpoint,
                     _component_index=_component_index, _geometry=self._geometry,
-                    _shared_geometry=self._shared_geometry, _shared_cache=cache)
+                    _shared_geometry=self._shared_geometry, _shared_cache=cache, _end_shell=_end_shell)
             except D.MemoryLimitError:
                 if cache is None or cache.reserved_bytes == 0:
                     raise
@@ -166,4 +168,4 @@ class ComponentVolumeQueries:
                 max_leaves=max_leaves, positive_witness=positive_witness,
                 budget=budget, relative_error=relative_error, _funded=None, _checkpoint=None,
                 _component_index=_component_index, _geometry=self._geometry,
-                _shared_geometry=self._shared_geometry, _shared_cache=None)
+                _shared_geometry=self._shared_geometry, _shared_cache=None, _end_shell=_end_shell)

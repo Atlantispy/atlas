@@ -235,6 +235,15 @@ A missed point leaves the component undecided. The existing subdivision
 and stopping rules resolve outstanding width or witness requirements.
 The package version separates measurement cache entries across methods.
 
+The end thermal mesh can bound a component's volume with the same shell formula
+once its witness point is settled. Where the pose rounds, Atlas measures one
+solid just inside the planes and one just outside. It intersects their volume
+bounds with the range found so far and rounds outwards. If the range is too
+wide, subdivision continues. Either endpoint can differ from where subdivision
+alone would have stopped. The point stays fixed, but the stored
+`positive_witness_m3` can differ if subdivision alone missed the width limit
+and the two routes therefore shorten the witness differently.
+
 Both initial and moving partitions process boxes in grid order. On ordered
 axes the squared distance to the origin separates into three terms in the
 common orthonormal frame. The walk adds the exact minima and maxima for
@@ -2499,7 +2508,7 @@ the checks have cost at least as much time as the zero walls they removed and
 the full walls they found are worth. Using a stored zero proof later returns
 time to its class, so a stopped class can start being screened again.
 
-In automatic end-only passes, kept workers use a 4-second batch target
+In automatic end-only passes, which only the first-interval qualification provider still opens, kept workers use a 4-second batch target
 and an 8-second minimum projected workload in place of the standard
 20 and 120 seconds. Each nonstandard setting is honoured independently.
 The target applies to time spent measuring volumes. A worker finishes the query in progress
@@ -2529,11 +2538,10 @@ When every support holds one job, the parent can drain its lookahead before any
 timing evidence exists. `AutomaticEndpoints` then probes the schedule again as soon
 as a new endpoint class is timed (`Schedule.wake` clears the backoff), and again
 each time a deferred first open's retry falls due, so the first worker batch opens
-instead of the whole pass running serially. The fresh-interval driver and the
-prepared driver's ordinary continuation build the thermal end mesh inside the
-geometry observer's unmonitored scope, so the scheduler can launch endpoint workers
-when admission allows; while that observer's monitoring tool is registered, the
-instrumentation gate keeps the pass serial.
+instead of the whole pass running serially. The thermal end mesh measures its
+volumes in the parent process. Support cells can still use workers, as can the
+combined start and end volume pass when admission allows. While the geometry
+observer's monitoring tool is registered, the instrumentation gate keeps a pass serial.
 
 ### Retain only plain support headers on the compact route
 

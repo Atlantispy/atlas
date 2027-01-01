@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev839 - 2027-01-01
+
+- The end thermal mesh can bound component volumes from the spherical shell once the witness point is settled. It measures volumes in the parent process and continues subdividing if the range is too wide.
+- A save interrupted during this mesh build remeasures volumes saved without the new marker, while only diagnostic runs can reuse a finished mesh with its earlier ranges and identity.
+
 ## 0.1.0.dev838 - 2027-01-01
 
 ### Documentation
