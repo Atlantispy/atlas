@@ -163,9 +163,8 @@ class RegionalExecution3DTests(_RegionalExecutionAssertions, unittest.TestCase):
                     scaled = result.array('velocity_m_s')/amplitude
                     self.assertLess(np.max(np.abs(scaled-oracle))/np.max(np.abs(oracle)), 1e-9)
 
-    def test_closed_box_net_inflow_is_refused_at_every_scale(self):
-        # A 5% net inflow into a closed incompressible box was accepted with unit
-        # scales because the flux tolerance was floored at max(1, |d|).
+    def test_closed_box_balanced_through_flow_passes_at_every_scale(self):
+        # Balanced through-flow in a closed incompressible box passes all gates at unit and physical scales.
         length, speed = 1e5, 1e-9
         for scales in (RegionalMechanicsScales(1., 1.), RegionalMechanicsScales(length, speed)):
             for method in ('direct', 'gmres'):

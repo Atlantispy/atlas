@@ -644,7 +644,9 @@ class PreparedRegionalForcing:
         """Checked adapter to fixed-grid regional transport; no boundary zeroing.
 
         Interior two-sided discontinuities cannot be a single solver flux without
-        a separate interface law. Endpoint one-sided selection is supported only
+        a separate interface law. On spheres an interior crossing requires identical
+        relative rotation vectors even if projected rates round to the same value.
+        Endpoint one-sided selection is supported only
         when that region covers the adjacent full cell. Otherwise refine/crop or
         supply a supported interface model in later work, not an ignore flag.
         """
@@ -654,6 +656,8 @@ class PreparedRegionalForcing:
         if not all(c['admissible'] for c in checks):
             raise MotionReductionError('; '.join(c['plate_id']+': '+c['reason'] for c in checks if not c['admissible']))
         with self._query(cancel), self.budget.reserve(256*(grid.cells+1)+16384, category='regional-forcing-faces'):
+            with self.budget.reserve(256*len(self.definition.motions) + 8192, category='regional-forcing-faces'):
+                self._check_interior_discontinuities(grid, cancel)
             offsets = np.linspace(grid.origin_m, grid.origin_m+grid.length_m, grid.cells+1)
             samples = self.project(offsets, frame_id=frame_id, epoch_id=epoch_id, time_s=start_time_s,
                                    selections=selections, backend=backend, cancel=cancel)
@@ -683,6 +687,47 @@ class PreparedRegionalForcing:
                                ('_descriptor', _json(desc)), ('forcing_id', _array_digest(arrays, desc))):
                 object.__setattr__(out, key, value)
             return out
+
+    def _check_interior_discontinuities(self, grid, cancel):
+        # Distinct relative Euler vectors can have the same rounded axial projection.
+        # Treat any such interior crossing conservatively, even for admissible directions.
+        basis = np.frombuffer(self._basis, dtype='f8').reshape(3, 3)
+        coeff = np.frombuffer(self._coefficients, dtype='f8').reshape(-1, 6)
+        rates = {}
+        for index, (m, c) in enumerate(zip(self.definition.motions, coeff, strict=True)):
+            if index % 256 == 0:
+                _check_cancel(cancel)
+            rates[m.plate_id] = tuple(c[3:].tolist()) if self._spherical else _dot(c[:3], basis[0])
+        topology = self.definition.topology
+        is_atlas = type(topology) is SphericalAtlas
+        sides = topology.side_patches if is_atlas else topology.side_regions
+        owners = topology.patches if is_atlas else topology.regions
+        edge_vertices = topology.edge_vertices
+        vertices = topology.vertex_directions if is_atlas else topology.vertex_xy
+        start_m, end_m = grid.origin_m, grid.origin_m + grid.length_m
+        radius = self.section.sphere.radius_m if self._spherical else None
+        angle = self.section.length_m / radius if is_atlas else None
+        crop = None
+        if not is_atlas:
+            p, _ = self._geometry(np.array((start_m, end_m)))
+            xy = topology.domain.chart._project(p / radius) if self._spherical else p[:, :2]
+            crop = LineString(xy)
+        for index, (left, right) in enumerate(sides):
+            if index % 256 == 0:
+                _check_cancel(cancel)
+            if left < 0 or right < 0 or rates[owners[left].plate_id] == rates[owners[right].plate_id]:
+                continue
+            if is_atlas:
+                a, b = vertices[edge_vertices[index]]
+                for lo, hi in _arc_seam_intervals(a, b, basis, angle):
+                    if hi * radius > start_m and lo * radius < end_m:
+                        raise MotionReductionError(
+                            'interior plate discontinuity needs an explicit supported interface law, even between grid faces')
+            else:
+                edge = LineString(vertices[edge_vertices[index]])
+                if shapely.relate(crop, edge)[:2] != 'FF':
+                    raise MotionReductionError(
+                        'interior plate discontinuity needs an explicit supported interface law, even between grid faces')
 
     def _check_endpoint_side(self, grid, face, region_id):
         topology = self.definition.topology

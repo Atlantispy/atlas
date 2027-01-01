@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev833 - 2027-01-01
+
+- A diagnostic interval 1 can continue after a seed miss if it finishes from scratch with the expected seal, no errors and no outstanding reservations. Production seed requirements stay unchanged.
+- Transport and timestep advice now refuse flow through closed walls and open inflow without exterior data. Moving walls use relative velocity. An explicitly empty composition remains valid.
+- Regional forcing now checks for interior plate discontinuities between grid faces, including when loading saved forcing. On a sphere, distinct relative rotation vectors at an interior crossing cause refusal even if their projected rates round to the same value. Older snapshots with such crossings may therefore fail to load.
+
 ## 0.1.0.dev832 - 2027-01-01
 
 - Contact wall bounds stream corner-ring slopes by radial element on the Birth clock, including the first clock of interval 2. Three-dimensional corners compute slopes on demand, trading repeated calculations for fewer large arrays held at once.

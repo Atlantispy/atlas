@@ -81,7 +81,11 @@ def _validate_definition(grid, left, right, scheme, backend):
 
 def _boundaries(u, left, right):
     values = []
-    for _face, boundary, _inward in ((u[0], left, u[0]>0), (u[-1], right, u[-1]<0)):
+    for face, boundary, inward in ((u[0], left, u[0] > 0), (u[-1], right, u[-1] < 0)):
+        if boundary.mode == "closed" and face != 0:
+            raise TectonicsError("closed boundary requires zero supplied face velocity")
+        if inward and boundary.exterior_thickness_m is None:
+            raise TectonicsError("incoming flow requires explicit exterior thickness")
         # This zero is a never-consumed placeholder for an outflow-only boundary,
         # not an inferred zero-thickness inflow. Reversal is validated afresh.
         values.append(0.0 if boundary.exterior_thickness_m is None else boundary.exterior_thickness_m)

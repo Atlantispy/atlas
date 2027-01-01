@@ -699,14 +699,24 @@ unreadable receipt, a failed copy) is also a miss: any measurement store and
 its journal files already at the copy target are first renamed together under
 a dated `.aside-` name (never deleted; if one rename fails, all are put back
 and the run refuses), the partial copy is removed, and run B starts unseeded
-and measures everything. Its record has status `MISS_UNSEEDED` and still names
-run A's receipt, verdict and adoption, so interval 2's gate checks the same
-anchors as for a seeded run; it refuses a miss without them, outside a
-diagnostic tree, or when interval 1 ended with errors. A cancel or guard abort
-still stops, and outside a diagnostic tree every seed failure is still refused
-before admission. The [seed-miss tests](../../tests/integration/test_seed_miss_r1.py)
-check the move-aside, the miss record, the refusals and the gate; no run has
-exercised a seed miss.
+and measures everything. `MISS_UNSEEDED` records the requested receipt pin and
+root verdict and adoption digests, or `anchor_missing` if capture fails.
+For a requested seed, the chain accepts this miss only on a diagnostic
+interval 1 with the expected seal, no errors and zero final reservations.
+A disagreement between reuse counts and bytes still stops the chain.
+
+Interval 2 binds the pinned producer receipt to interval 1's runner and seal.
+It requires `production_acceptance` to be false. A diagnostic tree can use
+an earlier profile. The gate checks final reservations and, unless interval 1
+was adopted by review, status and errors. Diagnostic runs configured to
+record prior failures can record these failures and continue. The gate
+does not inspect `reused_initial_cache` or reject `anchor_missing`.
+
+Cancellation or a guard abort still stops the run. Outside a diagnostic
+tree any seed failure stops the run before admission. The
+[seed-miss tests](../../tests/integration/test_seed_miss_r1.py) cover moving
+files aside, recording the miss, refusals and the gate. No interval run
+has exercised a seed miss.
 
 The runtime cleanup after dev44 moves repeated work within those existing
 checks. Moving-face geometry reuses data already decoded or assembled

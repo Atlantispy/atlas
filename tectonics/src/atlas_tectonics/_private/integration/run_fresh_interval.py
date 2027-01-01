@@ -114,7 +114,7 @@ REVIEW_ADOPTION = ('never automatic: the reader PASS on this file, a written dia
 # stored workflow by ID using that admission. The independent reader always admits with a fresh
 # store and refuses any seed. Outside a diagnostic tree every seed refusal stops before the
 # admission. In a diagnostic tree it is a miss: run B starts unseeded and measures everything
-# (MISS_UNSEEDED, still anchored to run A's verdict and adoption), and files already at the copy
+# (MISS_UNSEEDED, with run A's anchors when readable), and files already at the copy
 # target are moved aside under a dated name, never deleted (REUSE-MISS-SEED-ROUTE-PLAN-r1, S-1).
 MEASUREMENT_STORE = 'initial-measurements.sqlite'
 MEASUREMENT_RECORD = 'initial-measurements.json'
@@ -538,18 +538,18 @@ def _errors_text(errors):
 
 
 def root_anchor(chain, interval_one, recorded=None):
-    """Interval 2's gate: verdict(0) and adopted(0) as interval 1's seeded runner hashed them.
+    """Bind interval 1's producer receipt to the adopted lineage for interval 2.
 
-    adopted(1) (explicitly pinned) -> verdict(1).producer_receipt_sha256 -> interval 1's run.json,
-    which must bind interval 1's runner and sealed records and be an ordinary completed producer
-    (seed FULL_REUSE or MISSES_MEASURED, counts agreeing) or an approved review producer (seed
-    still COPIED_BEFORE_ADMISSION), or in a diagnostic tree a seed miss (MISS_UNSEEDED: interval 1 measured
-    everything, status and errors still tested). Its seed capture names run A's receipt and both root files'
-    canonical SHA-256s. Without that capture (an unseeded interval 1) interval 2 refuses: today's
-    root files are no anchor for themselves. The receipt is read again by every interval-2 gate,
-    the reader's and finalise's included, so it must outlive interval 2's adoption.
-    In a diagnostic tree the pinned receipt can name an earlier profile.
+    The verdict pins run.json, which must identify the interval, runner and seal,
+    name the expected profile (an earlier profile is allowed on a diagnostic tree)
+    and carry production_acceptance=False. Every gate needs the receipt through adoption.
+    Check for zero reservations and, unless adopted by review, sealed status and no errors.
+    Diagnostic recording can retain these prior failures without rejecting the receipt.
+    The interval 1 chain driver handles seed outcomes. This gate does not inspect
+    reused_initial_cache or require seed anchors.
+    The reader and finalisation steps also use this binding.
     """
+
     from atlas_tectonics._private.integration.geometry.overlap_reader import read_json
 
     first = chain[1]
@@ -600,9 +600,9 @@ def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval
     interval passed the same gate when it was the parent, so only the root's runner record is read again, however long
     the run is. The lineage record links the root and N-1; runner(N-1) holds the root's link, and a record from before
     dev718 every link between them too.
-    verdict(0) and adopted(0) have no file pin in runner(1), which predates item 21. At N = 2 the root's records are
-    read as well and root_anchor authenticates both against interval 1's seeded receipt (``interval_one``, from
-    interval_one_route). Returns the lineage record and its parents.
+    At N = 2, the adoption pin identifies interval 1. The root records are read separately.
+    root_anchor binds the interval 1 receipt to its own runner and seal. It does not check
+    root records against seed data. Return the lineage record and its parents.
     """
     directory = Path(store_directory)
     parent = _adopted_link(directory, interval-1, RUN._sha(parent_adopted_sha256))
@@ -829,7 +829,7 @@ def _root_capture(store_directory, root_runner, _promoted=None):
 
 
 def _anchor(receipt_path, receipt_sha256, verdict, adopted):
-    """What interval 2's gate compares with run A's records (root_anchor), seeded or missed."""
+    """Record the requested receipt pin and the root verdict and adoption digests for provenance."""
     return {'receipt': {'path': str(receipt_path), 'sha256': receipt_sha256},
             'verdict_sha256': sha256(canonical(verdict)).hexdigest(),
             'adopted_sha256': sha256(canonical(adopted)).hexdigest()}
@@ -867,7 +867,7 @@ def _seed_failure(seed, error, diagnostic, target, *, receipt_path, store_direct
     try:
         _, verdict, adopted = _root_capture(store_directory, root_runner, _promoted)
         record.update(_anchor(receipt_path, RUN._sha(seed['receipt_sha256']), verdict, adopted))
-    except Exception as anchor_error:  # noqa: BLE001 - recorded; interval 2 then refuses for run A's records
+    except Exception as anchor_error:  # noqa: BLE001 - record missing anchors on the receipt
         if isinstance(anchor_error, CancelledError):
             raise
         record['anchor_missing'] = _error(anchor_error)

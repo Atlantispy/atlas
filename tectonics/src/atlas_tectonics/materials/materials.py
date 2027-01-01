@@ -245,10 +245,26 @@ def _definition(state,left,right,scheme,backend):
     _backend(backend)
 
 
-def _exterior(state,u,boundary,is_left):
-    ids=tuple(c.cohort_id for c in state.cohorts)
-    vals=dict(boundary.exterior or ())
-    return np.array([vals.get(k,0.0) for k in ids],dtype=np.float64)
+def _validate_boundary_face(face, boundary, is_left, *, closed_msg, inflow_msg):
+    face = float(face)
+    inward = face > 0.0 if is_left else face < 0.0
+    if boundary.mode == 'closed' and face != 0.0:
+        raise TectonicsError(closed_msg)
+    if inward and boundary.exterior is None:
+        raise TectonicsError(inflow_msg)
+
+
+def _cohort_exterior(state, boundary):
+    ids = tuple(c.cohort_id for c in state.cohorts)
+    vals = dict(boundary.exterior or ())
+    return np.array([vals.get(k, 0.0) for k in ids], dtype=np.float64)
+
+
+def _exterior(state, u, boundary, is_left):
+    _validate_boundary_face(u[0] if is_left else u[-1], boundary, is_left,
+                            closed_msg='closed boundary requires zero velocity',
+                            inflow_msg='inflow requires explicit cohort composition')
+    return _cohort_exterior(state, boundary)
 
 
 def _state_work_bytes(cohorts,cells):
@@ -642,9 +658,16 @@ def validate_material_result(result, parent, duration_s):
     return result
 
 
+def _transport_boundary(state, boundary):
+    if boundary.mode == 'closed':
+        return TransportBoundary('closed')
+    thickness = None if boundary.exterior is None else math.fsum(_cohort_exterior(state, boundary))
+    return TransportBoundary('open', thickness, boundary.reservoir_id)
+
+
 def material_timestep_limit(state, face_velocity_m_s, *, left, right,
                             scheme='muscl', backend='numba', budget=None):
-    """The existing velocity-based adviser after validating material inflow.
+    """Delegate velocity shape and inflow validation to the regional adviser.
 
     Advises a duration only; never shortens an interval, changes the scheme or
     invents incoming composition. All cohorts share this common face velocity.
@@ -654,10 +677,9 @@ def material_timestep_limit(state, face_velocity_m_s, *, left, right,
     n=state.grid.cells
     with select_budget(budget).reserve(16*(n+1)+16*len(state.cohorts)+8192,category='material-limit'):
         u=snapshot(face_velocity_m_s,'face velocity')
-        a,b=_exterior(state,u,left,True),_exterior(state,u,right,False)
         try:
-            lb=TransportBoundary('closed') if left.mode=='closed' else TransportBoundary('open',math.fsum(a),left.reservoir_id)
-            rb=TransportBoundary('closed') if right.mode=='closed' else TransportBoundary('open',math.fsum(b),right.reservoir_id)
+            lb = _transport_boundary(state, left)
+            rb = _transport_boundary(state, right)
             return transport_timestep_limit(u,state.grid,left=lb,right=rb,scheme=scheme,backend=backend,budget=budget)
         except (OverflowError,ValueError) as exc:
             if isinstance(exc,MemoryLimitError):raise

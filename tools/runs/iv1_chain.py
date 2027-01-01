@@ -426,7 +426,7 @@ LIMITS_PROBE = (SELECTED_FIRST + 'import json\nfrom atlas_tectonics._private.int
 OWNED = ('adopted-', 'reader-verdict-')  # leftovers of these names are never moved: a person decides
 SAVE_TRIES, SAVE_WAIT_SECONDS = 150, .2     # 30 s: any open handle on the journal refuses the replace (WinError 5)
 REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
-SEED_REUSED = ('FULL_REUSE', 'MISSES_MEASURED')          # run_fresh_interval.py:505
+SEED_REUSED, SEED_MISS = ('FULL_REUSE', 'MISSES_MEASURED'), 'MISS_UNSEEDED'  # run_fresh_interval.py:483-484
 SEALED = {'root': 'SEALED_ROOT_AWAITING_READER', 'interval': 'SEALED_INTERVAL_AWAITING_READER'}
 REOPENED = {'root': 'PASS_ROOT_REOPENED_PENDING_FINALISE', 'interval': 'PASS_INTERVAL_REOPENED_PENDING_FINALISE'}
 READER_PASS = {'root': 'PASS_ROOT_INDEPENDENT_REOPEN', 'interval': 'PASS_INTERVAL_INDEPENDENT_REOPEN'}
@@ -1964,17 +1964,21 @@ def check_pool(receipt, bound):
             'route_counts': routes, 'largest_call_all_workers_computed': largest_all}
 
 
-def check_receipt(path, status, *, pin, prior, seeded=False):
+def check_receipt(path, status, *, pin, prior, seeded=False, diagnostic=False):
     """prior(ok, what): place 2, the status tests (decision 285); production_acceptance stays a refusal."""
     receipt, digest = read_json(path, pin=pin)
-    prior(receipt.get('status') == status, f'{path} status {receipt.get("status")} is not {status}')
-    prior(receipt.get('errors') == [] and receipt.get('final_reserved_bytes') == 0,
-          f'{path} records errors or retained reservations')
+    status_ok = receipt.get('status') == status
+    clean_ok = receipt.get('errors') == [] and receipt.get('final_reserved_bytes') == 0
+    prior(status_ok, f'{path} status {receipt.get("status")} is not {status}')
+    prior(clean_ok, f'{path} records errors or retained reservations')
     require(receipt.get('production_acceptance') is False, f'{path} production_acceptance is not False')
     if seeded:
         reused = receipt.get('reused_initial_cache')
-        require(type(reused) is dict and reused.get('status') in SEED_REUSED and
-                reused.get('counts_agree_with_bytes') is True, 'run B did not reuse run A measurements cleanly')
+        reused_ok = (type(reused) is dict and reused.get('status') in SEED_REUSED and
+                     reused.get('counts_agree_with_bytes') is True)
+        miss_ok = (diagnostic and type(reused) is dict and reused.get('status') == SEED_MISS and
+                   status_ok and clean_ok)
+        require(reused_ok or miss_ok, 'run B did not reuse run A measurements cleanly')
     return receipt, digest
 
 
@@ -3879,8 +3883,10 @@ class Chain:
         require(not (self.config['capture'] and pkg_mode == 'interval'),    # CAP: before any acceptance (C-3: not reusable)
                 'capture: step 5 passed under pins issued for another identity')
         step = entry['step']
-        receipt, producer_sha = check_receipt(receipt_path, SEALED[pkg_mode], pin=entry['outputs'][str(receipt_path)],
-                                              prior=lambda ok, what: self.prior(ok, step, what), seeded=seed is not None)
+        receipt, producer_sha = check_receipt(
+            receipt_path, SEALED[pkg_mode], pin=entry['outputs'][str(receipt_path)],
+            prior=lambda ok, what: self.prior(ok, step, what), seeded=seed is not None,
+            diagnostic=diagnostic_profile(self.profile))
         entry['status'] = receipt['status']
         check_heat_record(receipt, pkg_mode)
         if pkg_mode == 'interval':

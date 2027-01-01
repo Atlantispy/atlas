@@ -976,7 +976,7 @@ def cached_material_transport(state, face_velocity_m_s, duration_s, *, left, rig
     may change reuse behaviour only, never downgrade the selected accuracy scheme.
     """
     from atlas_tectonics.materials.materials import (advect_materials, _definition,
-        _end_time, _exterior, _hash_array, pack_material_result, unpack_material_result)
+        _end_time, _hash_array, pack_material_result, unpack_material_result)
     from atlas_tectonics._validation import scalar
     _definition(state,left,right,scheme,backend)
     dt=scalar(duration_s,'duration',nonnegative=True);_end_time(state,dt)
@@ -994,7 +994,6 @@ def cached_material_transport(state, face_velocity_m_s, duration_s, *, left, rig
     resource=select_budget(budget)
     with resource.reserve(16*(n+1),category='material-cache-input'):
         u,ud=_capture(face_velocity_m_s,'face velocities')
-        _exterior(state,u,left,True);_exterior(state,u,right,False)
         record=_invocation_record('material-transport-packed-v1',{'velocity':u},
             {'state_id':state.state_id,'state':state.descriptor(),'duration_s':dt,
              'left':asdict(left),'right':asdict(right),'scheme':scheme,

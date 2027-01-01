@@ -17,7 +17,8 @@ from atlas_tectonics.integration.resources import check_event
 from atlas_tectonics.planet.mesh import ColumnGrid1D
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.materials.materials import (MaterialState, MaterialTransportResult,
-    _json, _immutable_bytes, _hash_array, _account, _backend, _end_time)
+    _json, _immutable_bytes, _hash_array, _account, _backend, _end_time,
+    _validate_boundary_face, _cohort_exterior)
 
 
 # Existing local-field verification tolerance in cases/w02_completion.json.
@@ -294,9 +295,15 @@ def _ale_reference(h,x,y,a,dt,el,er,linear):
     return out,mean,maximum
 
 
-def _boundary_values(state, boundary):
-    ids=tuple(c.cohort_id for c in state.cohorts);values=dict(boundary.exterior or ())
-    return np.array([values.get(k,0.) for k in ids])
+def _validate_ale_boundary(relative, boundary, left):
+    _validate_boundary_face(relative[0] if left else relative[-1], boundary, left,
+                            closed_msg='closed moving boundary requires u-w=0, not u=0',
+                            inflow_msg='relative inflow requires explicit external composition')
+
+
+def _boundary_values(state, relative, boundary, left):
+    _validate_ale_boundary(relative, boundary, left)
+    return _cohort_exterior(state, boundary)
 
 
 def advect_ale(state, face_velocity_m_s, mesh_velocity_m_s, duration_s, *,left,right,
@@ -324,7 +331,8 @@ def advect_ale(state, face_velocity_m_s, mesh_velocity_m_s, duration_s, *,left,r
         except FloatingPointError as exc:
             raise TectonicsError('physical/mesh motion exceeds numerical range') from exc
         target=_ale_geometry(state.grid,w,dt,budget=budget)
-        el=_boundary_values(state,left);er=_boundary_values(state,right)
+        el = _boundary_values(state, relative, left, True)
+        er = _boundary_values(state, relative, right, False)
         try:
             if backend=='numba':
                 from atlas_tectonics.planet._mesh_native import advance_ale
@@ -360,6 +368,8 @@ def ale_timestep_limit(state,face_velocity_m_s,mesh_velocity_m_s,*,left,right,sc
                 a=u-w
         except FloatingPointError as exc:
             raise TectonicsError('relative motion exceeds numerical range') from exc
+        _validate_ale_boundary(a, left, True)
+        _validate_ale_boundary(a, right, False)
         cap=.5 if scheme=='muscl' else 1.;limit=math.inf
         for i,width in enumerate(state.grid.widths_m):
             rate=float(w[i+1])-float(w[i]);out=max(float(a[i+1]),0.)+max(-float(a[i]),0.)

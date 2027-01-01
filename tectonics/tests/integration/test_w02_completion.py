@@ -230,7 +230,8 @@ class MovingVolumeTests(unittest.TestCase):
         s=state();r=advect_ale(s,np.zeros(17),np.full(17,.1),.1,left=ext(),right=ext())
         close(r.state.thickness_m,s.thickness_m);close(r.accounts[:,6],[-.01,-.005]);close(r.accounts[:,7],[.01,.005])
     def test_closed_is_relative(self):
-        with self.assertRaises(TectonicsError):advect_ale(state(),np.zeros(17),np.ones(17),.001,left=CLOSED,right=CLOSED)
+        with self.assertRaisesRegex(TectonicsError, 'closed moving boundary requires u-w=0'):
+            advect_ale(state(), np.zeros(17), np.ones(17), .125, left=CLOSED, right=CLOSED)
     def test_mesh_crossing_refused(self):
         s=state();w=-2*s.grid.edges_m
         with self.assertRaises(TectonicsError):advect_ale(s,w,w,1,left=CLOSED,right=CLOSED)
