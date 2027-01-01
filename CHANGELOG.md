@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev837 - 2027-01-01
+
+- Updated links in the shared engineering index to point more precisely to definitions and callers.
+- Clarified which questions remain open in the I02 depth-resolution study.
+
 ## 0.1.0.dev836 - 2027-01-01
 
 - Removed a discarded frame copy during initial partition preparation and redundant JSON conversion during pressure worker startup.
