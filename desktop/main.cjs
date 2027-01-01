@@ -57,7 +57,17 @@ else {
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid saved desktop port.');
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
     const cold = port === 0;     // a saved port is at least 1024, so 0 means no port file was found
-    await new Promise((ok, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', ok); });
+    try {
+      await new Promise((ok, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', ok); });
+    } catch (error) {
+      if (cold || (error?.code !== 'EADDRINUSE' && error?.code !== 'EACCES')) throw error;
+      const reason = error.code === 'EADDRINUSE'
+        ? `is already in use by another program.\n\nClose the program using port ${port} and relaunch Atlas to try keeping the same local origin. Otherwise, `
+        : 'could not be opened (access denied; Windows may have reserved this port).\n\nWait for the port reservation to clear and relaunch Atlas, or ';
+      throw new Error(`Saved local port ${port} (from ${portFile}) ${reason}` +
+        `delete ${portFile} and relaunch Atlas to choose a new port ` +
+        '(which changes the local origin and will not load browser-stored drafts from the old port).');
+    }
     port = server.address().port;
     if (cold) await writeFile(portFile, JSON.stringify({ port }), { flag: 'wx' });
     const origin = `http://127.0.0.1:${port}`;

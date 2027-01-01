@@ -2,7 +2,6 @@
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import closing, nullcontext, redirect_stdout
-import ctypes
 from hashlib import sha256
 from io import StringIO
 import json
@@ -213,18 +212,17 @@ class FreshReaderTests(unittest.TestCase):
             def validate(**changes):
                 reader.validate_reopen_receipt(dict(receipt, **changes), guard_receipt={}, guard_control={},
                     profile=_profile(), producer=producer, mode=mode, recorded=[], full_core=True)
-            with patch.object(ctypes, 'windll', NS(kernel32=NS(GetSystemDirectoryW=lambda *_: 1)), create=True):
+            validate()
+            for change in (dict(reader_core='records'), dict(independent_checks=dict(checks, store_unchanged=False)),
+                           dict(status='FAILED', errors=[dict(type='ProofFailure', message='failed')])):
+                with self.assertRaises(reader.ReaderRefused):
+                    validate(**change)
+            del receipt['reader_core']
+            with self.assertRaises(reader.ReaderRefused):
                 validate()
-                for change in (dict(reader_core='records'), dict(independent_checks=dict(checks, store_unchanged=False)),
-                               dict(status='FAILED', errors=[dict(type='ProofFailure', message='failed')])):
-                    with self.assertRaises(reader.ReaderRefused):
-                        validate(**change)
-                del receipt['reader_core']
-                with self.assertRaises(reader.ReaderRefused):
-                    validate()
-                del checks['store_unchanged']
-                with self.assertRaises(reader.ReaderRefused):
-                    validate(reader_core='full')
+            del checks['store_unchanged']
+            with self.assertRaises(reader.ReaderRefused):
+                validate(reader_core='full')
 
     def _read_pending_root(self, record, method=None):
         with tempfile.TemporaryDirectory() as tmp, compact_contracts.proofs(False):
@@ -287,8 +285,7 @@ class FreshReaderTests(unittest.TestCase):
             store.mkdir()
             profile = _profile(store_directory=str(store), output_directory=tmp)
             reader.reader_output(profile.record(), 'root').mkdir()
-            with (patch.object(ctypes, 'windll', NS(kernel32=NS(GetSystemDirectoryW=lambda *_: 1)), create=True),
-                  patch.object(F, 'FreshSources'), patch.object(reader, '_producer_inputs_retry', return_value=producer),
+            with (patch.object(F, 'FreshSources'), patch.object(reader, '_producer_inputs_retry', return_value=producer),
                   patch.object(reader.OR, 'read_json', side_effect=[(record, pin), ({}, pin), ({}, pin)]),
                   redirect_stdout(StringIO()) as output):
                 code = reader.finalise(profile, mode='root', producer_receipt_sha256=pin, full_core=True,
@@ -315,8 +312,7 @@ class FreshReaderTests(unittest.TestCase):
                            independent_checks=dict.fromkeys(reader.RECORDS_CHECKS['interval'], True),
                            retained_scope=dict(before_close=before, after_close=reader.RO.retained_accounting(scope)),
                            final_reserved_bytes=0, pid=1, widths={}, view_digest=pin, accepted_catalog_digest=pin)
-            with (patch.object(ctypes, 'windll', NS(kernel32=NS(GetSystemDirectoryW=lambda *_: 1)), create=True),
-                  patch.object(F, 'FreshSources', return_value=NS(profile=profile)),
+            with (patch.object(F, 'FreshSources', return_value=NS(profile=profile)),
                   patch.object(reader, '_producer_inputs_retry', return_value=producer),
                   patch.object(reader.OR, 'read_json', side_effect=[(receipt, pin), ({}, pin), ({}, pin)]),
                   redirect_stdout(StringIO()) as output):

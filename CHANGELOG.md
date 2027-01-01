@@ -3,6 +3,18 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev825 - 2027-01-01
+
+### Fixed
+
+- Implicit transport reports a failed first solve as a tectonics error. A failed correction
+  still leaves the preceding iterate in place.
+- Reopening a fresh receipt no longer requires an unused Windows system directory lookup.
+- Damaged chunks with valid storage types but out-of-bounds lengths raise a store error before
+  the reader counts a payload read.
+- If the saved desktop port is busy or access is denied, Atlas preserves the port file and
+  explains how to retry and what switching ports means for browser-stored drafts.
+
 ## 0.1.0.dev824 - 2027-01-01
 
 ### Fixed

@@ -974,10 +974,6 @@ def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, pr
              f"reader retained_bytes after close {retained['after_close'].get('retained_bytes')!r}", recorded)
     RO.prior(RO.retained_release_agrees(retained['before_close'], retained['after_close']),
              'independent compact retained scope release counts disagree', recorded)
-    import ctypes
-    directory = ctypes.create_unicode_buffer(32768)
-    require(ctypes.windll.kernel32.GetSystemDirectoryW(directory, len(directory)) > 0,
-            'Windows system directory unavailable')
 
 
 def _recording(sources, asked):

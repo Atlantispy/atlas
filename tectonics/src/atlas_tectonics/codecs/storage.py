@@ -718,16 +718,15 @@ class ArrayStore:
                   'length(codec)<=128 AND length(stored_sha)=64')
         payload_limit = self.limits.chunk_bytes + 4096
         row = self._db.execute(
-            'SELECT typeof(descriptor),typeof(payload),typeof(codec),typeof(stored_sha),'
-            f'CASE WHEN {bounds} THEN descriptor END,CASE WHEN {bounds} THEN codec END,'
+            f'SELECT CASE WHEN {bounds} THEN descriptor END,CASE WHEN {bounds} THEN codec END,'
             f'CASE WHEN {bounds} THEN stored_sha END,CASE WHEN {bounds} THEN payload END '
             'FROM chunks WHERE id=:key',
             {'key': key, 'payload_limit': payload_limit}).fetchone()
         if row is None:
             raise StoreError('snapshot has a missing chunk')
-        if row[:4] != ('blob', 'blob', 'text', 'text'):
-            raise StoreError('invalid chunk record types')
-        desc, codec, stored, payload = row[4:]
+        desc, codec, stored, payload = row
+        if desc is None:
+            raise StoreError('invalid chunk record types or lengths')
         self._stats['payload_reads'] += 1
         if _hash(desc + b'\0' + codec.encode() + b'\0' + payload) != stored:
             raise StoreError('stored chunk checksum mismatch')

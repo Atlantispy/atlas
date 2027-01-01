@@ -1573,7 +1573,7 @@ class PreparedSpatialTransport:
                         rhs = tuple(v/scale for v in solve_old)
                         def callback(_):
                             iterations[0] += 1; _cancel(cancel)
-                        def solve(values):
+                        def solve(values, *, fail=False):
                             ordered = np.asarray(values)[list(self._order)]
                             if self._equivariant:
                                 answer, info = _equivariant_gmres(self._matrix, ordered,
@@ -1583,11 +1583,15 @@ class PreparedSpatialTransport:
                                     restart=min(40, nc), maxiter=self._max_iterations,
                                     callback=callback, callback_type='legacy')
                             if info or not np.isfinite(answer).all():
+                                if fail:
+                                    status = f'info={info}' if info else 'nonfinite'
+                                    raise TectonicsError(
+                                        f'spatial transport linear solve failed for {name} ({status})')
                                 return None
                             # Restore before exact per-face refinement, fallback,
                             # positivity and every original-position output.
                             return [exact(float(answer[self._inverse[i]])) for i in range(nc)]
-                        first = weights = solve([_project(v) for v in rhs])
+                        first = weights = solve([_project(v) for v in rhs], fail=True)
                         # The Krylov residual is small in the norm of the
                         # WHOLE field. Material reaching a cell through a
                         # chain of small volumes can be below it and be lost
