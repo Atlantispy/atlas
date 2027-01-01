@@ -136,11 +136,6 @@ def validate_thermal_layers(props, names):
     return props
 
 
-def _check_boundary_shape(boundaries):
-    if type(boundaries) is not dict or set(boundaries) != {"top", "bottom"}:
-        raise ValueError("top and bottom thermal boundaries required")
-
-
 def _boundary_row(boundaries, side):
     b = boundaries[side]
     if type(b) is not dict or b.get("type") not in BOUNDARY_TYPES:

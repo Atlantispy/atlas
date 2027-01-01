@@ -104,10 +104,10 @@ class ArcCrustTests(unittest.TestCase):
         ta, tb = np.array([1., 0., 0.]), np.array([0., q, q])
         tc = np.array([.5, math.sqrt(.375), math.sqrt(.375)])
         td = np.array([-.5, math.sqrt(.375), math.sqrt(.375)])
-        tlen, tnorm, ttang = arcs._arc_frame(tc, td)
+        tlen, tnorm, _ = arcs._arc_frame(tc, td)
         tang, tintervals, _ = arcs._edge_partition(
             ta, tb, np.asarray([tc]), np.asarray([td]),
-            np.asarray([tnorm]), np.asarray([ttang]), np.asarray([tlen]), ['tilted'])
+            np.asarray([tnorm]), np.asarray([tlen]), ['tilted'])
         tspans = [(lo/tang, hi/tang, keys) for lo, hi, keys in tintervals if lo < hi]
         self.assertEqual([keys for _, _, keys in tspans], [set(), {'tilted'}])
         np.testing.assert_allclose([(lo, hi) for lo, hi, _ in tspans], [(0., 2/3), (2/3, 1.)], atol=2e-14, rtol=0)
@@ -123,11 +123,11 @@ class ArcCrustTests(unittest.TestCase):
         )
         for label, c, d, e0, e1, expected_start in cases:
             with self.subTest(case=label):
-                l0, n0, t0 = arcs._arc_frame(c, d)
-                l1, n1, t1 = arcs._arc_frame(e0, e1)
+                l0, n0, _ = arcs._arc_frame(c, d)
+                l1, n1, _ = arcs._arc_frame(e0, e1)
                 ang, intervals, _ = arcs._edge_partition(
                     a, b, np.asarray([c, e0]), np.asarray([d, e1]),
-                    np.asarray([n0, n1]), np.asarray([t0, t1]), np.asarray([l0, l1]), [label, label])
+                    np.asarray([n0, n1]), np.asarray([l0, l1]), [label, label])
                 spans = [(lo/ang, hi/ang, keys) for lo, hi, keys in intervals if lo < hi]
                 if expected_start is not None:
                     self.assertEqual([keys for _, _, keys in spans], [set(), {label}])
@@ -170,9 +170,9 @@ class ArcCrustTests(unittest.TestCase):
         # exact predicate still finds its isolated equatorial crossing.
         c, d = point(30.), point(60.)
         c[2], d[2] = 1e-15, -1e-15
-        length, normal, tangent = arcs._arc_frame(c,d)
+        length, normal, _ = arcs._arc_frame(c,d)
         angle, intervals, _ = arcs._edge_partition(point(0.),point(90.),
-            np.asarray([c]),np.asarray([d]),np.asarray([normal]),np.asarray([tangent]),
+            np.asarray([c]),np.asarray([d]),np.asarray([normal]),
             np.asarray([length]),['near-plane'])
         contacts = [lo/angle for lo,hi,_ in intervals if lo == hi]
         np.testing.assert_allclose(contacts,[.5],atol=2e-14,rtol=0)

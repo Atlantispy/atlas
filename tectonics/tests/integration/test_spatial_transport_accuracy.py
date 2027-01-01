@@ -2127,8 +2127,7 @@ class Stage2Wiring(unittest.TestCase):
             ))),
         )
         dummy_guard = SimpleNamespace(check3=SimpleNamespace(forward=lambda *a, **kw: nullcontext()))
-        with mock.patch.object(FID, '_seed_pinned'), \
-             mock.patch.object(FID, 'initial_admission_workers', return_value=0), \
+        with mock.patch.object(FID, 'initial_admission_workers', return_value=0), \
              mock.patch.object(FID, 'admission', side_effect=fake_admission), \
              mock.patch.object(FID, '_stages', return_value=()), \
              mock.patch.object(FID, '_ticks', return_value=()), \

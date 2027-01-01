@@ -2562,9 +2562,9 @@ legacy reconstruction still requires the strict worker evidence below.
 
 Fresh intervals and migrated restarts share the [interval advance](../../src/atlas_tectonics/_private/integration/runtime_joined_control.py). The [fresh control](../../src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py#L6) also handles fresh successors launched by the prepared driver. It selects the END provider where applicable, compact mesh handling, recorded rereads and scoped transport. The [prepared control](../../src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py#L6) binds the migrated route. These controls pass their choices explicitly. The restart report identifies the selected interfaces.
 
-When advancing from an adopted interval, the [successor driver](../../src/atlas_tectonics/_private/integration/fresh_interval_driver.py#L525)
+When advancing from an adopted interval, the [successor driver](../../src/atlas_tectonics/_private/integration/fresh_interval_driver.py#L515)
 releases its initial exterior snapshot once it has reopened the current state and read the root identity.
-The first interval still uses the initial state. The [pressure trace](../../src/atlas_tectonics/integration/geometry/differential_trace.py#L1205)
+The first interval still uses the initial state. The [pressure trace](../../src/atlas_tectonics/integration/geometry/differential_trace.py#L1209)
 keeps the same encoded moment records that determine its identity. Force proposals read the
 partition and geometry identifiers directly. The boundary lift and final audit still read the full records.
 

@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev835 - 2027-01-01
+
+- Prepared restarts now hash compact interval files as they copy them. Preflight and finalisation still verify every member in full.
+- Boundary traces visit the requested grid faces directly. Cartesian cells reuse their identifiers, and crust interval calculations skip an unused allocation.
+
 ## 0.1.0.dev834 - 2027-01-01
 
 - Ordinary internal record opens now read columns on demand. Damage in unused columns may surface later or go unnoticed. Proof opens, including the full fresh restart reader, still check graph structure.

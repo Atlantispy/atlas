@@ -301,18 +301,6 @@ class CompactHeatSnapshot:
     def descriptor(self):
         raise ContractError('whole heat descriptor refused; use bounded fields or ledger rows')
 
-    def validate_mesh_order(self, mesh):
-        """Recheck exact ID order against an explicitly supplied admitted mesh."""
-        mesh.identity()
-        for field, kind in (('cell_ids', 'cell'), ('face_ids', 'face')):
-            count = getattr(mesh, kind+'_count')
-            with self.ledger as root, root.field(field) as values:
-                for i in range(count):
-                    expected = getattr(mesh, kind+'_id')(i)
-                    with values.at(i) as ref, ref.scalar(max_owned_bytes=65536) as value:
-                        require(value.value == expected, 'mesh/heat identity order differs')
-        mesh.identity()
-
     def close(self):
         if not self._closed:
             if self._ledger is not self.record:

@@ -50,10 +50,6 @@ _HEADER = ('schema', 'method_id', 'plan_id', 'state_id', 'duration_s', 'call_id'
            'endpoint_face_trace_status')
 
 
-def _verify(cancel=None):
-    R.check(cancel)
-
-
 def _json(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii')
 
@@ -152,24 +148,6 @@ def forward(owner, step, mesh, *, boundary, absolute_residual_target, execution,
                 lease.__exit__(None, None, None)
                 raise
     return value
-
-
-def grouped_account(value, owner, step, mesh, *, cancel=None):
-    """Owned canonical global projection; complete ledger remains on value."""
-    with ExitStack() as _live_inputs, LIVE_SPATIAL.record_access(step.graph, scope=EXCHANGE_RECORD.required_scope(owner)) as graph:
-        transported = _live_inputs.enter_context(LIVE_SPATIAL.transport_access(step.result, scope=EXCHANGE_RECORD.required_scope(owner)))
-        metric = INDEXED.mesh_rows(mesh)
-        prior = owner._bound(step.parent)['projection_accounts']['enthalpy_j']
-        with R.workspace(owner._budget, 65536+4096*len(graph['cells']), cancel=cancel,
-                         category='private-joined-account-index'):
-            positions = {key: i for i,key in enumerate(transported['cell_ids'])}
-            old = [transported['exact_stocks']['enthalpy_j'][positions[row['logical_cell_id']]] for row in metric['cells']]
-            public = value.array('enthalpy_j').tolist()
-            residuals = transported['exact_projection_accounts']['enthalpy_j'][:len(graph['cells'])]
-            with HEAT_COLD.ledger_access(value._result._snapshot, budget=owner._budget, cancel=cancel, resources=R) as decoded:
-                meta = decoded.value
-                return ACCOUNT.calculate(prior, residuals, old, public, meta['exact_source_energy_j'],
-                    meta['exact_outward_boundary_energy_j'], budget=owner._budget, cancel=cancel)
 
 
 def _grouped_account_records(value, owner, *, graph, transported, metric, prior, cancel=None, logical_ids=None):

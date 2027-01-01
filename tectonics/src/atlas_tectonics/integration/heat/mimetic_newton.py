@@ -108,12 +108,6 @@ def prepare_scheme2_derivative(local, state, fixed, *, local_faces, cancel=None)
     return action
 
 
-def scheme2_derivative(local, state, direction, fixed, *, local_faces, cancel=None):
-    """One-shot convenience; Krylov callers should prepare once and reuse."""
-    return prepare_scheme2_derivative(local, state, fixed, local_faces=local_faces,
-                                     cancel=cancel)(direction)
-
-
 def gmres(action, precondition, rhs, *, cancel=None, max_basis=32, max_restarts=3,
           relative_target=D('0.1')):
     """Bounded restarted right-preconditioned GMRES, zero initial direction.

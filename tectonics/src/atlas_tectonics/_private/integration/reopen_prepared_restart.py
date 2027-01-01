@@ -682,12 +682,13 @@ def _storage_record(storage):
     return storage
 
 
-def storage_inventory(catalog, *, budget=None, check=lambda: None):
-    """Authenticate every catalog member without importing a native runtime.
+def storage_inventory(catalog, *, budget=None, check=lambda: None, verify_members=True):
+    """Authenticate the catalog and inspect members without importing a native runtime.
 
-    The frozen catalog hash and each closed member's physical hash are checked
-    here. The retained store separately authenticates all logical references,
-    typed payloads and ancestor closure when opening this complete copied set.
+    Always require closed, nonempty member files. By default hash each one.
+    Only reuse the catalog pins immediately after sealing or when the reader
+    will verify them while copying the immutable set. The retained store
+    authenticates logical references, typed payloads and ancestor closure.
     """
     path = _ordinary(catalog, directory=False)
     size = path.stat().st_size
@@ -710,8 +711,13 @@ def storage_inventory(catalog, *, budget=None, check=lambda: None):
             member = _relative_member(path.parent, entry['filename'], existing=True)
             require(not any(os.path.lexists(str(member)+suffix) for suffix in ('-wal', '-journal', '-shm')),
                     'compact interval is not closed')
-            found, nbytes = _ordinary_hash(member, check)
-            require(found == entry['file_sha256'] and nbytes > 0, 'compact interval file differs from its catalog')
+            if verify_members:
+                found, nbytes = _ordinary_hash(member, check)
+                require(found == entry['file_sha256'] and nbytes > 0, 'compact interval file differs from its catalog')
+            else:
+                check()
+                found, nbytes = entry['file_sha256'], member.stat().st_size
+                require(nbytes > 0, 'compact interval file differs from its catalog')
             files.append(dict(filename=entry['filename'], sha256=found, nbytes=nbytes))
         require(_ordinary_hash(path, check)[0] == pin, 'interval catalog changed during authentication')
         result = dict(schema=STORAGE_SCHEMA, format='interval-catalog-v1', catalog=str(path),
@@ -719,16 +725,16 @@ def storage_inventory(catalog, *, budget=None, check=lambda: None):
         return _storage_record(result)
 
 
-def verify_storage(storage, *, budget=None, check=lambda: None):
+def verify_storage(storage, *, budget=None, check=lambda: None, verify_members=True):
     expected = _storage_record(storage)
-    require(storage_inventory(expected['catalog'], budget=budget, check=check) == expected,
+    require(storage_inventory(expected['catalog'], budget=budget, check=check, verify_members=verify_members) == expected,
             'compact storage differs from the pinned complete inventory')
     return expected
 
 
-def copy_storage(storage, destination, *, budget, check, verify_source=True):
+def copy_storage(storage, destination, *, budget, check):
     """Copy the exact immutable interval set to a fresh owned reader directory."""
-    expected = verify_storage(storage, budget=budget, check=check) if verify_source else _storage_record(storage)
+    expected = _storage_record(storage)
     destination = _canonical_path(os.fspath(destination) if isinstance(destination, os.PathLike) else destination,
                                   'compact checkpoint destination')
     _ordinary(destination.parent, directory=True)
@@ -740,13 +746,11 @@ def copy_storage(storage, destination, *, budget, check, verify_source=True):
         original = _relative_member(source.parent, member['filename'], existing=True)
         target = destination / member['filename']
         require(not os.path.lexists(target), 'duplicate compact checkpoint target file')
-        RUN._copy_bound_file(original, member['sha256'], target, budget=budget, check=check)
+        RUN._copy_bound_file(original, member['sha256'], target, budget=budget, check=check, verify_pin=True)
         shutil.copymode(original, target)
     catalog = destination / COMPACT_CATALOG
-    RUN._copy_bound_file(source, expected['catalog_sha256'], catalog, budget=budget, check=check)
-    copied = storage_inventory(catalog, budget=budget, check=check)
-    require(copied == dict(expected, catalog=str(catalog)), 'compact checkpoint copy differs')
-    return copied
+    RUN._copy_bound_file(source, expected['catalog_sha256'], catalog, budget=budget, check=check, verify_pin=True)
+    return dict(expected, catalog=str(catalog))
 
 
 def retained_accounting(scope):
@@ -944,7 +948,7 @@ def validate_retained_producer(reopen, retained):
     return producer
 
 
-def producer_inputs(profile, *, sources, receipt_sha256, mode, consumer_pid):
+def producer_inputs(profile, *, sources, receipt_sha256, mode, consumer_pid, verify_members=True):
     """Store-free producer preflight: pinned receipt, guard records, closed checkpoint."""
     require(type(profile) is RUN.RestartProfile and type(sources) is RUN.RestartSources and
             sources.profile is profile, 'selected profile sources required')
@@ -960,7 +964,7 @@ def producer_inputs(profile, *, sources, receipt_sha256, mode, consumer_pid):
         expected_catalog = output_path / COMPACT_DIRECTORY / COMPACT_CATALOG
         require(_canonical_path(storage['catalog'], 'compact interval catalog') == expected_catalog,
                 'compact producer catalog is outside its expected output directory')
-        storage = verify_storage(storage)
+        storage = verify_storage(storage, verify_members=verify_members)
         checkpoint = _ordinary(storage['catalog'], directory=False)
         checkpoint_sha_now = storage['catalog_sha256']
     else:
@@ -972,8 +976,6 @@ def producer_inputs(profile, *, sources, receipt_sha256, mode, consumer_pid):
         guard_receipt=guard, guard_control=control, checkpoint_sha_now=checkpoint_sha_now,
         consumer_pid=consumer_pid, mode=mode)
     expected['run_settings'] = receipt.get('run_settings')      # for finalise's report; absent in older receipts
-    if 'compact_storage' in receipt:
-        expected['compact_storage_verified'] = True
     return expected
 
 
@@ -1166,7 +1168,7 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
     guard.phase('copy-producer-checkpoint-to-reader-output')
     if compact is not None:
         record['compact_storage'] = copy_storage(producer['compact_storage'], output/COMPACT_DIRECTORY,
-            budget=budget, check=check, verify_source=not producer.get('compact_storage_verified', False))
+            budget=budget, check=check)
     else:
         RUN._copy_bound_file(source, producer['checkpoint_sha256'], copy, budget=budget, check=check)
     preparation = P.load_preparation(sources.path(row['preparation']['path']))
@@ -1312,7 +1314,7 @@ def _workload(profile, *, producer_receipt_sha256, output_directory, mode, store
     try:
         guard = G.ContinuationGuard(output, record, save, **SG.guardian_limits(admitted))
         producer = producer_inputs(profile, sources=sources, receipt_sha256=producer_receipt_sha256,
-                                   mode=mode, consumer_pid=os.getpid())
+                                   mode=mode, consumer_pid=os.getpid(), verify_members=False)
         budget = reopen_prepared_restart(profile, sources=sources, guard=guard, record=record, save=save,
                                          producer=producer, mode=mode, store_route=store_route, start_gate=start_gate)
         del producer

@@ -91,7 +91,7 @@ def _exact_planes(a, b, c, d):
     return signs, None, tags
 
 
-def _edge_partition(a, b, starts, ends, normals, tangents, lengths, owners):
+def _edge_partition(a, b, starts, ends, normals, lengths, owners):
     """Intersect supporting planes, then restrict BOTH directed minor arcs."""
     angle, normal, tangent = _arc_frame(a, b)
     events = [(0., set()), (angle, set())]
@@ -236,24 +236,24 @@ def crust_intervals(atlas, structure, *, budget=None, cancel=None):
     # candidates and native queries are processed one atlas edge at a time.
     with ExitStack() as leases:
         leases.enter_context(resource.reserve(512*count+65536, category='crust-arc-work'))
-        starts, ends, normals, tangents, lengths, owners = [], [], [], [], [], []
+        starts, ends, normals, lengths, owners = [], [], [], [], []
         for key, geometry in sorted(geometries.items()):
             _check_cancel(cancel)
             c = np.frombuffer(geometry._segments_start, dtype='f8').reshape(-1, 3)
             d = np.frombuffer(geometry._segments_end, dtype='f8').reshape(-1, 3)
             for first, last in zip(c, d):
-                angle, normal, tangent = _arc_frame(first, last)
+                angle, normal, _ = _arc_frame(first, last)
                 starts.append(first); ends.append(last); normals.append(normal)
-                tangents.append(tangent); lengths.append(angle); owners.append(key)
+                lengths.append(angle); owners.append(key)
         starts = np.asarray(starts).reshape(-1, 3); ends = np.asarray(ends).reshape(-1, 3)
         normals = np.asarray(normals).reshape(-1, 3)
-        tangents = np.asarray(tangents).reshape(-1, 3); lengths = np.asarray(lengths)
+        lengths = np.asarray(lengths)
         vertices = atlas.vertex_directions
         for index in atlas.interplate_edges:
             _check_cancel(cancel)
             a, b = vertices[atlas.edge_vertices[index]]
             angle, queries, directions = _edge_partition(
-                a, b, starts, ends, normals, tangents, lengths, owners)
+                a, b, starts, ends, normals, lengths, owners)
             classifications = {key: geometry.classify(directions, budget=resource, cancel=cancel)
                                for key, geometry in geometries.items()}
             leases.enter_context(resource.reserve(256*len(queries), category='crust-arc-results'))

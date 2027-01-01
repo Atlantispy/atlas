@@ -249,25 +249,6 @@ def _recovery_cells(geometry, cancel, *, raw=False):
     return coords, operators, face_normals
 
 
-def _face_recovery(geometry, fi, fixed, cell_operators, face_normals):
-    cells, incidence = geometry._cells, geometry._incidence
-    nc = len(cells)
-    owners = incidence[fi]
-    denominator = sum((cells[ci][0] for ci, _ in owners), Q(0))
-    coeff = {}
-    for ci, _ in owners:
-        weight = cells[ci][0]/denominator
-        for k, vector in cell_operators[ci].items():
-            before = coeff.get(k, _ZERO_VECTOR)
-            coeff[k] = tuple(a+weight*b for a, b in zip(before, vector))
-    if len(owners) == 1 and nc+fi not in fixed:
-        normal = face_normals[fi]
-        squared = _dot(normal, normal)
-        coeff = {k: tuple(a-_dot(vector, normal)*b/squared for a, b in zip(vector, normal))
-                 for k, vector in coeff.items()}
-    return {k: vector for k, vector in coeff.items() if any(vector)}
-
-
 def _raw_face_recovery(geometry, fi, fixed, cell_normals, face_normals):
     """Raw numerator row, positive common volume and optional tangent plane.
 

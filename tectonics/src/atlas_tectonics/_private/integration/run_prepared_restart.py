@@ -1007,9 +1007,12 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
                               query_directory=query_directory, output=output)
                 save()
                 del admission
-        record['checkpoint_sha256'] = file_hash(destination, check)
         if compact:
-            record['compact_storage'] = reader.storage_inventory(destination, budget=budget, check=check)
+            storage = reader.storage_inventory(destination, budget=budget, check=check, verify_members=False)
+            record['compact_storage'] = storage
+            record['checkpoint_sha256'] = storage['catalog_sha256']
+        else:
+            record['checkpoint_sha256'] = file_hash(destination, check)
         record['original_database_unchanged'] = True
         profiling.checkpoint('sources-and-original-verified')
         return budget

@@ -190,13 +190,6 @@ def _bind_record_scope(store, owner, budget):
     require_candidate(store, owner)
 
 
-def _seed_pinned():
-    # RC1 iterates sets in places (exact_start_zero), so work units and the
-    # records carrying them differ between processes unless the hash seed is
-    # fixed. Production pins 0; runs A and B must both start with it.
-    pass
-
-
 # The fields of the reopened root recorded in root_reproduced (and returned by reopen_root).
 ROOT_IDENTITY = ('workflow_id', 'root_key', 'kind', 'sequence', 'root_metadata_sha256',
                  'execution_provenance', 'preparation_ids')
@@ -337,7 +330,6 @@ def create_root(m, *, open_store, budget, artifacts, phase, finish_root, measure
     runner record, then the Step 9(a) seal), called with the workflow open.
     ``measurements``: see admission.
     """
-    _seed_pinned()
     with admission(m, budget=budget, artifacts=artifacts, phase=phase,
                    measurements=measurements, initial_workers=initial_admission_workers(), keep_workers=True,
                    transport_method=transport_method, s8_footprints=s8_footprints) as a:
@@ -377,7 +369,6 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase, measuremen
     advances, no pressure or force check runs and nothing is written.
     ``measurements``: see admission.
     """
-    _seed_pinned()
     expected_root = _root_options(store, expected_root)
     restore = expected_root.get('s8-layer-v1', False)
     transport_method = transport_method or expected_root['transport_method'] or 'implicit-upwind'
@@ -414,7 +405,6 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
     from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
     from atlas_shared.execution import profiling as TIMING
     require_capture_route(store)
-    _seed_pinned()
     # Item 11 M: the schema, closures included, resolves before the record and the admission (fail closed).
     stages, ticks = _stages(m), _ticks(m)
     record['observed_stages'] = [name for _, name in stages]
@@ -548,7 +538,6 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
     """
     from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
     require_capture_route(store)
-    _seed_pinned()
     # Item 11 M: prepared_interval_driver observes this schema; a missing closure refuses before the admission.
     _stages(m)
     _ticks(m)

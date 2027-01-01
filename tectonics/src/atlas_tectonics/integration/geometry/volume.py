@@ -414,6 +414,7 @@ class CartesianCell:
     basis: tuple = _IDENTITY
     budget: InitVar[object] = field(default=None, kw_only=True)
     _resource: object = field(init=False, repr=False, compare=False)
+    _cell_id: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self, budget):
         lower, upper, origin = (_triple(v, name) for v, name in
@@ -530,7 +531,11 @@ class CartesianCell:
 
     @property
     def cell_id(self):
-        return _identity(self.record())
+        value = self._cell_id
+        if value is None:
+            value = _identity(self.record())
+            object.__setattr__(self, '_cell_id', value)
+        return value
 
 
 def _cartesian_cell_record(cell):
