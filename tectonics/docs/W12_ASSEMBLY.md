@@ -19,7 +19,7 @@ technical results remain useful; they do not close that larger scope.
 
 The source checkout now has a runnable, recoverable **W01 -> W02 -> W03 -> W04**
 column example and typed, lossless consumer exports for the other supported
-tectonics workflow families. It uses the existing Atlas graph, cache and native
+tectonics workflow families. It uses the existing Atlas graph and native
 checkpoint machinery. It does not substitute a historical terrain generator for
 the current tectonics implementation.
 
@@ -75,10 +75,10 @@ python -B tectonics/tools/run_tectonics.py --directory w12-resume --resume
 
 `--cells` accepts 5..64, defaults to 8, and cannot change on resume. These bounds
 are the example's admitted workload, not a resolution/realism setting for a
-planet. The driver writes `case.json`, `native.sqlite`, graph-cache files when
-requested, and separately numbered `run-*.json` reports without replacing an
+planet. The driver writes `case.json`, `native.sqlite`, and separately
+numbered `run-*.json` reports without replacing an
 earlier report. The source-checkout entry point uses the W12 graph kernel in
-`tools/run/` (`w12_snapshot.py`, `w12_executor.py`, `w12_store.py`); a wheel
+`tools/run/` (`w12_snapshot.py`, `w12_executor.py`); a wheel
 containing only `atlas_tectonics` does not include that graph CLI.
 
 **Continuing a save made by another version (0.1.0.dev428).** A W12 save made by
@@ -95,7 +95,7 @@ their record digests include the build that made them. Plan, state and marker ke
 have left the build out since 0.1.0.dev52 at the latest. A product id still includes it.
 Continuation needs a compatible plan. Completed outputs are found by plan and output index, so a
 changed policy or schedule gives another plan, and the earlier outputs are then not
-found. A source change while a managed job is running still fails with `SOURCE_MISMATCH`.
+found.
 Saved build labels (`execution_id`, source digests) name historical builds without
 cryptographic authentication (`run_tectonics.py`, `w12_job_worker.py` and `tectonics_job.py`
 format-check case/source maps when resuming, whereas `read_tectonics.py` and
@@ -246,8 +246,7 @@ graph have uninterruptible sections. A final completion wins a late cancellation
 `completed_outputs / total_outputs` counts the three declared dated commits.
 It is not a percentage of remaining execution time. Restored-output statistics
 count saved outputs reused, again on each later call. A call for the complete
-final output counts all three without opening a native state. A reused graph
-can skip that call.
+final output counts all three without opening a native state.
 
 The worker saves reader-compatible immutable reports after each finished native
 save and a separate final graph report. Cancellation/failure keeps those records.
@@ -353,7 +352,7 @@ environments; dropping it changes Python's native runtime identity. Never invent
 an architecture value to make verification pass.
 
 Software reused: `PreparedColumnAssembly`, native cancellation and `ArrayStore`,
-the W12 graph kernel (extracted from R11/R24/R12), Python JSON/subprocess boundaries, and OS
+the W12 graph kernel (extracted from R11/R24), Python JSON/subprocess boundaries, and OS
 file locking (`msvcrt`/`fcntl`). No new physical method or paper-derived claim.
 
 Backend verification: **13 lifecycle tests pass in 0.299 s; 12 worker tests pass
@@ -373,11 +372,13 @@ resuming an already completed job perform no new work. The complete diagnostic
 sequence took 48.808049 s including reads/no-ops; these are operational timings,
 not a controlled speedup comparison. Later versions no longer reload earlier steps.
 
-The first native attempt exposed the existing Windows 259-UTF-16-unit graph-cache
+The first native attempt exposed the original Windows 259-UTF-16-unit graph-cache
 path limit. Shortening the new cache leaf to `g` and preflighting the full hashed
-destination before computation fixes that connection without enabling long-path
+destination before computation fixed that connection without enabling long-path
 mode, weakening the native guard or shortening content identities. The failed
-attempt was retained; the corrected test used a new job, not repinned metadata.
+attempt was retained. The corrected test used a new job without repinning metadata.
+Since 0.1.0.dev859 Windows path admission covers the longest
+temporary job control filename after removal of the graph cache.
 Browser run/cancel/resume acceptance belongs to the UI owner and is separate from
 this backend evidence.
 
@@ -536,10 +537,10 @@ and hashes the actual arrays; it is **not a new downstream physics model**.
 ## What the graph and recovery actually do
 
 `tools/run/w12_graph.py` uses the W12 graph kernel beside it. The R11 graph contract
-(`w12_snapshot.py`), the R24 serial executor (`w12_executor.py`) and the R12
-authenticated graph cache (`w12_store.py`) were extracted in #111. The adapter
+(`w12_snapshot.py`) and the R24 serial executor (`w12_executor.py`)
+were extracted in #111. The adapter
 registers the current producer and read-only field inspector. The adapter and
-kernel bytes contribute to the binding identity (the cache namespace) and the
+kernel bytes contribute to the binding identity and the
 job source set.
 It does not load R31's scientific registry, redirect its old tectonics recipe,
 clone a new set of scientific globals or relabel a historical R5 checkpoint.
@@ -557,12 +558,15 @@ surface identity, with its original source and ordered cell IDs preserved.
 The native W03 checkpoint closure is saved first, the consumer arrays second,
 and a completed-output marker last. A marker means that save finished, and so
 did every earlier one. Resume loads only the last finished step and computes
-the missing outputs. A complete run loads no native state. Graph-cache hits
-reuse saved results. A small graph receipt cannot replace missing physical data.
+the missing outputs. A complete run loads no native state.
 
 For recovery, keep the complete closed native store and case definition
-together; since 0.1.0.dev428 an installed later build continues them. Keeping the graph cache avoids repeated
-inspection but does not replace the native store. Generic typed exports alone
+together. Since 0.1.0.dev428 an installed later build continues them.
+Physical products remain in `native.sqlite`. W12 leaves legacy `g` and
+`graph-cache` folders untouched and never reads their cache payloads.
+On unfinished managed resumes, `_native_paths` still walks `run/`, including
+`run/g`, for symlinks, reparse points and the 4,096-entry limit.
+Completed jobs return before this walk. Generic typed exports alone
 are not restarts: retain the original native producer, source inputs, policies,
 schedule and required checkpoint/parent records. No automatic migration or
 source-hash repinning is performed; saved build labels are kept as written. Adding W12 changes the package source
@@ -588,10 +592,11 @@ guards checked afterwards; no full regression replay is implied by these counts.
 | Separate uninterrupted fresh run | 3 | 0 | 17.920495 |
 | Reopen its completed graph cache | 0 | 0 | 6.072994 |
 
-The final products and full field inspections match across fresh, interrupted and
-warm runs. Warm reopening restores both graph stages, not native continuation
-steps, while checking their native dependencies. Later versions don't recheck
-native dependencies on a warm reopening. The original single measured comparison
+The final products and full field inspections matched across fresh, interrupted and
+warm runs in this measurement. Warm reopening restored both graph stages and
+checked their native dependencies. Since 0.1.0.dev859 W12 instead reads the
+saved product from `native.sqlite` and hashes its arrays directly on reopening.
+The original single measured comparison
 saves **11.847501 s / 66.11%**; this is saved-work reuse, not a solver speedup or
 a repeated controlled benchmark. Timings include case construction, execution,
 verification and store closure, but exclude interpreter/import startup and report
@@ -600,7 +605,7 @@ serialisation. The prefix/restart figures do not demonstrate a speed improvement
 Peak accounted work is 35,238,104 bytes fresh and 25,490,448 bytes warm; all owned
 reservations are released. The native database is 180,224 bytes with 8,185 bytes
 of unique encoded chunk payload. Its 32 MiB limit is not a total-directory quota:
-SQLite journal/staging allowances, graph cache and reports are separate.
+SQLite journal/staging allowances and reports are separate.
 
 Only new integration boundaries are tested here. Existing physical-method
 evidence is reused at its recorded scope; neither the 3,565-test comprehensive
@@ -609,7 +614,7 @@ safety checks remain separate from physical acceptance.
 
 ### Software and research basis
 
-Reused software: Atlas R11/R24/R12 (now the W12 graph kernel), native `ArrayStore`/Zstd, existing W01-W08
+Reused software: Atlas R11/R24 (now the W12 graph kernel), native `ArrayStore`/Zstd, existing W01-W08
 producer/checkpoint implementations and the three tectonic-history owners.
 No new scientific equation, solver or physical closure is introduced, so this
 step adds no new paper-derived physical claim. The existing method and paper

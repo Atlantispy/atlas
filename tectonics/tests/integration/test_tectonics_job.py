@@ -40,7 +40,7 @@ class ManagedJobTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, code)
         return caught.exception
 
-    def test_windows_cache_path_budget_refuses_before_native_work(self):
+    def test_windows_path_budget_refuses_before_native_work(self):
         with patch.object(jobs.os, 'name', 'nt'):
             jobs._path_budget(self.root / self.job_id)
             self.assert_job_error('INVALID_PATH', jobs._path_budget,
@@ -210,22 +210,20 @@ class ManagedJobTests(unittest.TestCase):
         self.assertEqual(result['phase'], 'time-limit')
         self.assertEqual(result['seconds'], jobs.MAX_SECONDS)
 
-    def test_cross_version_resume_continues_while_live_drift_refuses(self):
+    def test_cross_version_resume_continues(self):
         builds = {name: ({'worker.py': digit * 64}, digit * 64)
                   for name, digit in (('V1', 'b'), ('V2', 'd'), ('V3', 'e'), ('V4', 'f'))}
 
         def use(name):
             jobs._sources.return_value, jobs._runtime.return_value = builds[name]
 
-        def worker(*updates, status='cancelled', fail=None, during=None):
+        def worker(*updates, status='cancelled', fail=None):
             def execute(directory, *, cells, resume, cancelled, progress):
                 directory.mkdir(exist_ok=True)
                 for update in updates:
                     if update.get('report'):
                         (directory / update['report']).write_text('{}', encoding='utf-8')
                     progress(dict(update))
-                if during is not None:
-                    during()
                 if fail is not None:
                     raise fail
                 return dict(updates[-1] if updates else {}, status=status)
@@ -248,12 +246,12 @@ class ManagedJobTests(unittest.TestCase):
             return {path.relative_to(directory).as_posix(): path.read_bytes()
                     for path in directory.rglob('*.json') if path.name != 'status.json'}
 
-        # Job A: a fresh V1 job reuses its one source/runtime capture; only the post-executor check repeats.
+        # Job A captures source and runtime once on submission.
         use('V1')
         jobs._sources.reset_mock()
         jobs._runtime.reset_mock()
         job = jobs.run(self.root, self.job_id, executor=worker(step(1, 'run-00001.json', 1)))['job']
-        self.assertEqual((jobs._sources.call_count, jobs._runtime.call_count), (2, 1))
+        self.assertEqual((jobs._sources.call_count, jobs._runtime.call_count), (1, 1))
         self.assertEqual((job['state'], continued(job)), ('cancelled', (None, None)))
         before = saved(self.job_id)
         # status and result on the partial V1 job change nothing and need no native runtime
@@ -300,19 +298,16 @@ class ManagedJobTests(unittest.TestCase):
         self.assertEqual((job['state'], continued(job)), ('completed', (None, None)))
         self.assertNotIn('continued_sources', json.loads((self.root / other / 'status.json').read_text()))
 
-        # invalid counts of computed outputs, and a source change during execution, fail the attempt
-        for index, (value, drift, code) in enumerate(((True, False, 'INVALID_STATE'), (-1, False, 'INVALID_STATE'),
-                                                       (1.0, False, 'INVALID_STATE'),
-                                                       (1, True, 'SOURCE_MISMATCH')), 1):
-            with self.subTest(value=value, drift=drift):
+        # Invalid counts of computed outputs fail the attempt.
+        for index, value in enumerate((True, -1, 1.0), 1):
+            with self.subTest(value=value):
                 use('V1')
                 job_id = '%032x' % index
                 jobs.run(self.root, job_id, executor=worker(step(1, 'run-00001.json', 1)))
                 use('V2')
-                executor = worker(step(2, 'run-00002.json', value),
-                    during=(lambda: setattr(jobs._sources, 'return_value', builds['V3'][0])) if drift else None)
+                executor = worker(step(2, 'run-00002.json', value))
                 job = resume(job_id, executor)
-                self.assertEqual((job['state'], job['error']['code']), ('failed', code))
+                self.assertEqual((job['state'], job['error']['code']), ('failed', 'INVALID_STATE'))
         # a self-referential or partial continuation record in status.json is refused
         directory = self.root / other
         state = json.loads((directory / 'status.json').read_text())

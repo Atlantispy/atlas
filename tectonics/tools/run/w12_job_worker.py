@@ -14,7 +14,6 @@ if __name__ == '__main__' and not __package__:
     _script_sys.path.insert(0, str(_ScriptPath(__file__).resolve().parents[3]))
 
 from concurrent.futures import CancelledError
-from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -146,11 +145,9 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
                     source_id=source['source_id'], reservoir_weights=native.np.full(cells, 1./cells),
                     external_pressure_pa=native.np.zeros(cells), budget=budget, cancel=cancel) as plan:
 
-                def committed(product, *, copy_product=True):
-                    publish_prefix(product, product['output_index'], copy_product=copy_product)
-
-                def publish_prefix(product, index, *, copy_product=True):
+                def committed(product):
                     nonlocal last_report, last_product, completed_outputs, statistics
+                    index = product['output_index']
                     statistics = plan.statistics()
                     prefix = dict(report, **extra, status='PASS_SUPPORTED_NATIVE_PREFIX',
                         execution_path='committed native prefix; final graph not yet run',
@@ -159,7 +156,7 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
                         timing_scope='worker dependency loading, case construction and native execution through this commit; excludes store close and report serialisation',
                         resources_at_commit=budget.statistics())
                     name = _write_report(directory, prefix)
-                    last_product = deepcopy(product) if copy_product else product
+                    last_product = product
                     last_report = name
                     completed_outputs = index+1
                     notify('output_committed')
@@ -168,22 +165,17 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
                     for index in (0, 1):
                         cancel.check()
                         notify('running_output_'+str(index))
-                        committed(plan.run(index, cancel=cancel), copy_product=False)
+                        committed(plan.run(index, cancel=cancel))
                     cancel.check()
                     notify('publishing_graph')
-                    graph_result = native.run_graph(_GraphPlan(plan, cancel, committed),
-                        graph_cache_root=directory/'g')
-                    product = graph_result['product']
-                    index = product['output_index']
-                    if last_product is None or last_product['product_id'] != product['product_id']:
-                        publish_prefix(product, index)
+                    graph_result = native.run_graph(_GraphPlan(plan, cancel, committed))
                     # Completion wins a late cancellation after the graph finished.
                     terminal = 'completed'
                 finally:
                     statistics = plan.statistics()
             storage = store.statistics()
         final = dict(report, **extra, status='PASS_SUPPORTED_SYNTHETIC_ASSEMBLY',
-            execution_path='captured R11 contract / R24 executor / R12 graph cache',
+            execution_path='captured R11 contract / R24 executor',
             product=last_product, graph_result=graph_result, plan_statistics=statistics,
             storage=storage, seconds=time.perf_counter()-started,
             timing_scope='worker dependency loading, case construction, native/graph execution and store close; excludes interpreter startup and report serialisation',

@@ -6809,49 +6809,10 @@
       "cost_note": "Reuse the digest of the import bytes or the recorded execution digest. Check each selected component once."
     },
     {
-      "id": "atlas.w12.cache.wrong-mac",
-      "purpose": "A stored cache row whose authentication code does not match is refused instead of restored.",
-      "module": "tectonics/tools/run/w12_store.py",
-      "process": "W12 graph cache reuse and managed-job resume",
-      "owner": "W12 / tectonics-job owner",
-      "consumers": [
-        "tectonics/tools/run/w12_graph.py",
-        "tectonics/tools/run/tectonics_job.py"
-      ],
-      "classification": "END_CONSUMER_REQUIRED",
-      "classification_refs": [
-        "tectonics/docs/W12_ASSEMBLY.md"
-      ],
-      "affected_by": [
-        "tectonics/tools/run/w12_graph.py",
-        "tectonics/tools/run/w12_executor.py",
-        "tectonics/tools/run/w12_store.py",
-        "tectonics/tools/run/w12_snapshot.py",
-        "tectonics/tools/run/tectonics_job.py"
-      ],
-      "entry_point": "python -B -m unittest tectonics.tests.integration.test_w12_graph_kernel -v",
-      "classification_reason": "Cache bytes on disk are external input; a tampered or foreign row would otherwise return wrong tectonic fields.",
-      "execution": {
-        "stages": [
-          "W12 graph runtime"
-        ],
-        "trigger": "On every cache read.",
-        "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
-        "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Always on in the W12 graph; no switch."
-      },
-      "on_failure": "CacheError; the stage is not restored from that row.",
-      "evidence": [
-        "tectonics/tests/integration/test_w12_graph_kernel.py#test_wrong_mac_rejected"
-      ],
-      "cost_note": "Focused unit test on synthetic stages; no numerical workload."
-    },
-    {
       "id": "atlas.w12.kernel.identity",
-      "purpose": "An edit to any of the three extracted kernel files changes the cache namespace and the managed-job source set.",
+      "purpose": "An edit to either extracted kernel file changes the graph binding identity and the managed-job source set.",
       "module": "tectonics/tools/run/w12_graph.py",
-      "process": "W12 graph cache reuse and managed-job resume",
+      "process": "W12 graph binding and managed-job provenance",
       "owner": "W12 / tectonics-job owner",
       "consumers": [
         "tectonics/tools/run/w12_graph.py",
@@ -6864,25 +6825,24 @@
       "affected_by": [
         "tectonics/tools/run/w12_graph.py",
         "tectonics/tools/run/w12_executor.py",
-        "tectonics/tools/run/w12_store.py",
         "tectonics/tools/run/w12_snapshot.py",
         "tectonics/tools/run/tectonics_job.py"
       ],
       "entry_point": "python -B -m unittest tectonics.tests.integration.test_w12_graph_kernel -v",
-      "classification_reason": "Without it, stale cached products or completed jobs would be returned as current after a kernel change.",
+      "classification_reason": "Without it, graph binding identities and managed-job continuation provenance would not reflect kernel changes.",
       "execution": {
         "stages": [
           "W12 graph runtime"
         ],
-        "trigger": "Bound once at graph binding; compared after execution (a job made by another build is continued, not refused).",
+        "trigger": "Once at graph binding and at managed-job start or unfinished resume. Jobs from another build continue without a post-execution scan.",
         "release_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
         "debug_state": "ON_WHEN_SNAPSHOT_ROUTE_EXECUTES",
         "actual_enabled": "ON_WHEN_INVOKED",
         "control": "Always on in the W12 graph; no switch."
       },
-      "on_failure": "Cache miss; a source change during execution fails the job with SOURCE_MISMATCH; a resume by another build that computes an output records continued_sources and continued_execution_id in the job status.",
+      "on_failure": "The binding identity changes. A resume by another build that computes an output records continued_sources and continued_execution_id in the job status.",
       "evidence": [
-        "tectonics/tests/integration/test_w12_graph_kernel.py#test_kernel_only_edit_changes_cache_namespace_and_job_sources"
+        "tectonics/tests/integration/test_w12_graph_kernel.py#test_kernel_only_edit_changes_binding_identity_and_job_sources"
       ],
       "cost_note": "Focused unit test on synthetic stages; no numerical workload."
     },

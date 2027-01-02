@@ -3,7 +3,6 @@ from copy import deepcopy
 import hashlib
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 
 import numpy as np
@@ -60,16 +59,15 @@ class W12GraphTests(unittest.TestCase):
         added = set(sys.modules)-before
         self.assertFalse(any(name == 'work' or name.startswith('work.') for name in added))
 
-    def test_warm_restore_reuses_both_stages_without_physics(self):
+    def test_repeat_graph_run_matches_and_runs_both_stages(self):
         plan = FakePlan()
-        with tempfile.TemporaryDirectory() as directory:
-            first = w12_graph.run_graph(plan, graph_cache_root=Path(directory)/'cache')
-            warm = w12_graph.run_graph(plan, graph_cache_root=Path(directory)/'cache')
-        self.assertEqual(first['graph'], warm['graph'])
-        self.assertEqual(first['binding'], warm['binding'])
-        self.assertEqual(warm['execution']['reused_stage_ids'], ['tectonics', 'inspect'])
-        self.assertEqual(warm['execution']['computed_stage_ids'], [])
-        self.assertEqual((plan.run_count, plan.read_count), (1, 1))
+        first = w12_graph.run_graph(plan)
+        second = w12_graph.run_graph(plan)
+        self.assertEqual(first['graph'], second['graph'])
+        self.assertEqual(first['binding'], second['binding'])
+        self.assertEqual(second['execution']['computed_stage_ids'], ['tectonics', 'inspect'])
+        self.assertEqual(second['execution']['reused_stage_ids'], [])
+        self.assertEqual((plan.run_count, plan.read_count), (2, 2))
 
 
 if __name__ == '__main__':

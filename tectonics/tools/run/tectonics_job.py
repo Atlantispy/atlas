@@ -216,17 +216,16 @@ def _paths(root, job_id, *, existing=True):
 
 
 def _path_budget(directory):
-    # R12 deliberately uses ordinary Windows paths and full content hashes.
-    destination = directory / 'run' / 'g' / ('0' * 64) / ('0' * 64 + '.json')
+    # Longest ordinary Windows path created for a job is an atomic control temporary.
+    destination = directory / ('.cancel-1000.json-' + '0' * 32)
     if os.name == 'nt' and len(str(destination).encode('utf-16-le')) // 2 >= 260:
-        raise JobError('INVALID_PATH', 'The jobs directory is too long for the native cache; choose a shorter root.')
+        raise JobError('INVALID_PATH', 'The jobs directory is too long for job control files; choose a shorter root.')
 
 
 def _sources():
     paths = (Path(__file__), ROOT / 'tools/run/w12_job_worker.py',
              ROOT / 'tools/run/run_tectonics.py', ROOT / 'tools/run/w12_graph.py',
              ROOT / 'tools/run/w12_snapshot.py', ROOT / 'tools/run/w12_executor.py',
-             ROOT / 'tools/run/w12_store.py',
              ROOT / 'tools/report/read_tectonics.py', ROOT / 'examples/w12_column_case.py')
     return {path.resolve().relative_to(ROOT).as_posix():
             hashlib.sha256(reader._path(path).read_bytes()).hexdigest() for path in paths}
@@ -490,8 +489,6 @@ def run(root, job_id, *, cells=None, resume=False, executor=None):
                 output = executor(directory / 'run', cells=request['cells'],
                     resume=(directory / 'run').exists(),
                     cancelled=cancelled, progress=progress)
-                if _sources() != current_sources:
-                    raise JobError('SOURCE_MISMATCH', 'Worker source changed during execution; no automatic rebind is allowed.')
                 if output.get('status') not in {'completed', 'cancelled'}:
                     raise JobError('INVALID_STATE', 'The worker did not return a supported terminal state.')
                 progress(output)

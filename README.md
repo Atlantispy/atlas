@@ -88,9 +88,9 @@ The planned wider generator uses explicit recipes and identified component ports
 than a universal pipeline that automatically runs every category. The
 [snapshot contract](tectonics/tools/run/w12_snapshot.py) distinguishes
 supplied constraints, modelled products and unknowns. The W12 graph kernel
-([executor](tectonics/tools/run/w12_executor.py) and
-[authenticated store](tectonics/tools/run/w12_store.py)) supplies validated execution
-and reuse for the tectonics producer. Shared stores are dependencies, not disposable caches.
+([executor](tectonics/tools/run/w12_executor.py)) runs the tectonics producer
+and read-only field inspection directly over the native store.
+Shared stores are dependencies, not disposable caches.
 
 Use [current delivery and acceptance](docs/CURRENT_STATE.md#current-delivery-and-acceptance)
 for implemented scope, reviewed acceptance, evidence and remaining work. Execution,

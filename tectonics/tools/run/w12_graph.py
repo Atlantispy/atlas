@@ -1,6 +1,6 @@
 """Public W12 producer wiring through the retained typed Atlas graph.
 
-Only the W12 graph kernel (snapshot contract, executor, authenticated store)
+Only the W12 graph kernel (snapshot contract, executor)
 is loaded. The physical preparation and its native data remain owned by the
 supplied plan; the second operation inspects fields without changing physics.
 """
@@ -18,13 +18,13 @@ INSPECTOR = 'atlas_tectonics_field_inspection_v1'
 
 
 _KERNEL = tuple(Path(__file__).resolve().with_name(name)
-                for name in ('w12_snapshot.py', 'w12_executor.py', 'w12_store.py'))
+                for name in ('w12_snapshot.py', 'w12_executor.py'))
 
 
 def _components():
     """Load the W12 graph kernel, never the scientific registry stack."""
-    from tectonics.tools.run import w12_executor, w12_snapshot, w12_store
-    return w12_snapshot, w12_executor, w12_store.Store
+    from tectonics.tools.run import w12_executor, w12_snapshot
+    return w12_snapshot, w12_executor
 
 
 def _source_records():
@@ -58,14 +58,13 @@ def _field_inventory(plan, product):
     return inventory
 
 
-def run_graph(plan, *, graph_cache_root=None):
+def run_graph(plan):
     """Run the identified current producer and an explicit read-only consumer.
 
-    A cache root opts into the retained local JSON cache. Native arrays
-    remain in the plan's own store. No retained R31 registry, old scientific
-    binding or native R5 restart is loaded.
+    Native arrays remain in the plan's own store. No retained R31 registry,
+    old scientific binding or native R5 restart is loaded.
     """
-    snapshot, executor, Store = _components()
+    snapshot, executor = _components()
     binding = _Binding(plan, snapshot)
     support = 'assembly-plan:'+binding.plan_id
     temporal = 'declared-final-output:'+binding.plan_id
@@ -111,10 +110,8 @@ def run_graph(plan, *, graph_cache_root=None):
                     {'inspection': inspection_port})], required_categories=['plate_tectonics'],
         evidence='Public W12 current producer and explicit read-only downstream dependency')
 
-    cache = None if graph_cache_root is None else Store(
-        Path(graph_cache_root), binding.identity, max_bytes=32 << 20)
     statistics = {}
-    graph = executor.run(snapshot, recipe, registry, store=cache, stats=statistics)
+    graph = executor.run(snapshot, recipe, registry, stats=statistics)
     rows = graph['state']['rows']
     return dict(schema='atlas.w12-public-graph-result.v1', source_status='WORKING NON-CANON',
         graph=graph, product=deepcopy(rows['tectonics']['product']['values']['tectonics']),

@@ -24,7 +24,6 @@ class FakeNative:
         self.saved = {}
         self.fail_output = None
         self.fail_graph = False
-        self.graph_restored = False
         self.before_graph_return = lambda: None
         self.runtime = {'python': 'fake; orchestration test only'}
         self.np = SimpleNamespace(full=lambda n, value: [value]*n,
@@ -107,18 +106,13 @@ class FakeNative:
             provenance=dict(source_id='synthetic-test', epoch={'id': 'epoch'},
                 frame={'id': 'frame', 'depth_reference_id': 'datum'}))
 
-    def run_graph(self, plan, *, graph_cache_root):
-        if graph_cache_root.name != 'g':
-            raise AssertionError('keep the Windows-compatible short cache leaf')
+    def run_graph(self, plan):
         self.events.append('graph')
-        if self.graph_restored:
-            product = dict(plan.store.outputs[2])
-        else:
-            product = plan.run(output_index=None)
+        product = plan.run(output_index=None)
         if self.fail_graph:
             raise ValueError('graph verification failed')
         self.before_graph_return()
-        return {'product': product, 'execution': {'computed': not self.graph_restored}}
+        return {'product': product, 'execution': {'computed': True}}
 
 
 class WorkerTests(unittest.TestCase):
@@ -220,9 +214,8 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(result['report'], 'run-00004.json')
         self.assert_closed()
 
-    def test_graph_cache_restore_still_reports_final_commit(self):
+    def test_resume_completed_run_still_reports_final_commit(self):
         self.execute()
-        self.native.graph_restored = True
         result = self.execute(resume=True)
         self.assertEqual(result['status'], 'completed')
         self.assertEqual(result['computed_outputs'], 0)

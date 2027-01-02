@@ -71,12 +71,12 @@ class W12AssemblyTests(unittest.TestCase):
                 self.assertEqual(plan.statistics(),dict(computed_outputs=1,restored_outputs=2))
                 for name,a in plan.read_fields(recovered).items():
                     np.testing.assert_array_equal(a,arrays[name])
-                first = run_graph(plan,graph_cache_root=tmp/'graph')
+                first = run_graph(plan)
                 before = plan.statistics()
-                second = run_graph(plan,graph_cache_root=tmp/'graph')
+                second = run_graph(plan)
                 self.assertEqual(first['product'],second['product'])
                 self.assertEqual(first['inspection'],second['inspection'])
-                self.assertEqual(plan.statistics(),before)
+                self.assertEqual(plan.statistics()['restored_outputs'], before['restored_outputs'] + 3)
                 self.assertEqual(plan.statistics()['computed_outputs'],1)
             self.assertEqual(b.reserved_bytes,0)
 

@@ -351,17 +351,16 @@ Diadem or Earth conventions are not mandatory for unrelated worlds.
 
 ### Observed implementation limits (not production targets)
 
-| Route and source | Bound | Consequence |
-| --- | --- | --- |
-| [Snapshot graph contract](../tectonics/tools/run/w12_snapshot.py) | **128 stages**, **8 MiB encoded snapshot bound** | Stage/envelope limits, not terrain cell counts or a total dataset/storage allowance. |
+W12 removed the formerly enforced internal caps of 128 snapshot stages and
+8 MiB per encoded snapshot in 0.1.0.dev859. Native store and report limits
+remain with their respective owners.
 
 The effective domain limit is the tightest limit on the selected execution path,
 not the largest constant found in any predecessor. No 4,096-cell universal ceiling
 is asserted. Different Atlas components also use arrays and floating-point methods.
 A branch/history-storage optimisation does not raise spatial limits, supply new
-physics or guarantee a physical horizon. These are current implementation limits,
-not permanent product requirements. Larger domains need an explicitly developed
-and validated successor, not just edited constants. **None is changed here.**
+physics or guarantee a physical horizon. Larger domains need an explicitly
+developed and validated successor. Editing constants alone is insufficient.
 
 ## 6. Resource and service-level contract
 

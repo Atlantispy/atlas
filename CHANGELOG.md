@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev859 - 2027-01-02
+
+### Optimisations
+
+- W12 now runs both graph stages over the native store on every call. It no longer uses `w12_store.py` or `graph_cache_root`. Legacy `g` and `graph-cache` folders remain untouched. Unfinished managed resumes still count entries under `run/` and check paths. (#138)
+- Removed redundant snapshot checks, the formerly enforced internal caps of 128 stages and 8 MiB per encoded snapshot, duplicate graph ordering and the cache-only worker fallback. Managed jobs record sources at start or resume without a second `SOURCE_MISMATCH` scan after execution. Scientific calculations are unchanged. (#138)
+
 ## 0.1.0.dev858 - 2027-01-02
 
 ### Optimisations

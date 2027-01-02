@@ -133,9 +133,9 @@ def main():
                 report['execution_path'] = 'committed native prefix; graph final output not requested'
                 report['product'] = product
             else:
-                report['graph_result'] = native.run_graph(plan, graph_cache_root=directory/'graph-cache')
+                report['graph_result'] = native.run_graph(plan)
                 report['product'] = report['graph_result']['product']
-                report['execution_path'] = 'captured R11 contract / R24 executor / R12 graph cache'
+                report['execution_path'] = 'captured R11 contract / R24 executor'
             report['plan_statistics'] = plan.statistics()
         report['storage'] = store.statistics()
     if budget.reserved_bytes:

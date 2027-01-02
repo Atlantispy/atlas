@@ -1,37 +1,9 @@
-"""W12 graph executor: serial waves over the R11 snapshot contract with an
-authenticated store."""
+"""Serial W12 graph executor over the R11 snapshot contract."""
 from copy import deepcopy
 
 
-def _frontiers(nodes, order, completed):
-    """Release whole deterministic waves without rescanning unfinished nodes."""
-    rank = {ident: index for index, ident in enumerate(order)}
-    outstanding, children = {}, {}
-    for ident in order:
-        # Multiple input ports from one parent still form one readiness edge.
-        parents = {dep['stage_id'] for dep in nodes[ident]['dependencies'].values()
-                   if dep['stage_id'] not in completed}
-        outstanding[ident] = len(parents)
-        for parent in parents:
-            children.setdefault(parent, []).append(ident)
-    ready = [ident for ident in order if outstanding[ident] == 0]
-    remaining = len(order)
-    while remaining:
-        if not ready:
-            raise ValueError('no executable graph frontier')
-        yield ready
-        remaining -= len(ready)
-        released = []
-        for ident in ready:
-            for child in children.get(ident, ()):
-                outstanding[child] -= 1
-                if outstanding[child] == 0:
-                    released.append(child)
-        ready = sorted(released, key=rank.__getitem__)
-
-
-def run(snapshot_module, recipe, registry, *, store=None, stats=None):
-    """Execute/reuse a deterministic graph through an authenticated store."""
+def run(snapshot_module, recipe, registry, *, stats=None):
+    """Execute the stages in deterministic dependency order."""
     s = snapshot_module
     metrics = {} if stats is None else stats
     metrics.clear()
@@ -39,8 +11,7 @@ def run(snapshot_module, recipe, registry, *, store=None, stats=None):
                    restored_prefix_stage_ids=[], completed=False,
                    uncached_semantic_replay=False)
     recipe = deepcopy(recipe)
-    nodes, order, recipe_sha = s.parse_sha(recipe, registry)
-    until = len(order)
+    nodes, order, recipe_sha = s.parse_sha(recipe)
     rows = {}
 
     def prepare(ident):
@@ -66,46 +37,25 @@ def run(snapshot_module, recipe, registry, *, store=None, stats=None):
                 'invocation': invocation,
                 'unknown': unknown}
 
-    def accept_cached(ident, prepared):
-        record = store.get(prepared['invocation']) if store is not None else None
-        if record is None:
-            return False
-        rows[ident] = record['row']
-        metrics['reused_stage_ids'].append(ident)
-        return True
-
-    for ready in _frontiers(nodes, order, rows):
-        # This is the original topological layer order. Never execute
-        # descendants of unfinished producers.
-        prepared_by_id = {ident: prepare(ident) for ident in ready}
-        missing_cache = []
-        for ident in ready:
-            if not accept_cached(ident, prepared_by_id[ident]):
-                missing_cache.append(ident)
-        for ident in missing_cache:
-            prepared = prepared_by_id[ident]
-            stage = prepared['stage']
-            stored = prepared['unknown']
-            if stored is None:
-                # Ports may name the same output but must be independently writable.
-                stored = registry[stage['producer_id']]['run'](
-                    deepcopy(recipe['context']), deepcopy(stage['inputs']),
-                    {name: deepcopy(rows[parent]['product']['values'][output])
-                     for name, parent, output in prepared['dependencies']})
-            row = {'invocation_sha256': prepared['invocation'],
-                   'product_sha256': s.sha(stored),
-                   'producer_executed': prepared['unknown'] is None,
-                   'product': stored}
-            record = {'row': row, 'artifacts': {}, 'diagnostics': {}}
-            if store is not None:
-                store.put(prepared['invocation'], record)
-            rows[ident] = row
-            metrics['computed_stage_ids'].append(ident)
-            if row['producer_executed']:
-                metrics['executed_stage_ids'].append(ident)
-    # Cache hits and misses can be interleaved within a frontier. Preserve the
-    # original row insertion order as well as its canonical JSON meaning.
-    state = {'completed_stages': until, 'rows': {ident: rows[ident] for ident in order[:until]}}
+    for ident in order:
+        prepared = prepare(ident)
+        stage = prepared['stage']
+        stored = prepared['unknown']
+        if stored is None:
+            # Ports may name the same output but must be independently writable.
+            stored = registry[stage['producer_id']]['run'](
+                deepcopy(recipe['context']), deepcopy(stage['inputs']),
+                {name: deepcopy(rows[parent]['product']['values'][output])
+                 for name, parent, output in prepared['dependencies']})
+        row = {'invocation_sha256': prepared['invocation'],
+               'product_sha256': s.sha(stored),
+               'producer_executed': prepared['unknown'] is None,
+               'product': stored}
+        rows[ident] = row
+        metrics['computed_stage_ids'].append(ident)
+        if row['producer_executed']:
+            metrics['executed_stage_ids'].append(ident)
+    state = {'completed_stages': len(order), 'rows': rows}
     closure = {}
     for category in s.CATEGORIES:
         required_stages = [k for k in order if nodes[k]['category'] == category]
@@ -122,7 +72,7 @@ def run(snapshot_module, recipe, registry, *, store=None, stats=None):
     target_complete = all(closure[k]['execution_complete'] for k in recipe['required_categories'])
     result = {'schema': 'diadem.snapshot-graph-result.r11', 'recipe_sha256': recipe_sha,
         'state': state, 'category_closure': closure,
-        'status': 'STOPPED' if until < len(order) else 'EXECUTED' if target_complete else 'INCOMPLETE',
+        'status': 'EXECUTED' if target_complete else 'INCOMPLETE',
         'whole_generator_implemented_claim': False, 'production_authorised': False,
         'canon_changed': False, 'acceptance_declarations_are_not_verified_authority': True}
     metrics['completed'] = True

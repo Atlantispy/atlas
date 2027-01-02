@@ -876,8 +876,8 @@ the current reservoir; support is the total response from the initial reference.
 Output zero uses the reservoir allocation and pressure set by these policies, calculated once.
 
 [The W12 graph adapter](../../tools/run/w12_graph.py) registers this producer and a
-read-only field consumer through the retained R11 contract, R24 executor and R12
-cache. The consumer inspects actual arrays; it adds no downstream physics. W12
+read-only field consumer through the retained R11 contract and R24 executor.
+The consumer inspects actual arrays; it adds no downstream physics. W12
 does not silently retarget R31's historical tectonics operation.
 
 Exported fields keep their known/unknown meaning. When a regional snapshot has
