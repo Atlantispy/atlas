@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev868 - 2027-01-02
+
+### Optimisations
+
+- Scratch cleanup remembers surviving end-carry files on unbroken chains and skips cleanly retired intervals in set-aside folders. After a gap it reads the preceding checkpoint once if available. It reuses ancestor journals after successful loading and retries unreadable history and locked set-aside files at the next adoption. (#138)
+- Recycled set-aside folders follow their latest allocation across successive reopens. Cleanup now retires trailing scratch parked after a collision, and continuation bookings include its guards once per distinct attempt path. (#138)
+
 ## 0.1.0.dev867 - 2027-01-02
 
 ### Optimisations

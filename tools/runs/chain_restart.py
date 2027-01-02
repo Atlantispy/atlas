@@ -168,14 +168,29 @@ def _saved_attempts(earlier, profile, written_at, *, verify=False):
     """The output folders of the run in this save (#145): the live one, then those its journals record as set aside or
     parked by a restart. ``profile`` names the save where it now is, ``written_at`` where it was first written if elsewhere; an
     earlier journal that is not in the save ends the search."""
-    save, attempts = SP.save_root(profile), [Path(profile['output_directory'])]
+    save, attempts, seen, spellings = SP.save_root(profile), [], set(), set()
+
+    def add(path):
+        if path in spellings:
+            return
+        spellings.add(path)
+        key = chain._norm_path(path)
+        if key not in seen:
+            seen.add(key)
+            attempts.append(path)
+
+    add(Path(profile['output_directory']))
     for doc in chain.journal_history(earlier, save, SP, written_at, verify=verify):
         leftovers = chain.member(doc, 'resume', 'leftovers') or {}
         if leftovers.get('moved'):
-            attempts.append(Path(leftovers['aside'], 'attempt'))
-        archive = chain.member(doc, 'resume', 'mixed', 'archive')
+            add(Path(leftovers['aside'], 'attempt'))
+        mixed = chain.member(doc, 'resume', 'mixed') or {}
+        archive = mixed.get('archive')
         if archive:
-            attempts += [Path(archive, 'attempt'), Path(archive, 'trailing', 'attempt')]
+            add(Path(archive, 'attempt'))
+            add(Path(archive, 'trailing', 'attempt'))
+        for aside in mixed.get('reopen_asides') or ():
+            add(Path(aside, 'trailing', 'attempt'))
     return attempts
 
 

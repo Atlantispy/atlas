@@ -5513,7 +5513,6 @@ class AdoptedScratchRetirement(unittest.TestCase):
         c.key_differs = False
         c.run_log = None
         c._archived_through = -1
-        c._earlier_aside_selectors = None
         c._admitted_history = {}
         c._history_sp = None
         c._archive_disabled = True
@@ -6061,7 +6060,7 @@ class AdoptedScratchRetirement(unittest.TestCase):
                     j1_dir.mkdir()
                     subprocess.run(['cmd', '/c', 'mklink', '/J', str(j1_dir / 'queries'), str(outside)],
                                    check=True, stdout=subprocess.DEVNULL)
-                    iv1_chain._retire_tree(j1_dir / 'queries', str(save))
+                    iv1_chain._retire_tree(j1_dir / 'queries')
                     self.assertTrue(keep.is_file())
                     # 2) a junction sits inside queries alongside a regular file
                     j2_q = save / 'a_j2' / 'queries'
@@ -6069,7 +6068,7 @@ class AdoptedScratchRetirement(unittest.TestCase):
                     (j2_q / 'local.cache').write_bytes(b'retire-me')
                     subprocess.run(['cmd', '/c', 'mklink', '/J', str(j2_q / 'nested'), str(outside)],
                                    check=True, stdout=subprocess.DEVNULL)
-                    iv1_chain._retire_tree(j2_q, str(save))
+                    iv1_chain._retire_tree(j2_q)
                     self.assertTrue(keep.is_file())
                     self.assertFalse((j2_q / 'local.cache').exists())
                 finally:

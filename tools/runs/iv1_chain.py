@@ -363,6 +363,7 @@ only between steps; a bounded wait for each launch's start-gate RAM. Standard li
 import argparse
 import copy
 import ctypes
+import errno
 import functools
 import gzip
 import hashlib
@@ -782,15 +783,15 @@ _MISSING = object()
 
 
 def _project_history_resume(resume):
-    """Keep only ``from`` and the fields ``_doc_aside_selectors`` reads (no ``reused``, ``brand_rule``, or ``mixed.groups``)."""
+    """Keep only ``from`` and the fields ``_asides`` reads (no ``reused``, ``brand_rule``, or ``mixed.groups``)."""
     if type(resume) is not dict:
         return None
     out = {}
     if 'from' in resume:
         out['from'] = resume['from']
     left = resume.get('leftovers')
-    if type(left) is dict and left.get('moved') and type(left.get('aside')) is str:
-        out['leftovers'] = {'moved': True, 'aside': left['aside']}
+    if type(left) is dict and type(left.get('aside')) is str:
+        out['leftovers'] = {'moved': bool(left.get('moved')), 'aside': left['aside']}
     mix = resume.get('mixed')
     if type(mix) is dict:
         pmix = {}
@@ -2077,6 +2078,72 @@ def receive_check3(config, binding, profile_sha, receipt_path, receipt, captured
 
 
 class Chain:
+    _carries = None, ()         # (last interval adopted in this process, end-carry names left on disk afterwards)
+    _aside_from = 0             # first interval whose set-aside scratch has not yet been cleanly retired
+    _live_read = False          # True once every failure dump in self.attempt has been hashed in this process
+
+    _admitted = functools.cached_property(lambda self: {})      # (folder, save) -> bool from _safe_in_save
+    _dumps = functools.cached_property(lambda self: {})         # (size, sha256) -> Path kept for that failure dump
+    _kept_dumps = functools.cached_property(lambda self: set()) # currently retained dump Paths (O(1) membership)
+
+    @functools.cached_property
+    def _save(self):
+        """The folder this save lies in."""
+        return (self.move[2] if self.move is not None else
+                os.path.commonpath([os.path.abspath(self.attempt), os.path.abspath(self.store)]))
+
+    def _clearable(self, folder, save):
+        """Whether ``folder`` lies in ``save`` with no link on the way, settled once. None: unreadable now, ask again."""
+        key = folder, save
+        if key not in self._admitted:
+            try:
+                self._admitted[key] = _safe_in_save(folder, save)
+            except OSError:
+                return None
+        return self._admitted[key]
+
+    @functools.cached_property
+    def _asides(self):
+        """Set-aside folders named by this run's journals, latest allocation per normalised base path winning,
+        oldest first among surviving distinct folders. Read once: no folder is set aside after the first launch."""
+        written_at = self.move[1] if self.move is not None else self._save
+        sp = self._history_sp or (self.move[0] if self.move else self.save_points_module())
+        history = journal_history(
+            self.earlier, self._save, sp, written_at, verify=self.imported_save() is not None,
+            admitted=self._admitted_history_doc, on_admit=self._remember_history_doc)
+        found, prev_mix = {}, (None, 0)
+
+        def claim(path, holder, key=None):
+            if key is None:
+                key = _norm_path(path)
+            if holder is False:
+                found.pop(key, None)                    # unfinished later allocation supersedes any stale recycled claim
+                return
+            entry = Path(path), Path(path)/holder
+            if found.get(key) != entry:
+                found.pop(key, None)                    # recycled name with new role moves to its newer position
+                found[key] = entry
+
+        for doc in reversed([self.journal, *history]):
+            left, mix = (member(doc, 'resume', key) or {} for key in ('leftovers', 'mixed'))
+            if mix:
+                norm_archive = _norm_path(mix['archive'])
+                reopens = mix.get('reopen_asides') or ()
+                if norm_archive != prev_mix[0]:
+                    claim(mix['archive'], 'trailing', norm_archive)
+                    seen = 0
+                else:
+                    seen = prev_mix[1]
+                for path in reopens[seen:]:
+                    claim(path, 'trailing')
+                prev_mix = norm_archive, max(seen, len(reopens))
+            else:
+                prev_mix = None, 0
+            if left.get('aside'):
+                claim(left['aside'], '' if left.get('moved') else False)
+        self._drop_history_views()
+        return list(found.values())
+
     finished = late = None      # class defaults: the reused step whose checks had ended; the one owed its checkpoint
 
     @staticmethod
@@ -2139,7 +2206,6 @@ class Chain:
         self._lineage = None
         self._admitted_history = {}
         self._history_sp = None
-        self._earlier_aside_selectors = None
         self.admission_changes = set()
         self.reused_recorded = []                      # R-3: steps reused as recorded (place 3)
         self.pause_proved, self.brand_checked = False, False   # B-2, B-1
@@ -2362,7 +2428,7 @@ class Chain:
         aside = self.save_points_module().ordinary_path(aside)
         origin = record['origin']
         imported = self.imported_save()
-        save = self._save_folder()
+        save = self._save
         confine = imported if imported is not None else (save if inside(origin['path'], save) else None)
         if imported is not None:
             raw_original, _ = read_journal(origin['path'], origin['sha256'], save=imported, verify=True)
@@ -3384,10 +3450,6 @@ class Chain:
             for label, root in self.trees.items()}
         self.save()
 
-    def _save_folder(self):
-        return (self.move[2] if self.move is not None else
-                os.path.commonpath([os.path.abspath(self.attempt), os.path.abspath(self.store)]))
-
     def _lineage_index(self):
         if self._lineage is None:
             self._lineage = {}
@@ -3420,8 +3482,8 @@ class Chain:
     def _record_admitted_history(self, path, sha, confine, written_at, verified, raw_doc,
                                  *, sp=None, need_history=True, launch_facts=None, rebased_resume=_MISSING):
         """Cache projected launch facts (and history view only while retirement selectors remain unsettled)."""
-        save = self._save_folder()
-        if need_history and self._earlier_aside_selectors is None and 'resume' in self.journal:
+        save = self._save
+        if need_history and '_asides' not in self.__dict__ and 'resume' in self.journal:
             raw_hist = _project_history_resume(raw_doc.get('resume'))
             if raw_hist is not None:
                 if sp is None:
@@ -3439,7 +3501,7 @@ class Chain:
         self._admitted_history[key] = (verified, history_resume, launch_facts)
 
     def _drop_history_views(self):
-        """Release history-only resume views once retirement selectors are settled or disabled."""
+        """Release history-only resume views once retirement selectors are settled."""
         for key, (verified, _, launch_facts) in self._admitted_history.items():
             self._admitted_history[key] = (verified, _MISSING, launch_facts)
 
@@ -3450,7 +3512,7 @@ class Chain:
         if node is not None and (not need_steps or node['steps'] is not None):
             return node
         path, imported = Path(ref['path']), self.imported_save()
-        save = self._save_folder()
+        save = self._save
         confine = imported if imported is not None else (save if inside(path, save) else None)
         written_at = self.move[1] if self.move is not None else save
         if not need_steps and confine is not None:
@@ -3925,186 +3987,160 @@ class Chain:
         Root's start mesh stays until interval 1 adopts, because interval 1 restores it.
         Each interval's end-carry cache stays until the next interval adopts, because interval n+1 reads it."""
         n = stage_index(mode)
-        to_retire_q = []
-        seen_paths = set()
-        if os.path.lexists(self.queries) and not os.path.islink(self.queries) and self.queries.is_dir():
-            if n >= 1:
-                for path in sorted(self.queries.iterdir()):
-                    if (_RETIRED_QUERY_CACHE_RE.fullmatch(path.name)
-                            and path.is_file() and not path.is_symlink() and path not in seen_paths):
-                        seen_paths.add(path)
-                        to_retire_q.append(path)
-            if n >= 2:
-                prev_adopt = next(
-                    (s for s in (*reversed(self.journal['steps']),
-                                 *reversed((self.earlier or {}).get('steps') or ()))
-                     if step_interval(s['step']) == n - 1 and s['step'].endswith('-adopt')
-                     and type(s.get('checkpoint')) is dict),
-                    None,
-                )
-                if prev_adopt is not None:
-                    prev_q = read_checkpoint(prev_adopt['checkpoint'], save=self.imported_save()).get('queries') or {}
-                    for name in sorted(prev_q):
-                        if _RETIRED_END_CARRY_RE.fullmatch(name):
-                            path = self.queries / name
-                            if path.is_file() and not path.is_symlink() and path not in seen_paths:
-                                seen_paths.add(path)
-                                to_retire_q.append(path)
-        prior_same_step = next(
-            (s.get('retired_queries') for s in reversed((self.earlier or {}).get('steps') or ())
-             if type(s) is dict and s.get('step') == entry['step']),
-            None,
-        )
-        prior_retired = {
-            name for name in (prior_same_step or ())
-            if type(name) is str and not os.path.lexists(self.queries / name)
-        }
-        if to_retire_q or prior_retired:
-            planned = sorted(prior_retired | {p.relative_to(self.queries).as_posix() for p in to_retire_q})
-            entry['retired_queries'] = planned
+        to_retire, carries = [], []
+        own = self.imported_save()                       # None for a save its owner continues in place
+        clear = n >= 1 and self._clearable(self.queries, own if own and inside(self.queries, own) else self.queries)
+        if clear and self.queries.is_dir():
+            adopted, before = self._carries
+            if n >= 2 and adopted != n - 1:              # this process did not adopt n-1: its checkpoint lists what it left
+                last = interval_steps(n - 1)[3]
+                steps = itertools.chain(reversed(self.journal['steps']),
+                                        reversed((self.earlier or {}).get('steps', ())))
+                prev = next((s for s in steps if s['step'] == last and 'checkpoint' in s), None)
+                before = () if prev is None else (
+                    read_checkpoint(prev['checkpoint'], save=own).get('queries') or ())
+            files = sorted(self.queries.iterdir())
+            carries = [path for path in files if _RETIRED_END_CARRY_RE.fullmatch(path.name)]
+            to_retire = [path for path in files if _RETIRED_QUERY_CACHE_RE.fullmatch(path.name)]
+            to_retire += [path for path in carries if path.name in before]
+        earlier_steps = (self.earlier or {}).get('steps') or ()
+        prior = (next((s.get('retired_queries', ()) for s in reversed(earlier_steps)
+                       if s['step'] == entry['step']), ())
+                 if earlier_steps and step_number(earlier_steps[-1]['step']) >= step_number(entry['step']) else ())
+        retired = {name for name in prior if not os.path.lexists(self.queries/name)}
+        if to_retire or retired:
+            entry['retired_queries'] = sorted(retired | {path.name for path in to_retire})
             self.save(durable=self.home_admission is not None)  # durable before unlinking for crash safety
-            retired_ok = set(prior_retired)
-            for path in to_retire_q:
-                if _try_unlink(path):
-                    retired_ok.add(path.relative_to(self.queries).as_posix())
-            if retired_ok:
-                entry['retired_queries'] = sorted(retired_ok)
+            retired.update(path.name for path in to_retire if _try_unlink(path))
+            if retired:
+                entry['retired_queries'] = sorted(retired)
             else:
-                entry.pop('retired_queries', None)
-        if n >= 1:
-            heat = self.attempt.parent / 'completed-heat'
-            if os.path.lexists(heat) and not os.path.islink(heat) and heat.is_dir():
-                keys = set()
-                if type(receipt) is dict and type(receipt.get('mesh_saves')) is list:
-                    for item in receipt['mesh_saves']:
-                        key = item.get('key') if type(item) is dict else None
-                        if is_sha(key):
-                            keys.add(key)
-                for s in self.journal['steps']:
-                    if type(s.get('pending_heat_retire')) is list:
-                        keys.update(k for k in s['pending_heat_retire'] if is_sha(k))
-                still_locked = []
-                for key in sorted(keys):
-                    for suffix in ('.mesh-r1.z', '.mesh-r1.json'):
-                        path = heat / f'{key}{suffix}'
-                        if path.is_file() and not path.is_symlink() and not _try_unlink(path):
-                            still_locked.append(key)
-                            break
-                if still_locked:
-                    entry['pending_heat_retire'] = still_locked
-                try:
-                    if not any(heat.iterdir()):
-                        heat.rmdir()
-                except OSError:
-                    pass
+                del entry['retired_queries']
+        if clear:
+            self._carries = n, {path.name for path in carries} - retired
+        heat = self.attempt.parent/'completed-heat'
+        if n >= 1 and self._clearable(heat, own or heat) and heat.is_dir():
+            keys = {row['key'] for row in receipt.get('mesh_saves', ())}
+            for step in self.journal['steps']:
+                keys.update(step.get('pending_heat_retire', ()))
+            if own is not None:                          # confine received/imported keys to leaf SHA digests
+                keys = {key for key in keys if is_sha(key)}
+            locked = [key for key in sorted(keys)
+                      if not all([_try_unlink(heat/f'{key}{suffix}') for suffix in ('.mesh-r1.z', '.mesh-r1.json')])]
+            if locked:
+                entry['pending_heat_retire'] = locked
+            _rmdir_if_empty(heat)
         self._retire_adopted_aside_scratch(n)
 
     def _retire_adopted_aside_scratch(self, n):
         """#147: once interval ``n`` is durably adopted, retire bulky disposable scratch from in-save set-aside
         folders named by this run's journal history, keeping guard records (#145), rollback archives (``protected-*``
-        and ``mixed.archive/attempt``/``finalise``), small JSON receipts, and unique failure dumps."""
-        if 'resume' not in self.journal or self._earlier_aside_selectors is False:
+        and ``mixed.archive/attempt``/``finalise``), small JSON receipts, and unique failure dumps. Anything that
+        cannot be read or removed is tried again at the next adoption."""
+        if 'resume' not in self.journal:
             return
-        save = self._save_folder()
-        if self._earlier_aside_selectors is None:
-            selectors = {}
-            try:
-                sp = self._history_sp or (self.move[0] if self.move else self.save_points_module())
-                written_at = self.move[1] if self.move else save
-                for doc in journal_history(
-                        self.earlier, save, sp, written_at,
-                        verify=self.imported_save() is not None,
-                        admitted=self._admitted_history_doc,
-                        on_admit=self._remember_history_doc):
-                    for role, path in reversed(list(_doc_aside_selectors(doc))):
-                        key = (role, _norm_path(path))
-                        selectors.pop(key, None)
-                        selectors[key] = (role, path)
-            except (OSError, ChainStop):
-                self._earlier_aside_selectors = False
-                self._drop_history_views()
-                return
-            self._earlier_aside_selectors = tuple(reversed(selectors.values()))
-            self._drop_history_views()
-            del selectors
         try:
-            seen_failures = None
-            seen_bases, seen_stores, seen_attempts = set(), set(), set()
+            asides = self._asides
+        except (OSError, ChainStop):
+            return
+        clean, live_due = True, not self._live_read
 
-            def _failure_signatures():
-                nonlocal seen_failures
-                if seen_failures is None:
-                    seen_failures = set()
-                    if _safe_in_save(self.attempt, save) and self.attempt.is_dir():
-                        for dp, dirs, fns in os.walk(self.attempt, topdown=True):
-                            dirs[:] = [d for d in dirs if not _is_reparse(os.path.join(dp, d))]
-                            for fn in sorted(fns):
-                                if '-failure-' in fn:
-                                    fp = Path(dp) / fn
-                                    if not _is_reparse(fp) and fp.is_file():
-                                        try:
-                                            seen_failures.add((fp.stat().st_size, sha_file(fp)))
-                                        except OSError:
-                                            pass
-                return seen_failures
+        def drop(path):
+            nonlocal clean
+            clean = _try_unlink(path) and clean
 
-            for role, base in itertools.chain(self._earlier_aside_selectors, _doc_aside_selectors(self.journal)):
-                key = _norm_path(base)
-                new_base = key not in seen_bases
-                if new_base:
-                    seen_bases.add(key)
-                    _retire_tree(base / 'completed-heat', save)
-                    _retire_tree(base / 'queries', save)
-                if role in ('left', 'mixed'):
-                    root = base if role == 'left' else base / 'trailing'
-                    store_dir = root / 'store'
-                    key = _norm_path(store_dir)
-                    if key not in seen_stores:
-                        seen_stores.add(key)
-                        if _safe_in_save(store_dir, save) and store_dir.is_dir():
-                            for m in range(n + 1):
-                                for suffix in ('', '-wal', '-shm', '-journal'):
-                                    fp = store_dir / f'interval-{m:04d}.sqlite{suffix}'
-                                    if not _is_reparse(fp) and fp.is_file():
-                                        _try_unlink(fp)
-                            _rmdir_if_empty(store_dir, save)
-                    att_dir = root / 'attempt'
-                    key = _norm_path(att_dir)
-                    if key not in seen_attempts and _safe_in_save(att_dir, save) and att_dir.is_dir():
-                        seen_attempts.add(key)
-                        for m in range(n + 1):
+        def keep_one(dump):
+            """Keep the first copy of each failure dump; a live copy comes before a set-aside one."""
+            nonlocal clean, live_due
+            if live_due:                            # at most once per pass, until every live dump has been read
+                live_due, self._live_read = False, self._note_live_dumps()
+                clean = clean and self._live_read
+            if dump in self._kept_dumps:            # already kept by an earlier pass
+                return
+            try:
+                info = dump.lstat()
+            except FileNotFoundError:
+                return
+            except OSError:                         # held by another program
+                clean = False
+                return
+            if (stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & REPARSE)
+                    or not stat.S_ISREG(info.st_mode)):
+                return
+            try:
+                key = info.st_size, sha_file(dump)
+            except FileNotFoundError:
+                return
+            except OSError:                         # held by another program
+                clean = False
+                return
+            if self._dumps.setdefault(key, dump) == dump:
+                self._kept_dumps.add(dump)
+            else:
+                drop(dump)
+
+        todo = range(self._aside_from, n + 1)
+        for base, holder in asides:
+            try:
+                admitted = self._clearable(base, self._save)
+                if not admitted:
+                    clean = clean and admitted is not None
+                    continue
+                if self._aside_from == 0:
+                    for name in ('completed-heat', 'queries'):
+                        clean = _retire_tree(base/name) and clean
+                if holder == base or (not _is_reparse(holder) and holder.is_dir()):
+                    store, attempt = holder/'store', holder/'attempt'
+                    if not _is_reparse(store) and store.is_dir():
+                        for m in todo:
+                            for suffix in ('', '-wal', '-shm', '-journal'):
+                                drop(store/f'interval-{m:04d}.sqlite{suffix}')
+                        clean = _rmdir_if_empty(store) and clean
+                    if not _is_reparse(attempt) and attempt.is_dir():
+                        for m in todo:
+                            mode = stage_name(m)
                             for kind in ('run', 'reader'):
-                                stage_dir = att_dir / folder(kind, stage_name(m))
-                                if not _safe_in_save(stage_dir, save) or not stage_dir.is_dir():
+                                stage = attempt/folder(kind, mode)
+                                if _is_reparse(stage) or not stage.is_dir():
                                     continue
-                                for fp in sorted(stage_dir.iterdir()):
-                                    if _is_reparse(fp) or not fp.is_file():
-                                        continue
-                                    name = fp.name
+                                for path in sorted(stage.iterdir()):
+                                    name = path.name
                                     if name in ('run.guard.json', 'reopen.guard.json'):
                                         continue
                                     if (name == MEASUREMENT_STORE or name.startswith(MEASUREMENT_STORE + '-')
                                             or name == 'dev-stage-timing.jsonl'
                                             or ('.check3-' in name and name.endswith('.jsonl'))):
-                                        _try_unlink(fp)
+                                        drop(path)
                                     elif '-failure-' in name:
-                                        try:
-                                            sig = (fp.stat().st_size, sha_file(fp))
-                                        except OSError:
-                                            continue
-                                        seen = _failure_signatures()
-                                        if sig in seen:
-                                            _try_unlink(fp)
-                                        else:
-                                            seen.add(sig)
-                                _rmdir_if_empty(stage_dir, save)
-                        _rmdir_if_empty(att_dir, save)
-                    if role == 'mixed':
-                        _rmdir_if_empty(root, save)
-                if new_base:
-                    _rmdir_if_empty(base, save)
-        except (OSError, ChainStop):
-            return
+                                        keep_one(path)
+                                clean = _rmdir_if_empty(stage) and clean
+                        clean = _rmdir_if_empty(attempt) and clean
+                    if holder != base:
+                        clean = _rmdir_if_empty(holder) and clean
+                clean = _rmdir_if_empty(base) and clean
+            except OSError:                         # this folder waits for the next adoption; others continue
+                clean = False
+        if clean:
+            self._aside_from = n + 1
+
+    def _note_live_dumps(self):
+        """Note each failure dump in self.attempt as the copy to keep. False when any dump or folder could not be read."""
+        errors = []
+        for here, _, names in os.walk(self.attempt, onerror=errors.append):
+            for name in names:
+                if '-failure-' in name:
+                    dump = Path(here)/name
+                    try:
+                        key = dump.lstat().st_size, sha_file(dump)
+                    except OSError as error:
+                        errors.append(error)
+                        continue
+                    prev = self._dumps.get(key)
+                    if prev != dump:
+                        self._kept_dumps.discard(prev)
+                        self._dumps[key] = dump
+                        self._kept_dumps.add(dump)
+        return not errors
 
     def overlap_stage(self, mode, expected_outputs):
         """o4 (chain_overlap_r4.py:953-1072): the producer and an admitted-ahead reader, each through its entry's own
@@ -4780,22 +4816,9 @@ def intent_digest(intent):
 
 
 _RETIRED_QUERY_CACHE_RE = re.compile(
-    r'^[0-9a-f]{64}\.(?:(?:\d{4}\.(?:queries|psup|trace|walls)|interfaces)\.(?:log|cache)|[a-z0-9_-]+\.b2frame)$'
+    r'^[0-9a-f]{64}\.(?:(?:\d{4,}\.(?:queries|psup|trace|walls)|interfaces)\.(?:log|cache)|[a-z0-9_-]+\.b2frame)$'
 )
-_RETIRED_END_CARRY_RE = re.compile(r'^[0-9a-f]{64}\.\d{4}\.end-carry\.(?:log|cache)$')
-
-
-def _doc_aside_selectors(doc):
-    """Yield ``(role, Path)`` retirement selectors for one journal doc in intra-doc order."""
-    left = member(doc, 'resume', 'leftovers') or {}
-    if left.get('moved') and type(left.get('aside')) is str:
-        yield ('left', Path(left['aside']))
-    mix = member(doc, 'resume', 'mixed') or {}
-    if type(mix.get('archive')) is str:
-        yield ('mixed', Path(mix['archive']))
-    for p in (mix.get('reopen_asides') or ()):
-        if type(p) is str:
-            yield ('reopen', Path(p))
+_RETIRED_END_CARRY_RE = re.compile(r'^[0-9a-f]{64}\.\d{4,}\.end-carry\.(?:log|cache)$')
 
 
 def journal_history(doc, save, sp, written_at=None, *, verify=False, admitted=None, on_admit=None):
@@ -4804,17 +4827,23 @@ def journal_history(doc, save, sp, written_at=None, *, verify=False, admitted=No
         yield doc
         ref = member(doc, 'resume', 'from')
         if (type(ref) is not dict or type(ref.get('path')) is not str or not is_sha(ref.get('sha256'))
-                or not inside(ref['path'], save) or not os.path.lexists(ref['path'])):
+                or not inside(ref['path'], save)):
             return
         hit = admitted(ref, save, sp, written_at, verify) if admitted is not None else None
         if hit is not None:
             doc = hit
             continue
-        if verify:
-            raw_doc, _ = read_journal(ref['path'], ref['sha256'], save=save, verify=True, exists=True)
-        else:
-            path = ordinary_file(ref['path'], save)
-            raw_doc = replay_events(path, load_json(path), save=save, verify=False)
+        try:
+            if verify:
+                head, _ = read_journal_head(ref['path'], ref['sha256'], save=save, exists=True)
+                path = ref['path']
+            else:
+                path = ordinary_file(ref['path'], save)
+                head = load_json(path)
+        except FileNotFoundError:
+            return
+        raw_doc = replay_events(path, head, save=save, verify=verify)
+        del head
         if admitted is not None or on_admit is not None:
             raw_hist = _project_history_resume(raw_doc.get('resume'))
             history_resume = (sp.relocate(raw_hist, written_root((sp, written_at or save), raw_doc), save)
@@ -4829,11 +4858,11 @@ def journal_history(doc, save, sp, written_at=None, *, verify=False, admitted=No
 
 
 def _is_reparse(path):
-    """True when ``path`` is a symlink, Windows junction, mount point, or unreadable reparse point."""
+    """True for a symlink, junction or mount point; False for anything else, or nothing. Unreadable paths raise OSError."""
     try:
         info = os.lstat(path)
-    except OSError:
-        return True
+    except FileNotFoundError:
+        return False
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & REPARSE)
 
 
@@ -4850,41 +4879,35 @@ def _safe_in_save(path, save):
         cur = cur.parent
 
 
-def _rmdir_if_empty(path, save):
-    if not _safe_in_save(path, save) or not path.is_dir():
-        return
+def _rmdir_if_empty(path):
+    """Remove a folder when empty. False when another error prevents removal."""
     try:
-        if not os.listdir(path):
-            os.rmdir(path)
-    except OSError:
-        pass
+        os.rmdir(path)
+    except FileNotFoundError:
+        return True
+    except OSError as error:
+        return error.errno in (errno.ENOTEMPTY, errno.EEXIST)
+    return True
 
 
-def _prune_empty_dirs(root, save):
-    if not _safe_in_save(root, save) or not root.is_dir():
-        return
-    visited = []
-    for dp, dirs, _ in os.walk(root, topdown=True):
-        dirs[:] = [d for d in dirs if not _is_reparse(os.path.join(dp, d))]
-        visited.append(dp)
-    for dp in reversed(visited):
-        try:
-            if not _is_reparse(dp) and not os.listdir(dp):
-                os.rmdir(dp)
-        except OSError:
-            pass
+def _retire_tree(root):
+    """Delete an admitted set-aside folder's files, then its empty folders, never entering a link. False when retry is needed."""
+    if _is_reparse(root):
+        return True
+    clean, folders = True, []
 
+    def unread(error):
+        nonlocal clean
+        clean = clean and isinstance(error, FileNotFoundError)          # absent folder: nothing to delete
 
-def _retire_tree(root, save):
-    if not _safe_in_save(root, save) or not root.is_dir():
-        return
-    for dp, dirs, fns in os.walk(root, topdown=True):
-        dirs[:] = [d for d in dirs if not _is_reparse(os.path.join(dp, d))]
-        for fn in sorted(fns):
-            fp = Path(dp) / fn
-            if not _is_reparse(fp) and fp.is_file():
-                _try_unlink(fp)
-    _prune_empty_dirs(root, save)
+    for here, inner, names in os.walk(root, onerror=unread):
+        inner[:] = [name for name in inner if not _is_reparse(os.path.join(here, name))]
+        folders.append(here)
+        for name in names:
+            clean = _try_unlink(Path(here)/name) and clean
+    for here in reversed(folders):
+        clean = _rmdir_if_empty(here) and clean
+    return clean
 
 
 def _try_unlink(path, *, tries=3, delay=0.02):
@@ -4903,20 +4926,15 @@ def _try_unlink(path, *, tries=3, delay=0.02):
 
 def _retired_queries_after(doc, after_step_num=0):
     """Query cache names retired by an adoption strictly after ``after_step_num``."""
-    if type(doc) is not dict:
-        return set()
     out = set()
-    for step in doc.get('steps') or ():
-        if type(step) is dict and type(step.get('step')) is str and step['step'].endswith('-adopt'):
-            if step_number(step['step']) > after_step_num and (passed_in(step) or step.get('status') == ADOPTED):
-                rq = step.get('retired_queries')
-                if type(rq) is list:
-                    out.update(name for name in rq if type(name) is str)
-    rerun = member(doc, 'resume', 'rerun_from')
-    if type(rerun) is not str or after_step_num < step_number(rerun):
-        carry = member(doc, 'resume', 'retired_queries')
-        if type(carry) is list:
-            out.update(name for name in carry if type(name) is str)
+    for step in doc['steps']:
+        if (step['step'].endswith('-adopt') and step_number(step['step']) > after_step_num
+                and step.get('status') == ADOPTED):
+            out.update(step.get('retired_queries', ()))
+    resume = doc.get('resume') or {}
+    rerun = resume.get('rerun_from')
+    if rerun is None or after_step_num < step_number(rerun):
+        out.update(resume.get('retired_queries', ()))
     return out
 
 
