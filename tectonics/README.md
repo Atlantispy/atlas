@@ -180,9 +180,9 @@ are not qualified morphology or geological acceptance.
 | --- | --- | --- |
 | Precursor | — | `python -I -B tectonics/tools/report/visual_qa.py --output /new/path` |
 | Local rheology | — | `python -I -B tectonics/tools/report/visual_r3.py --output /new/path` |
-| Steady 2-D mechanics | — | `python -I -B tectonics/tools/report/visual_stokes_r4_1.py --output /new/path` |
+| Steady 2-D mechanics | — | `python -I -B tectonics/tools/report/visual_stokes_r4_1.py --output /new/path` (requires a git clone for test fixtures and inventory) |
 | Thermal/composition evolution | — | `python -I -B tectonics/tools/report/visual_thermochemical_r4_2.py --output /new/path` |
-| Variable mechanics | [Execution contract](docs/OPTIMISATION_REFERENCE.md#3cr4-3-execution) | `python -I -B tectonics/tools/report/visual_variable_stokes_r4_3.py --output /new/path` |
+| Variable mechanics | [Execution contract](docs/OPTIMISATION_REFERENCE.md#3cr4-3-execution) | `python -I -B tectonics/tools/report/visual_variable_stokes_r4_3.py --output /new/path` (requires a git clone for test fixtures and inventory) |
 | W05 extension | Motion, load/support and save/reopen/resume historical [record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-acceptance.json) (standalone timing scripts retired) | |
 | W06 spreading | Historical cooling/history/margin/workflow records ([cooling](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-cooling-timing.json), [history](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-history-timing.json), [margin](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-margin-timing.json), [workflow](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-acceptance.json); standalone timing scripts retired) | |
 | W07 coupling | Thermal/mechanical coupling refinement tests in `tectonics/tests/regional/test_w07_{thermomechanical,regional_rheology}.py` (standalone diagnostic script last available at `849555af`) | |

@@ -283,11 +283,14 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
             diagnostic = getattr(error, 'differential_force_failure', None)
             folder = os.environ.get('ATLAS_FOCUSED_ARTIFACT_DIR')
             if diagnostic is not None and folder:
-                record = diagnostic.record()
-                name = 'differential-force-failure-%s-%02d.json' % (record['iteration_id'][:16], record['attempt'])
-                with (Path(folder)/name).open('x', encoding='utf-8', newline='\n') as stream:
-                    json.dump(record, stream, sort_keys=True, indent=2, allow_nan=False)
-                    stream.write('\n')
+                try:
+                    record = diagnostic.record()
+                    name = 'differential-force-failure-%s-%02d.json' % (record['iteration_id'][:16], record['attempt'])
+                    with (Path(folder)/name).open('x', encoding='utf-8', newline='\n') as stream:
+                        json.dump(record, stream, sort_keys=True, indent=2, allow_nan=False)
+                        stream.write('\n')
+                except Exception as dump_error:
+                    error.add_note(f'Differential force diagnostic dump failed: {dump_error!r}')
             raise
         interval, partition = proposal.interval, proposal.partition
         source, measured = proposal.source_flow_stage, proposal.native_faces
@@ -315,15 +318,18 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
             if folder:
                 # Capture the exact already-computed operands once, not a
                 # replacement flow or a new scientific acceptance condition.
-                with budget.reserve(131072+12*(len(measured._json)+len(projection._json)),
-                                    category='test-native-directed-failure-encode'):
-                    diagnostic = dict(native=measured.record(), projection=projection.record(),
-                        max_width_m3=V._encoded(width), max_leaves=native_leaf_limit,
-                        details=getattr(error, 'directed_details', None), error=str(error))
-                    with (Path(folder)/('native-directed-failure-%02d.json' %
-                            (before_head['intervals']+1))).open('x', encoding='utf-8', newline='\n') as stream:
-                        json.dump(diagnostic, stream, sort_keys=True, indent=2, allow_nan=False)
-                        stream.write('\n')
+                try:
+                    with budget.reserve(131072+12*(len(measured._json)+len(projection._json)),
+                                        category='test-native-directed-failure-encode'):
+                        diagnostic = dict(native=measured.record(), projection=projection.record(),
+                            max_width_m3=V._encoded(width), max_leaves=native_leaf_limit,
+                            details=getattr(error, 'directed_details', None), error=str(error))
+                        with (Path(folder)/('native-directed-failure-%02d.json' %
+                                (before_head['intervals']+1))).open('x', encoding='utf-8', newline='\n') as stream:
+                            json.dump(diagnostic, stream, sort_keys=True, indent=2, allow_nan=False)
+                            stream.write('\n')
+                except Exception as dump_error:
+                    error.add_note(f'Native directed diagnostic dump failed: {dump_error!r}')
             raise
         finite = owner._finite.restore(owner._bound(spatial_state)['finite_stock_state'])
         radius = Q(sphere.network.sphere.radius_m)
@@ -368,10 +374,13 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
                                     ('physical_stream_failure', 'physical-stream-failure')):
                 diagnostic = getattr(error, attribute, None)
                 if diagnostic is not None and folder:
-                    with (Path(folder)/('%s-%02d.json' % (name, before_head['intervals']+1))).open(
-                            'x', encoding='utf-8', newline='\n') as stream:
-                        json.dump(diagnostic, stream, sort_keys=True, indent=2, allow_nan=False)
-                        stream.write('\n')
+                    try:
+                        with (Path(folder)/('%s-%02d.json' % (name, before_head['intervals']+1))).open(
+                                'x', encoding='utf-8', newline='\n') as stream:
+                            json.dump(diagnostic, stream, sort_keys=True, indent=2, allow_nan=False)
+                            stream.write('\n')
+                    except Exception as dump_error:
+                        error.add_note(f'{name} diagnostic dump failed: {dump_error!r}')
             if folder:
                 from atlas_tectonics._private.integration.heat.runtime_radial_fixture import capture_ale_replay
                 try:
@@ -422,11 +431,14 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
                     diagnostic = getattr(error, attribute, None)
                     if diagnostic is None:
                         continue
-                    target = Path(folder)/('%s-%02d.json.gz' % (name, number))
-                    with target.open('xb') as raw, gzip.GzipFile(fileobj=raw, mode='wb', mtime=0) as packed:
-                        packed.write(json.dumps(diagnostic, sort_keys=True, separators=(',', ':'),
-                                                allow_nan=False).encode('ascii'))
-                    print('Final trace/closure replay retained:', target.name, flush=True)
+                    try:
+                        target = Path(folder)/('%s-%02d.json.gz' % (name, number))
+                        with target.open('xb') as raw, gzip.GzipFile(fileobj=raw, mode='wb', mtime=0) as packed:
+                            packed.write(json.dumps(diagnostic, sort_keys=True, separators=(',', ':'),
+                                                    allow_nan=False).encode('ascii'))
+                        print('Final trace/closure replay retained:', target.name, flush=True)
+                    except Exception as dump_error:
+                        error.add_note(f'{name} diagnostic dump failed: {dump_error!r}')
             raise
         TIMING.checkpoint('geometry-final-trace-and-closure-certified')
         # The exact closure names the components that carry material: those

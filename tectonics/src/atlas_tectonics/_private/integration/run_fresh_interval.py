@@ -1517,15 +1517,6 @@ def _require_heat_pool_route(enabled, *, number, seed, stop_before_advance):
                 '--require-heat-pool needs a strict diagnostic first interval with a prior-profile seed')
 
 
-# Inserted before run_fresh_interval.command; only stdlib and existing RUN used.
-def pressure_launch_environment(environ=None):
-    values = os.environ if environ is None else environ
-    result = {key: value for key, value in values.items() if not key.upper().startswith('PYTHON')}
-    result.update(PYTHONHASHSEED='0',
-                  OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
-    return result
-
-
 @protect_profile
 def command(profile, python, *, mode, stop_before_advance=False, seed=None, start_gate=None,
             interval=None, parent_adopted_sha256=None, record_failed_prior=False,
@@ -1752,7 +1743,7 @@ def main(argv=None):
             return 0
         SG.admit(gate, MONITOR.free_memory())
         output.mkdir(exist_ok=False)
-        return subprocess.call(argv, env=pressure_launch_environment(), cwd=output)
+        return subprocess.call(argv, env=RUN.launch_environment(), cwd=output)
 
 
 if __name__ == '__main__':

@@ -85,6 +85,10 @@ the paths on Windows and `:` on POSIX. The parallel test runner supplies the tec
 path through `--src` and inherits the shared path. CI applies one gate to both maintained
 tectonics test populations.
 
+Guarded prepared and fresh runs and their restart readers strip inherited `PYTHON*`
+variables, including `PYTHONPATH`, and set `PYTHONHASHSEED=0`. Install `atlas_shared`
+in the launched interpreter or otherwise make it importable there without `PYTHONPATH`.
+
 The [source move table](SOURCE_MOVES.tsv) records the previous tree paths and their homes
 in the commit that adds the table. Sealed receipts retain their original paths and source
 digests. Verify a sealed receipt against the revision that issued it, using the table to

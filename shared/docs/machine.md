@@ -13,7 +13,7 @@ Execution only: nothing here enters a scientific result.
 - `free_memory`, `machine_memory`, `process_rss`: free and total physical memory and live `(parent_rss_bytes, tree_rss_bytes)` in bytes (`None` if the tree reading is incomplete).
 - `launch_load`, `load_series`: the one CPU sample a launch decides from, and a record of the load after it.
 - `tree_mark`, `others_load`: the share of logical CPUs other processes kept busy between two marks.
-- `Timings`, `use_store`, `save_store`: one pass's measured samples and the per-machine store they are kept in.
+- `Timings`, `use_store`, `save_store`: one pass's measured samples and the per-machine store they are kept in. Concurrent save_store calls write machine-resources.json without a cross-process lock. One writer can lose another's latest advisory samples. Later runs replenish them. Scientific results do not depend on these samples.
 
 [`resources_gate.py`](../src/atlas_shared/machine/resources_gate.py): decisions
 

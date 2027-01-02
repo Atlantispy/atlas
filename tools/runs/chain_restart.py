@@ -1144,6 +1144,10 @@ def stage_restart(
             if changed and chain.step_number(earliest_affected_step) < chain.step_number(frontier)
             else frontier
         )
+        if (imported is None and earlier.get('status') == 'STEP_LIMIT_REACHED'
+                and check_config.get('stop_after') == '1-root-producer'
+                and predicted_first_step != '1-root-producer'):
+            check_config.pop('stop_after')  # The resumed steps start past this limit.
 
         complete_intervals = chain.complete_adopted_intervals(earlier['steps'])
         needs_mixed = changed and chain.step_interval(predicted_first_step) < complete_intervals

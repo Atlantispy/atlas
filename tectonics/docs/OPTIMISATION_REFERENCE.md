@@ -2025,6 +2025,7 @@ membership, and ran 14 explicitly selected execution/storage safeguards.
 `tools/check/check_w11_scale.py` remains available for the scale harness (run from
 the repository root with the `tectonics/` prefix); no automatic benchmark replay
 or whole suite occurs.
+Use a git clone for this harness. The source ZIP omits required fixtures and `tests/integration/test_w11_scale.py`.
 
 
 ### W11 candidate decisions and check coverage

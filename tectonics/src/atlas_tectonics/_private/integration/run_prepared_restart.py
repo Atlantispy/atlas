@@ -142,8 +142,8 @@ def pinned_json(path, pin, limit=MAX_CONFIG, *, verify_pin=True):
 
 
 def launch_environment():
-    environment = dict(os.environ, **LAUNCH_ENV)
-    environment.pop('PYTHONDONTWRITEBYTECODE', None)
+    environment = {key: value for key, value in os.environ.items() if not key.upper().startswith('PYTHON')}
+    environment.update(LAUNCH_ENV, MKL_NUM_THREADS='1')
     return environment
 
 

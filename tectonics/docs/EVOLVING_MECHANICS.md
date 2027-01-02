@@ -210,6 +210,7 @@ later [A3 capacity repair](https://github.com/Atlantispy/atlas/blob/1542b8d717ff
 raised that cap to 512 files.
 
 The bounded runner is `tectonics/tools/check/check_evolving_inputs.py --report NEW.json`.
+Use a git clone because the source ZIP omits the test fixtures it imports and binds.
 It measures three changed regional requests and three changed elastic/load
 scenarios, cold versus prepared, including setup, source checks, complete output
 hashing and close. Upstream fixture construction and imports are excluded. It

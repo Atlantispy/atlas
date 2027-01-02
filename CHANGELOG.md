@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev844 - 2027-01-01
+
+- Convection reports compare saved fields from the last save at or before the steady window's start through the endpoint and report the span. An earlier save can make the comparison stricter.
+- Guarded prepared and fresh launches now share thread and Python settings. They set MKL to one thread and strip inherited `PYTHONPATH`, so the launched interpreter must find `atlas_shared` independently.
+- Both restart readers release retained data after reader frames unwind. The prepared reader also closes its guard when a final child or resource check fails.
+- Joined interval diagnostics preserve the original error and attempt remaining captures when a dump fails.
+- When --config-template is named, a restart past the root producer clears its spent step limit. A root rerun still refuses that limit.
+- Document concurrent advisory sample loss and which diagnostic tools need tests from a git clone.
+
 ## 0.1.0.dev843 - 2027-01-01
 
 - In interval two, the parent can evaluate contact heat between wall worker polls once all walls are assigned and scratch memory fits. Eligible late workers start before far-wall booking. Trials that need to release field memory to grow the profile still book first and skip prefetch.

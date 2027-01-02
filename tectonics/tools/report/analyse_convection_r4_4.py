@@ -315,16 +315,19 @@ def analyse_run(path,*,phase_fields=None,inputs=None):
         try: periodic[key]=atlas.periodic_window(t,vals,**periodic_options)
         except atlas.TectonicsError as exc:periodic[key]={'periodic_samples':False,'reason':str(exc)}
     report['steady_sampling']=steady;report['periodic_sampling']=periodic
-    window=policy['steady']['window'];selected=[field for time,field in states if time>=last['time']-window]
-    before=[time for time,_ in states if time<=last['time']-window]
-    if selected and before and last['time']>=policy['steady']['minimum_time']:
-        # Compare all saved fields to their latest field; coarse temporal sampling
-        # is reported above and cannot on its own rule out unresolved oscillations.
-        field_change=max(float(np.max(np.abs(field-selected[-1]))) for field in selected)
+    window=policy['steady']['window'];cutoff=last['time']-window
+    before_indices=[i for i,(time,_) in enumerate(states) if time<=cutoff]
+    window_states=states[before_indices[-1]:] if before_indices else []
+    if len(window_states)>=2 and last['time']>=policy['steady']['minimum_time']:
+        # Include the last save at or before the cutoff, even on a coarse save schedule.
+        end_field=window_states[-1][1]
+        field_change=max(float(np.max(np.abs(field-end_field))) for _,field in window_states[:-1])
         field_ok=field_change<=policy['steady']['field_window_relative_linf']
-    else:field_change=None;field_ok=False
-    report['saved_field_steady_gate']=dict(change_linf=field_change,passed=field_ok,
-        limitation='Finite stored-field sampling, not a proof that no between-sample oscillation exists')
+        field_span=float(window_states[-1][0]-window_states[0][0])
+    else:field_change=None;field_ok=False;field_span=None
+    report['saved_field_steady_gate']=dict(change_linf=field_change,passed=field_ok,span=field_span,
+        limitation='Finite stored-field sampling cannot rule out between-sample oscillations. '
+                   'If the first compared field was saved before the window starts, it can only make this check stricter.')
     latest=samples[-1]['diagnostics'];report['latest_diagnostic_time']=float(t[-1]);report['latest_diagnostics']=latest
     endpoint_sample=bool(samples[-1]['state_id']==last['state_id'] and t[-1]==last['time'])
     report['latest_sample_is_saved_endpoint']=endpoint_sample

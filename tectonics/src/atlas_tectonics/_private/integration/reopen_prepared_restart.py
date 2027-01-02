@@ -25,6 +25,7 @@ from contextlib import contextmanager, nullcontext
 from fractions import Fraction
 from hashlib import sha256
 import argparse
+import gc
 import inspect
 import json
 import math
@@ -1123,8 +1124,8 @@ def _successor(workflow, store, base, producer, root, *, D, W, parent_digest=Non
     return dict(endpoint=found, continuation=lineage)
 
 
-def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, mode, store_route='readonly',
-                            start_gate=None):
+def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, mode, scope_state,
+                            store_route='readonly', start_gate=None):
     """Fresh-process reader core; call under the live guard."""
     require(type(profile) is RUN.RestartProfile and type(sources) is RUN.RestartSources and
             sources.profile is profile, 'sources of this profile required')
@@ -1181,6 +1182,8 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
     guard.phase('prepare-current-plans-without-funding')
     try:
         scope = RUN.new_retained_scope(budget) if compact is not None else None
+        if scope is not None:
+            scope_state['scope'] = scope
         with ExecutionContext('scipy') as execution, preparation(budget=budget, pressure_space='q1-p0',
                 material_quadrature=True) as case:
             collar = case['collar']
@@ -1282,20 +1285,28 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
                     raise
                 active_error.add_note('Original binding finalisation also failed: '+repr(verification_error))
         if scope is not None:
-            active_error = sys.exception()
             record['retained_scope'] = dict(before_close=retained_accounting(scope))
             record['retained_producer'] = dict(before_close=producer_accounting(scope))
-            try:
-                scope.close()
-                record['retained_scope']['after_close'] = retained_accounting(scope)
-                record['retained_producer']['after_close'] = producer_accounting(scope)
-                require(record['retained_scope']['after_close']['retained_bytes'] == 0,
-                        'compact reader retained owners after scope closure')
-                checks['retained_scope_released'] = True
-            except BaseException as release_error:
-                if active_error is None:
-                    raise
-                active_error.add_note('Retained scope finalisation also failed: '+repr(release_error))
+
+
+def close_retained_scope(scope_state, record, *, label, format_error):
+    # Collect after the reader frame and its borrowed views have unwound.
+    gc.collect()
+    scope = scope_state.pop('scope', None)
+    if scope is None:
+        return
+    try:
+        scope.close()
+        record['retained_scope']['after_close'] = retained_accounting(scope)
+        record['retained_producer']['after_close'] = producer_accounting(scope)
+        require(record['retained_scope']['after_close']['retained_bytes'] == 0,
+                f'{label} retained owners after scope closure')
+        if 'independent_checks' in record:
+            record['independent_checks']['retained_scope_released'] = True
+    except BaseException as close_error:
+        record['errors'].append(format_error(close_error))
+    finally:
+        del scope
 
 
 def _workload(profile, *, producer_receipt_sha256, output_directory, mode, store_route, start_gate=None):
@@ -1306,6 +1317,7 @@ def _workload(profile, *, producer_receipt_sha256, output_directory, mode, store
         producer_receipt_sha256=producer_receipt_sha256, mode=mode, store_route=store_route, errors=[],
         production_acceptance=False, independent_process_reopen=True)
     guard = budget = None
+    scope_state = {}
     # The supervisor has already claimed sidecars. Receipt creation is exclusive.
     with output.open('x', encoding='utf8') as stream:
         json.dump(record, stream)
@@ -1316,25 +1328,32 @@ def _workload(profile, *, producer_receipt_sha256, output_directory, mode, store
         producer = producer_inputs(profile, sources=sources, receipt_sha256=producer_receipt_sha256,
                                    mode=mode, consumer_pid=os.getpid(), verify_members=False)
         budget = reopen_prepared_restart(profile, sources=sources, guard=guard, record=record, save=save,
-                                         producer=producer, mode=mode, store_route=store_route, start_gate=start_gate)
+                                         producer=producer, mode=mode, scope_state=scope_state,
+                                         store_route=store_route, start_gate=start_gate)
         del producer
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:
         RUN._record_workload_failure(record, error, guard, save)
     finally:
-        RUN._settle_workload_resources(record, budget, guard)
         try:
+            close_retained_scope(scope_state, record, label='compact reader', format_error=RUN._workload_error)
+            RUN._settle_workload_resources(record, budget, guard, collect=False)
             import psutil
             children = psutil.Process().children(recursive=True)
             record['remaining_children'] = [child.pid for child in children]
             require(not children, 'reader worker processes remain after the reopen')
             if guard is not None:
                 guard.check(force=True)
-                guard.close()
         except BaseException as error:
             record['errors'].append(RUN._workload_error(error))
-        record['status'] = 'FAILED' if record['errors'] else WORKLOAD_STATUS[mode]
-        save()
+        finally:
+            if guard is not None:
+                try:
+                    guard.close()
+                except BaseException as error:
+                    record['errors'].append(RUN._workload_error(error))
+            record['status'] = 'FAILED' if record['errors'] else WORKLOAD_STATUS[mode]
+            save()
     return 0 if not record['errors'] else 1
 
 

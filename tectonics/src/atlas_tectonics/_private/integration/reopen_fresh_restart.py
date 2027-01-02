@@ -905,21 +905,7 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
     finally:
         # Every post-work failure is retained; none may skip an acquired guard's close.
         try:
-            gc.collect()
-            scope = scope_state.pop('scope', None)
-            if scope is not None:
-                try:
-                    scope.close()
-                    record['retained_scope']['after_close'] = RO.retained_accounting(scope)
-                    record['retained_producer']['after_close'] = RO.producer_accounting(scope)
-                    require(record['retained_scope']['after_close']['retained_bytes'] == 0,
-                            'fresh reader retained owners after scope closure')
-                    if 'independent_checks' in record:  # there only when the reader's work passed (RFR:809)
-                        record['independent_checks']['retained_scope_released'] = True
-                except BaseException as close_error:  # retain primary and cleanup failures separately
-                    record['errors'].append(_reader_error(close_error))
-                finally:
-                    del scope
+            RO.close_retained_scope(scope_state, record, label='fresh reader', format_error=_reader_error)
             RUN._settle_workload_resources(record, budget, guard, collect=False)
             if guard is not None:
                 guard.check(force=True)
@@ -1494,7 +1480,7 @@ def main(argv=None):
             return 0
         SG.admit(gate, MONITOR.free_memory())
         output.mkdir(exist_ok=False)
-        return subprocess.call(argv, env=F.pressure_launch_environment(), cwd=output)
+        return subprocess.call(argv, env=RUN.launch_environment(), cwd=output)
 
 
 if __name__ == '__main__':
