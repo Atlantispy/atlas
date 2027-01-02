@@ -156,7 +156,7 @@ def finish_proposal(proposal, budget, inputs, *, spatial_graph=None, origin=None
     return result
 
 
-def build_advance(advance_type, state, exchange, transport, heat, *, scope, check):
+def build_advance(advance_type, state, exchange, transport, heat, *, scope, check, balance_inputs=None):
     """Pack only native fields; borrow live graph/transport/proposal records.
 
     The caller already owns the native producer dictionaries. A value that
@@ -174,7 +174,7 @@ def build_advance(advance_type, state, exchange, transport, heat, *, scope, chec
                                            check=check, eager_identity=False)
     if packed is None:
         packed = _pack_with_composite(exchange, state.state_id, scope, check)
-    result = advance_type(state, packed, transport, heat)
+    result = advance_type(state, packed, transport, heat, balance_inputs)
     check()
     return result
 

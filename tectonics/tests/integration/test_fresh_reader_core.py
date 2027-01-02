@@ -272,7 +272,7 @@ class FreshReaderTests(unittest.TestCase):
                             run_settings=None)
             with _scope() as scope:
                 before = reader.RO.retained_accounting(scope)
-            receipt = dict(reader_core='records', status='FAILED', errors=[{'message': 'imbalance'}],
+            receipt = dict(status='FAILED', errors=[{'message': 'imbalance'}],
                            retained_balance=dict(status='recorded', interval_balance=dict(
                                conservation=dict(accounted_closed=False))),
                            independent_checks=dict.fromkeys(reader.RECORDS_CHECKS['interval'], True),
@@ -287,7 +287,7 @@ class FreshReaderTests(unittest.TestCase):
                     record_failed_prior=True)
             self.assertEqual(code, 1)
             self.assertEqual(json.loads(output.getvalue())['errors'][0]['message'],
-                             'retained accounted balance did not close')
+                             'explicit full reader proof required')
             self.assertFalse(F.verdict_path(store, 1).exists())
 
     def test_overlap_finalise_refuses_records_only(self):

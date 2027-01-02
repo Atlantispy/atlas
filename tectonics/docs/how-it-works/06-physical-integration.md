@@ -3670,6 +3670,31 @@ as exact hexadecimal numerator and denominator pairs. The root owner
 and geometry determine applicability. Other domains record
 `not_applicable`. Missing inputs in an applicable fold stop the read.
 
+The joined heat producer sums the exact component masses and solved
+enthalpy of positive exterior cells as it writes them. The normal interval
+runner record carries these totals, the source and outward heat energies,
+and the geometry ID and five material L1 values in `balance_inputs`.
+The records-only reader uses the producer's accepted limits and contraction.
+It opens the state for the finite stocks, projections and policy, skipping
+the cells and the exchange and heat references. It still reads the collar
+and source arrays. This route cannot independently detect a disagreement
+between the saved totals and the cells or heat checkpoint.
+
+The full reader (including review) and offline report recalculate from
+the records. A complete runner record with absent or null inputs also
+uses this route for the balance. A torn record cannot supply a fallback.
+Both fresh cores require exact accounted closure before recording the
+core marker. A missing marker prevents adoption even in diagnostic mode.
+
+Each of the three sections has its own weak-referenceable `_BalanceInputs`
+dictionary. `_retain_result` funds it until the last reference drops.
+Publication transfers ownership to the workflow, which releases it on
+replacement, consumption or close. The heat section overlaps the open
+ledger during `grouped_account.calculate` until `ledger_access` exits.
+It books 1,664 bytes plus the lengths of the four hexadecimal strings.
+This can exhaust a tight budget even when the final payload fits.
+The booking does not measure peak resident memory.
+
 Interval 1 uses the totals in the root's verdict. Later intervals use the
 previous verdict. A verdict without totals requires reading the previous
 inventory alongside the new endpoint. A nonzero accounted residual stops

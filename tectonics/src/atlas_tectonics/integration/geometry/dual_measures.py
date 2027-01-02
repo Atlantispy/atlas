@@ -19,6 +19,7 @@ B_NAME = 'material_quadrature_m3'
 _LIMITS = ('initial_relative_error', 'max_initial_width_m3',
            'max_relative_material_error', 'max_l1_material_error_m3',
            'max_relative_rebase', 'max_l1_rebase_m3')
+TRANSPORT_AUDIT_L1_KEYS = ('prior_l1_m3', 'rebase_l1_m3', 'input_l1_m3', 'end_l1_m3', 'numerical_l1_m3')
 
 
 def policy_record(policy):

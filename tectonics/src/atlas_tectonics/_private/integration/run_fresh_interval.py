@@ -797,6 +797,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
                         parent_adopted_sha256=lineage['parent_adopted_sha256'], lineage=lineage['lineage'])
 
         def seal_for_review(cause):
+            published.pop('balance_inputs', None)
             record['preseal_refused'] = cause
             save()
             guard.phase('seal-interval-for-review')
@@ -820,9 +821,11 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
         RUN.storage_point(record, 'after-advance', checkpoint=catalog, query_directory=query_directory, store=store)
         save()
         guard.phase('seal-interval-awaiting-reader')
+        balance_inputs = published.pop('balance_inputs', None)
         return seal_with_records(store, after['head'], store_directory=store_directory, interval=number,
             identities=identities, record=record, save=save,
-            extra=dict(base, record_identities=identities_record, **widths))
+            extra=dict(base, record_identities=identities_record,
+                       balance_inputs=balance_inputs, **widths))
     RUN.storage_point(record, 'before-advance', checkpoint=catalog, query_directory=query_directory, store=store)
     save()
     # SL-D2: the pose memo carried between interval processes, beside the store folder, never inside it

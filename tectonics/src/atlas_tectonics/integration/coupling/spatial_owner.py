@@ -181,6 +181,7 @@ class SpatialExteriorAdvance:
     _record: object = field(repr=False)
     _transport: SpatialTransportResult = field(repr=False)
     _heat: object = field(repr=False)
+    balance_inputs: object = field(default=None, repr=False, compare=False)
 
     _result_id: str | None = field(default=None, init=False, repr=False, compare=False)
 

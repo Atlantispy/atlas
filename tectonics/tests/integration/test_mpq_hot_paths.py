@@ -39,6 +39,9 @@ else:
     from ..fixtures.heat_fixtures import sheared_grid as _sheared_grid
 
 PRIMES = (3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59)
+_MEASURE_AUDIT = json.dumps(dict(geometry_id='g1', **{
+    name: MH._enc(Q(0)) for name in JC.TRANSPORT_AUDIT_L1_KEYS})).encode()
+_HEAT_INPUTS = dict(exact_source_energy_j=MH._enc(Q(0)), exact_outward_boundary_energy_j=MH._enc(Q(0)))
 
 
 def _transport_case():
@@ -144,7 +147,7 @@ def _snapshot_bundle(streamed=False):
         result=SimpleNamespace(result_id='tr-1', _snapshot=SimpleNamespace(_metadata=transported)),
         source=SimpleNamespace(result_id='src-1', source_stage=SimpleNamespace(source_audit=SimpleNamespace(result_id='audit-1'))),
         finite_proposal=None,
-        measure_audit=b'{}',
+        measure_audit=_MEASURE_AUDIT if streamed else b'{}',
     )
     scope = create_retained_scope(budget, process_epoch='mpq-test') if streamed else None
     try:
@@ -195,7 +198,7 @@ def _snapshot_bundle(streamed=False):
                 del so_state, so_adv
             else:
                 owner._heat_label = 'PRIVATE uniform-k composed physical-face heat; original transported caloric stocks'
-                grouped_val = dict(account=('0x1', '0x2'), proof=dict(rule='test-rule'))
+                grouped_val = dict(account=('0x1', '0x2'), proof=dict(rule='test-rule'), heat=_HEAT_INPUTS)
                 with mock.patch.object(JC, '_grouped_account_records', lambda *a, **kw: nullcontext(SimpleNamespace(value=grouped_val))):
                     jc_state, _jc_ex = JC.finish(owner, step, mesh, _Heat(), collar_advance)
                 out = dict(jc_state_id=jc_state.state_id, jc_accounts=jc_state.record['projection_accounts'],
@@ -611,7 +614,7 @@ class MpqHelperAndTrapTests(unittest.TestCase):
                     parent=SimpleNamespace(state_id='p0'), graph=graph,
                     result=SimpleNamespace(result_id='tr-1', _snapshot=SimpleNamespace(_metadata=transported)),
                     source=SimpleNamespace(result_id='s1', source_stage=SimpleNamespace(source_audit=SimpleNamespace(result_id='a1'))),
-                    finite_proposal=None, measure_audit=b'{}',
+                    finite_proposal=None, measure_audit=_MEASURE_AUDIT,
                 )
                 heat = SimpleNamespace(result_id='hr-1', _result=SimpleNamespace(_contact_history=None), array=lambda _k: np.array([1.0], dtype=np.float64),
                                        reference=lambda: {}, plan_descriptor=lambda: {})
@@ -624,7 +627,8 @@ class MpqHelperAndTrapTests(unittest.TestCase):
                      mock.patch.object(JC.INDEXED, 'mesh_rows', lambda _m: metric), \
                      mock.patch.object(JC.INDEXED, 'stored_mesh', lambda _m: {'mesh': 'm'}), \
                      mock.patch.object(JC, '_grouped_account_records',
-                                       lambda *_a, **_kw: nullcontext(SimpleNamespace(value={'account': ('0x0', '0x1'), 'proof': {'rule': 'r'}}))), \
+                                       lambda *_a, **_kw: nullcontext(SimpleNamespace(value=dict(
+                                           account=('0x0', '0x1'), proof={'rule': 'r'}, heat=_HEAT_INPUTS)))), \
                      mock.patch.object(JC.EXCHANGE_RECORD, 'build_advance',
                                        lambda _cls, st, ex, *_a, **_kw: (
                                            st.state_id, ex['spatial_graph_id'], ex['spatial_graph'].identity().sha256)), \

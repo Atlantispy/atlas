@@ -52,7 +52,7 @@ def retained_inventory_accounts(collar_state, exterior_state, *, budget):
         return dict(account_id=_hash(result), **result)
 
 
-def _inventory_sections(arrays, record, cells, budget, *, balance=False, cancel=None):
+def _inventory_sections(arrays, record, cells, budget, *, balance=False, cancel=None, exterior=None):
     """One fold for live inventories and the saved mass/enthalpy subset."""
     from atlas_shared.exact.exact_arithmetic import CarrySum, reduced_fraction
     from atlas_tectonics.integration.coupling.regional_inventory import _MPQ, _q, _total
@@ -62,8 +62,6 @@ def _inventory_sections(arrays, record, cells, budget, *, balance=False, cancel=
     native.update({k: _total(a) for k, a in arrays.items() if k != 'component_mass_kg'})
     sections = {kind: dict.fromkeys(native, Fraction(0)) for kind in
                 ('finite', 'spatial_projection', 'finite_projection', 'admission_projection')}
-    q_type = _MPQ or Fraction
-    sums = {name: CarrySum(q_type(0)) for name in native}
 
     def terms(values, rational=Fraction):
         # The report excludes tracers and quadrature. Every requested field must exist.
@@ -75,11 +73,16 @@ def _inventory_sections(arrays, record, cells, budget, *, balance=False, cancel=
         for name, value in terms(values):
             sections[kind][name] += value
 
-    for cell in iter_state_cells(cells, budget):
-        _COMPACT_RECORDS._check(cancel)
-        for name, value in terms(cell['exact'], q_type):
-            sums[name].add(value)
-    sections['exterior'] = {k: reduced_fraction(carry.total()) for k, carry in sums.items()}
+    if exterior is None:
+        q_type = _MPQ or Fraction
+        sums = {name: CarrySum(q_type(0)) for name in native}
+        for cell in iter_state_cells(cells, budget):
+            _COMPACT_RECORDS._check(cancel)
+            for name, value in terms(cell['exact'], q_type):
+                sums[name].add(value)
+        sections['exterior'] = {k: reduced_fraction(carry.total()) for k, carry in sums.items()}
+    else:
+        sections['exterior'] = {name: _q(exterior[name]) for name in native}
     sections['native'] = native
     add('spatial_projection', record['projection_accounts'])
     finite = record.get('finite_stock_state')
@@ -963,13 +966,18 @@ class CollarWorkflow:
         # after commit; the adopted head is the persisted metadata. Otherwise None.
         _r2_after = self._store.change_token()
         _r2_head = None
+        row_sha = _hash(row)
         if len(_r2_tokens) == 1 and _r2_tokens[0] == _r2_after:
             _r2_head = self._store.metadata(row['key'])
-            if (_r2_head is None or _hash(_r2_head) != _hash(row) or
+            if (_r2_head is None or _hash(_r2_head) != row_sha or
                     self._store.change_token() != _r2_after):
                 _r2_head = None
-        self._published_identity = dict(key=row['key'], sha256=_hash(row),
-                                        token_adopted=_r2_head is not None)
+        bi = getattr(exterior_advance, 'balance_inputs', None)
+        if bi is not None:
+            object.__setattr__(exterior_advance, 'balance_inputs', None)
+        self._published_identity = dict(key=row['key'], sha256=row_sha,
+                                        token_adopted=_r2_head is not None,
+                                        balance_inputs=bi)
         if _r2_head is None:
             self._head, self._state, self._token = row, result.state, None
         else:
@@ -984,6 +992,9 @@ class CollarWorkflow:
         return result if exterior_advance is None else CoupledCollarAdvance(result, exterior_advance)
 
     def close(self):
+        published = getattr(self, '_published_identity', None)
+        if published is not None:
+            published.pop('balance_inputs', None)
         if not self._closed and self._owns_exterior_owner:
             self._exterior_owner.close()
         self._closed = True             # caller owns plans and immutable funding

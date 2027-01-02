@@ -243,8 +243,6 @@ def records_only(mode, producer, row, full_core):
 
 
 def _require_balance(balance, interval):
-    require(type(balance) is dict and balance.get('status') in ('recorded', 'not_applicable'),
-            'retained balance status required')
     if interval and balance['status'] == 'recorded':
         row = balance.get('interval_balance') or {}
         require(row.get('conservation', {}).get('accounted_closed') is True,
@@ -658,8 +656,6 @@ def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, pr
     else:
         RO.prior(reopen.get('status') == WORKLOAD_STATUS[mode], f"reader status {reopen.get('status')!r}", recorded)
         RO.prior(reopen['errors'] == [], 'reader errors: '+_said(reopen['errors']), recorded)
-    # Recording a diagnostic failure must never authorise an unbalanced baseline.
-    _require_balance(reopen.get('retained_balance'), mode == 'interval')
     RO.prior(reopen.get('final_reserved_bytes') == 0,
              f"reader final_reserved_bytes {reopen.get('final_reserved_bytes')!r}", recorded)
     pid = reopen.get('pid')

@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev854 - 2027-01-02
+
+### Changes
+
+- Save exact exterior component masses and enthalpy, two ledger energies and the accepted volume audit in the interval runner record. The records-only reader skips exterior cells and the exchange and heat references when these inputs are present. Full readers and the offline report still recalculate independently. (#138)
+- Check accounted closure once before marking the reader core. Finalisation refuses a missing core marker and no longer repeats closure. Remove the internal balance status check.
+
 ## 0.1.0.dev853 - 2027-01-01
 
 ### Fixes

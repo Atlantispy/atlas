@@ -23,6 +23,10 @@ import weakref
 
 from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
 from atlas_tectonics._exact_runtime import selected
+from atlas_tectonics.integration.geometry.dual_measures import TRANSPORT_AUDIT_L1_KEYS
+from atlas_tectonics.integration.resources import _retain_result
+from atlas_tectonics.integration.coupling.spatial_transport import (
+    _exact_bits, _hex_pair_bits, _rational_encoding_storage)
 
 if TYPE_CHECKING:
     from atlas_shared.execution.budgets import WorkBudget
@@ -48,6 +52,10 @@ _HEADER = ('schema', 'method_id', 'plan_id', 'state_id', 'duration_s', 'call_id'
            'genuine_forward_origin', 'origin_binding_status', 'fixed_forward_producer',
            'native_issue_performed', 'native_resource_admitted', 'production_acceptance',
            'endpoint_face_trace_status')
+
+
+class _BalanceInputs(dict):
+    __slots__ = ("__weakref__",)
 
 
 def _json(value):
@@ -163,8 +171,19 @@ def _grouped_account_records(value, owner, *, graph, transported, metric, prior,
         residuals = transported['exact_projection_accounts']['enthalpy_j'][:len(graph['cells'])]
         with HEAT_COLD.ledger_access(value._result._snapshot, budget=owner._budget, cancel=cancel, resources=R) as decoded:
             meta = decoded.value
-            return ACCOUNT.calculate(prior, residuals, old, public, meta['exact_source_energy_j'],
-                meta['exact_outward_boundary_energy_j'], budget=owner._budget, cancel=cancel)
+            heat_inputs = _BalanceInputs(
+                (name, list(meta[name]))
+                for name in ('exact_source_energy_j', 'exact_outward_boundary_energy_j'))
+            heat_bytes = 1024 + sum(
+                _rational_encoding_storage(_hex_pair_bits(pair))
+                for pair in heat_inputs.values())
+            _retain_result(heat_inputs, heat_bytes, owner._budget, 'balance-inputs')
+            account = ACCOUNT.calculate(prior, residuals, old, public,
+                heat_inputs['exact_source_energy_j'],
+                heat_inputs['exact_outward_boundary_energy_j'],
+                budget=owner._budget, cancel=cancel)
+            account.value['heat'] = heat_inputs
+            return account
 
 
 def finish(owner, step, mesh, heat, collar_advance, *, cancel=None):
@@ -243,6 +262,8 @@ The heat result remains private; this is not whole-method resource admission.
             else:
                 projected_rows = None
             heat_enthalpy = heat.array('enthalpy_j')
+            exterior = {name: CarrySum(zero) for name in owner._names
+                        if name.startswith('component_mass_kg:') or name == 'enthalpy_j'}
             for at,row in enumerate(graph['cells']):
                 R.check(cancel)
                 volume = O._q(row['end_volume_m3'], q_type)
@@ -260,6 +281,8 @@ The heat result remains private; this is not whole-method resource admission.
                                       if name.startswith('component_mass_kg:') else native.array(name).flat[ni])
                             collar_deltas[name].add(fields[name]-q_type(float(actual)))
                 else:
+                    for name, total in exterior.items():
+                        total.add(fields[name])
                     if streamed_cells:
                         enthalpy_proj = 0.0 if enthalpy_float == 0.0 else enthalpy_float
                         projected_rows.append((
@@ -278,6 +301,16 @@ The heat result remains private; this is not whole-method resource admission.
             for name, carry in collar_deltas.items():
                 projection[name] += carry.total()
             del collar_deltas
+            exterior_values = {name: total.total() for name, total in exterior.items()}
+            del exterior
+            exterior_totals = _BalanceInputs()
+            exterior_bytes = 1024 + 256 * len(exterior_values) + sum(
+                _rational_encoding_storage(_exact_bits(v)) for v in exterior_values.values())
+            _retain_result(exterior_totals, exterior_bytes, owner._budget, 'balance-inputs')
+            value = None
+            for name, value in exterior_values.items():
+                exterior_totals[name] = O._enc(value)
+            del exterior_values, value
             if LIVE_SPATIAL.EARLY_RELEASE:
                 # Stock columns and the thermal lookup end with the cell loop;
                 # the grouped account still holds both enthalpy slices.
@@ -334,10 +367,24 @@ The heat result remains private; this is not whole-method resource admission.
                 exchange['finite_proposal'] = EXCHANGE_RECORD.finish_proposal(step.finite_proposal, owner._budget, _live_inputs,
                     spatial_graph=spatial_graph, origin=step.graph)
             exchange['dual_measure_audit'] = json.loads(step.measure_audit)
+            audit = exchange['dual_measure_audit']
+            saved_audit = _BalanceInputs(
+                (name, audit[name]) for name in ('geometry_id', *TRANSPORT_AUDIT_L1_KEYS))
+            geometry_id = saved_audit['geometry_id']
+            audit_bytes = (
+                1024 + 256 * len(saved_audit)
+                + (64 + len(geometry_id) if type(geometry_id) is str else 0)
+                + sum(_rational_encoding_storage(_hex_pair_bits(saved_audit[name]))
+                      for name in TRANSPORT_AUDIT_L1_KEYS))
+            _retain_result(saved_audit, audit_bytes, owner._budget, 'balance-inputs')
+            balance_inputs = dict(
+                exterior=exterior_totals,
+                heat=grouped.value['heat'],
+                dual_measure_audit=saved_audit)
             result = EXCHANGE_RECORD.build_advance(O.SpatialExteriorAdvance, state, exchange,
                 step.result, heat, scope=scope,
-                check=lambda: R.check(cancel))
-            del exchange, spatial_graph, transported
+                check=lambda: R.check(cancel), balance_inputs=balance_inputs)
+            del balance_inputs, exterior_totals, saved_audit, exchange, spatial_graph, transported
             return result
 
 
