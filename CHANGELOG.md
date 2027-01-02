@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev864 - 2027-01-02
+
+- Interval writers can reuse a sorted index beside the store to find previously saved blocks and records. They rebuild missing portions from sealed intervals and search the files directly when the index cannot fit. (#138)
+
 ## 0.1.0.dev863 - 2027-01-02
 
 - Opening someone else's world or bundle checks that its parts belong together, declare a supported format and support law, and fit real size, resource, horizon, attempt and summary limits. Atlas no longer re-checks files it saved, and saving, inspecting or loading a bundle no longer rebuilds the world inside. (#138)

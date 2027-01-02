@@ -131,85 +131,79 @@ class ExternalMetadataTests(unittest.TestCase):
 
 class EarlierBlockTests(unittest.TestCase):
     def test_a_saved_block_is_found_in_its_earliest_file_whatever_memory_allows(self):
-        """With the merged list, with each file's own list, and with one file or every file asked directly."""
-        block, admit, declined = N._json({'count': 64, 'dtype': '|u1'}), WorkBudget.try_reserve, []
+        """Find the earliest owner with the mapped index or by asking the files."""
+        block, admit = N._json({'count': 64, 'dtype': '|u1'}), WorkBudget.try_reserve
         run = dict(producer_identity=key('producer'), runtime_identity=key('runtime'))
 
         def reserve(budget, count, *, category='work'):
-            if category == 'interval-saved-ids':
-                declined.append(refuse(len(declined)))
-                if declined[-1]:
-                    return nullcontext(False)
+            if category == 'interval-saved-ids' and name == 'direct':
+                return nullcontext(False)
             return admit(budget, count, category=category)
 
         def listed_bytes(budget):
             return budget.statistics()['categories'].get('interval-saved-ids', 0)
-        # Two bookings a file (reading space, ids), then two for the merged list.
-        for name, refuse in (('merged', lambda n: False), ('own lists', lambda n: n >= 4),
-                             ('first file asked', lambda n: n == 0), ('all asked', lambda n: True)):
+
+        for name in ('indexed', 'direct'):
             budget = WorkBudget(768 << 20)
             with self.subTest(name), tempfile.TemporaryDirectory(prefix='crs-earlier-') as folder, \
                     closing(create_retained_scope(budget, process_epoch='crs-earlier')) as scope, \
                     closing(CRS.CompactRestartStore.create_migration(
                         Path(folder) / 'catalog.json', workflow_id=key('workflow'), scope=scope, **run)) as store:
-                declined.clear()
-                later = store
                 for interval in range(3):
+                    later = store
                     if interval:
-                        later = store.begin_interval(**run)
+                        before = scope.stats().retained_bytes
+                        handles = set(store.store_set._handles)
+                        if interval == 2 and name == 'indexed':
+                            with patch.object(IS._SavedIdsIndex, '_table', side_effect=OSError('reading ids')), \
+                                    self.assertRaises(OSError):
+                                store.begin_interval(**run)
+                            self.assertEqual(scope.stats().retained_bytes, before)
+                            self.assertEqual(set(store.store_set._handles), handles)
+                            self.assertFalse((Path(folder) / 'interval-0002.sqlite').exists())
+                            self.assertEqual(listed_bytes(budget), 0)
+                        with patch.object(WorkBudget, 'try_reserve', reserve):
+                            later = store.begin_interval(**run)
                     candidate = later.candidate
-                    if interval < 2:        # the same record saved twice: the earlier one counts
+                    self.assertEqual(candidate._saved_index is not None, bool(interval and name == 'indexed'))
+                    if interval < 2:
                         candidate.put_manifest(key('twice'), {'at': 0})
-                    else:                   # a listing that fails partway leaves nothing booked, and is made again
-                        read, seen = IS.ReadOnlyNative.saved_ids, []
+                    owners = [candidate.put_chunk(block, bytes([i]) * 64)[0] for i in range(interval + 1)]
+                    self.assertEqual(owners, list(range(interval + 1)))
+                    if interval == 2:
+                        found = [candidate.find_manifest(key(k)) for k in ('record0', 'record1', 'twice', 'new')]
+                        self.assertEqual([f and f.interval for f in found], [0, 1, 0, None])
+                    if interval and name == 'indexed':
+                        charged = scope.stats().retained_bytes
+                        if interval == 1:
+                            need = IS.LIMITS.codec_workspace_bytes + 32 * IS.NATIVE_CHUNK_BYTES
+                            with budget.reserve(budget.available_bytes - need + 1):
+                                self.assertEqual(candidate.put_chunk(block, b'n' * 64)[0], interval)
+                        else:
+                            resize = CRS._ResizableLease.resize
 
-                        def fail(reader, *args, **options):
-                            seen.append(reader)
-                            if len(seen) == 2:
-                                raise OSError('second file')
-                            return read(reader, *args, **options)
+                            def short(lease, count):
+                                if candidate._saved_index is not None:
+                                    with IS._workspace(budget, budget.available_bytes, 'refused'):
+                                        raise MemoryLimitError('one byte short')
+                                return resize(lease, count)
 
-                        with patch.object(IS.ReadOnlyNative, 'saved_ids', fail), self.assertRaises(OSError):
-                            candidate.find_manifest(key('twice'))
+                            with patch.object(CRS._ResizableLease, 'resize', short):
+                                later.put(key('short'), {'values': np.arange(5)}, {})
+                            self.assertEqual(candidate.find_manifest(key('short')).interval, interval)
+                        self.assertIsNone(candidate._saved_index)
                         self.assertEqual(listed_bytes(budget), 0)
-                        with patch.object(IS.ReadOnlyNative, 'saved_ids', side_effect=MemoryLimitError):   # ask the files
-                            self.assertEqual(candidate.find_manifest(key('twice')).interval, 0)
-                        candidate._drop_ids()
-                    with patch.object(WorkBudget, 'try_reserve', reserve if interval == 2 else admit):
-                        # One new block an interval; every earlier one is offered again and found where it was first saved.
-                        owners = [candidate.put_chunk(block, bytes([i]) * 64)[0] for i in range(interval + 1)]
-                        self.assertEqual(owners, list(range(interval + 1)))
-                        if interval == 2:
-                            found = [candidate.find_manifest(key(name)) for name in ('record0', 'record1', 'twice', 'new')]
-                            self.assertEqual([f and f.interval for f in found], [0, 1, 0, None])
-                            self.assertEqual(candidate._index is not None, name == 'merged')
-                            if name != 'all asked':         # one byte short, unless the lists give theirs up
-                                need = IS.LIMITS.codec_workspace_bytes + 32 * IS.NATIVE_CHUNK_BYTES
-                                with budget.reserve(budget.available_bytes - need + 1):
-                                    self.assertEqual(candidate.put_chunk(block, b'n' * 64)[0], 2)
-                                self.assertEqual(listed_bytes(budget), 0)
-                                self.assertEqual(candidate.put_chunk(block, bytes([1]) * 64)[0], 1)
-                                candidate._drop_ids()       # listed again, then the save's own booking is refused
-                                declined.clear()
-                                candidate.find_manifest(key('new'))
-                                self.assertGreater(listed_bytes(budget), 0)
-                                resize = CRS._ResizableLease.resize
-
-                                def short(lease, count):
-                                    if listed_bytes(budget):        # what the refused try had booked is given back too
-                                        with IS._workspace(budget, budget.available_bytes, 'refused'):
-                                            raise MemoryLimitError('one byte short')
-                                    return resize(lease, count)
-                                with patch.object(CRS._ResizableLease, 'resize', short):
-                                    later.put(key('short'), {'values': np.arange(5)}, {})
-                                self.assertEqual(candidate.find_manifest(key('short')).interval, 2)
-                        later.put(key('record%d' % interval), {'values': np.arange(9 + interval)}, {'at': interval})
+                        if interval == 1:
+                            self.assertEqual(charged - scope.stats().retained_bytes,
+                                             IS.MAPPED_INDEX_CHARGE + IS.OWNER_BYTES)
+                        self.assertEqual(candidate.put_chunk(block, bytes([0]) * 64)[0], 0)
+                    later.put(key('record%d' % interval), {'values': np.arange(9 + interval)}, {'at': interval})
                     entry = later.seal_and_promote(key('record%d' % interval))
                     self.assertEqual(set(entry.reference_intervals()), set(range(interval)))
                     self.assertEqual(listed_bytes(budget), 0)
+                    self.assertIsNone(candidate._saved_index)
                     if interval:
                         later.close()
-                self.assertTrue(declined)
                 listed = store.store_set        # each interval books only itself; the total stays close to a full count
                 booked = listed._owner.charged_bytes - IS.OWNER_BYTES
                 self.assertLess(abs(booked-IS.catalog_retained_charge(listed._catalog)), 1024)

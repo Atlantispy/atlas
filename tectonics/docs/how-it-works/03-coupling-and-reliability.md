@@ -533,11 +533,14 @@ not change. When each interval depends on all earlier ones, that catalogue grows
 with the square of the run's length. Saving interval 0 afresh starts the new
 form. An older Atlas refuses that form.
 
-A block or record that an earlier interval already saved isn't saved again. Before
-adding the first one, Atlas [lists the ids in every earlier file](../../src/atlas_tectonics/_private/codecs/interval_store_set.py)
-and merges them into one sorted list, so each later search costs about the same
-however long the run is. If memory for that list is refused, it searches each
-file's own list, or asks the file itself.
+To reuse a saved block or record, the [writer](../../src/atlas_tectonics/_private/codecs/interval_store_set.py)
+looks for the earliest sealed interval holding its ID. Fresh runs keep a sorted
+index beside the store folder, reserving `<store>.saved-ids` and its `.tmp` and
+`.tmp2` staging names. On restart the writer keeps the matching interval prefix,
+drops obsolete entries and merges missing IDs in bounded batches from SQLite
+cursors. It closes temporary readers before opening the new database. The index
+is optional. Other writers can use temporary storage, and writers can search the
+sealed files directly when space or memory is tight.
 
 Saved volumes and stocks are exact fractions, and they get wider with each
 interval. After an interval, a [width check](../../src/atlas_tectonics/_private/integration/width_gate.py)

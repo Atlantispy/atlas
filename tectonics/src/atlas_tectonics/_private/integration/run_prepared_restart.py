@@ -36,6 +36,7 @@ import inspect
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import shutil
 import subprocess
 from typing import Any, Callable, cast
@@ -461,7 +462,7 @@ def storage_point(record, label, *, checkpoint, query_directory=None, output=Non
 
 
 @contextmanager
-def publish_and_reopen(store, base, *, budget, check, phase, prepare_next=False,
+def publish_and_reopen(store, base, *, budget, check, phase, prepare_next=False, routine_poll=None,
                        producer_identity=None, runtime_identity=None, query_quota_bytes=None):
     """Real publication + cold reopen, reusable by the explicitly synthetic test.
 
@@ -477,10 +478,11 @@ def publish_and_reopen(store, base, *, budget, check, phase, prepare_next=False,
         before = published.inspect()
         workflow_id = published.workflow_id
     if compact:
-        store.seal_and_promote(before['head'])
+        store.seal_and_promote(before['head'], cancel=SimpleNamespace(is_set=check))
         if prepare_next:
             store.start_next_interval(producer_identity=producer_identity, runtime_identity=runtime_identity,
-                                      query_quota_bytes=query_quota_bytes)
+                                      query_quota_bytes=query_quota_bytes,
+                                      cancel=SimpleNamespace(is_set=routine_poll or check))
     phase('cold-reopen-migrated-root')
     with CollarWorkflow.open_migrated(store, workflow_id, base, budget=budget) as workflow:
         require(type(workflow) is CollarWorkflow and workflow.inspect() == before,
@@ -940,7 +942,7 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
                             runtime_identity=execution.provenance['execution_identity'],
                             query_quota_bytes=query_limits['max_store_bytes']) if compact else {}
                         with publish_and_reopen(store, base, budget=budget, check=check, phase=guard.phase,
-                                                **publication) as workflow:
+                                                routine_poll=guard.check, **publication) as workflow:
                             profiling.checkpoint('root-published-and-reopened')
                             record['published_root'] = _published_root(workflow, store, base, case,
                                                                        execution, budget)

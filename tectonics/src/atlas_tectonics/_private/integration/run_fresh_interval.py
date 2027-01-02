@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 # Launched as a script (-s -P): the package folder is not on sys.path yet.
@@ -337,7 +338,6 @@ query_store_arguments = RUN.query_store_arguments
 
 def composition(sources):
     """The module namespace fresh_interval_driver reads: r9's modules with the fresh joined control."""
-    from types import SimpleNamespace
 
     from atlas_tectonics.integration.geometry import differential_geometry as G
     from atlas_tectonics.integration.parallel import profile as PF
@@ -771,7 +771,9 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
             inherited_witness_refinements=1, qualification_grid_split='-33/8',
             graph_id='not yet issued', scientifically_certified=False)
         save()
-    store.start_next_interval(query_quota_bytes=limits['max_store_bytes'], **identities)
+    store.start_next_interval(query_quota_bytes=limits['max_store_bytes'], **identities,
+                              saved_ids=store_directory.with_name(store_directory.name + '.saved-ids'),
+                              cancel=SimpleNamespace(is_set=guard.check))
     profiling.checkpoint('parent-store-next-interval-begun')
 
     def query_checkpoints(execution):

@@ -182,13 +182,14 @@ class CompactRestartStore:
         return record
 
     def begin_interval(self, *, producer_identity, runtime_identity, cancel=None,
-                       resume_after_failure=None):
+                       resume_after_failure=None, saved_ids=None):
         """`resume_after_failure`: None (default, unchanged behaviour) or the
         logged reason for quarantining an orphan left by a failed attempt."""
         self._live()
         self._resume_quarantine(resume_after_failure, cancel)
         candidate = self.store_set.begin_interval(self.store_set.head,
-            producer_identity=producer_identity, runtime_identity=runtime_identity, cancel=cancel)
+            producer_identity=producer_identity, runtime_identity=runtime_identity, cancel=cancel,
+            saved_ids=saved_ids)
         try:
             return type(self)(candidate, scope=self.scope)
         except BaseException:
@@ -196,7 +197,7 @@ class CompactRestartStore:
             raise
 
     def start_next_interval(self, *, producer_identity, runtime_identity, cancel=None,
-                            resume_after_failure=None, query_quota_bytes=None):
+                            resume_after_failure=None, query_quota_bytes=None, saved_ids=None):
         """Switch this stable resolver only at a quiescent native boundary.
 
         Candidate-created compact views retain this facade and resolve their
@@ -209,7 +210,7 @@ class CompactRestartStore:
             self._resume_quarantine(resume_after_failure, cancel)
             candidate = self.store_set.begin_interval(self.store_set.head,
                 producer_identity=producer_identity, runtime_identity=runtime_identity, cancel=cancel,
-                query_quota_bytes=query_quota_bytes)
+                query_quota_bytes=query_quota_bytes, saved_ids=saved_ids)
             self.resolver = self.candidate = candidate
             self.readonly = self._historical_readonly = False
             return self
@@ -233,12 +234,12 @@ class CompactRestartStore:
                 finally:
                     self._read_scope_depth -= 1
 
-    def _alias(self, invocation):
+    def _alias(self, invocation, *, cancel=None):
         if self.candidate is not None:
-            locator = self.candidate.find_manifest(invocation)
-            held = None if locator is None else self.candidate.resolve_manifest(locator)
+            locator = self.candidate.find_manifest(invocation, cancel=cancel)
+            held = None if locator is None else self.candidate.resolve_manifest(locator, cancel=cancel)
         else:
-            held = self.store_set.held_manifest(invocation)   # C-5: found and held in one call
+            held = self.store_set.held_manifest(invocation, cancel=cancel)   # C-5: found and held in one call
         if held is None:
             return None
         with held:
@@ -248,9 +249,9 @@ class CompactRestartStore:
         return ref
 
     @contextmanager
-    def _segment(self, invocation, ref=None):
+    def _segment(self, invocation, ref=None, *, cancel=None):
         if ref is None:
-            ref = self._alias(invocation)
+            ref = self._alias(invocation, cancel=cancel)
         if ref is None:
             yield None
             return
@@ -291,8 +292,8 @@ class CompactRestartStore:
         """Estimated work to rebuild a native manifest, from the canonical size in the snapshot's identity."""
         return 8 * max(self.limits.max_manifest_bytes, view._owner.value['identity']['canonical_bytes'])
 
-    def _manifest(self, invocation, ref=None):
-        with self._read_scope(), self._segment(invocation, ref) as view:
+    def _manifest(self, invocation, ref=None, *, cancel=None):
+        with self._read_scope(), self._segment(invocation, ref, cancel=cancel) as view:
             if view is None:
                 return None
             with self._workspace(self._manifest_work(view)):
@@ -364,7 +365,7 @@ class CompactRestartStore:
                        budget=budget)
         try:
             return save()
-        except MemoryLimitError as error:       # undone; the memory of the lists of earlier ids may be enough
+        except MemoryLimitError as error:       # undone; the optional index booking may be enough
             if self.candidate is None or not self.candidate.give_up_ids():
                 raise
             _drop_preserved_workspaces(error)
@@ -390,7 +391,7 @@ class CompactRestartStore:
             external = self._external_plan(parsed) if len(meta) > ROOT_METADATA_MAX else None
             descriptions = {source.name: source.description(cancel) for source in sources}
             manifest = dict(schema=N._SCHEMA, invocation=invocation, arrays=descriptions, metadata=parsed)
-            previous = self._manifest(invocation)
+            previous = self._manifest(invocation, cancel=cancel)
             if previous is not None:
                 # An idempotent call keeps the stored bytes, a legacy execution_mode field included.
                 manifest = previous
@@ -525,7 +526,7 @@ class CompactRestartStore:
     def seal_and_promote(self, head_key, *, cancel=None):
         with self._lock:
             self._live()
-            head = self._alias(head_key)
+            head = self._alias(head_key, cancel=cancel)
             sealed = cast(UnlistedCandidate, self.candidate).seal(head, cancel=cancel)
             entry = self.store_set.promote(sealed, expected_catalog_digest=sealed.expected_catalog_digest, cancel=cancel)
             self._last_sealed_candidate = dict(cast(UnlistedCandidate, self.candidate).local_statistics(), interval=entry.interval)
@@ -548,7 +549,7 @@ class CompactRestartStore:
         """
         with self._lock:
             self._live()
-            head = self._alias(head_key)
+            head = self._alias(head_key, cancel=cancel)
             record_head(cast(SegmentRef, head).to_wire())
             sealed = cast(UnlistedCandidate, self.candidate).seal(head, cancel=cancel)
             self._last_sealed_candidate = dict(cast(UnlistedCandidate, self.candidate).local_statistics(), interval=sealed.entry.interval)

@@ -1,23 +1,29 @@
 """Read-only sealed native-v1 interval files and unlisted transactional candidates.
 
-No historical store is opened by a writer constructor. Native schema, typed
+A writer may briefly read sealed stores to update its optional saved ID index.
+It closes temporary readers before opening the writer database. Native schema, typed
 content hashing, codec labels and local-string chunk arrays remain unchanged.
 External chunk owners belong exclusively in versioned caller metadata.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import CancelledError
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
+import errno
 import hashlib
 import logging
+import mmap
 import os
 from pathlib import Path
 import re
 import shutil
 import sqlite3
 import stat
+import struct
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -27,12 +33,13 @@ from typing import cast
 import numpy as np
 
 from atlas_tectonics.codecs import storage as native
-from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget, _drop_preserved_workspaces, _workspace
+from atlas_shared.execution.budgets import MemoryLimitError, _drop_preserved_workspaces, _workspace
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, MAX_OPEN_FILES, NATIVE_CHUNK_BYTES,
                                SEGMENT_MANIFEST_BYTES,
                                SnapshotLocator, _sha)
 from atlas_tectonics._private.codecs.content_cache import OWNER_BYTES, ChargeSpec
-from atlas_shared.execution.save_points import durable_move, flush_file
+from atlas_shared.execution.save_points import (SavePointRefused, durable_move, durable_replace, flush_file,
+                                                ordinary_info, ordinary_leaf)
 from atlas_tectonics._private.integration.interval_admission import admitted
 from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, CatalogEntry, References, _ranges, canonical,
                               catalog_transient_charge, check_cancel,
@@ -50,7 +57,6 @@ LIMITS = native.StoreLimits(chunk_bytes=65536, max_array_bytes=512 << 20,
 HANDLE_CHARGE = LIMITS.sqlite_cache_bytes + (192 << 10)
 # Writer candidate owner: unchanged booking (measured 2,077,496 B held).
 WRITER_CHARGE = LIMITS.sqlite_cache_bytes + 65536 + (1 << 20)
-SAVED_IDS_FILE_BYTES = 2048                    # what one earlier file's id lists keep besides the ids
 SEAL_SCHEMA = 'atlas.interval-seal.v2'         # its references are ranges; v1 lists each interval with its seal
 QUARANTINE_SCHEMA = 'atlas.interval-quarantine.v1'
 # Step 9(a): identity of a read-only view of the accepted catalog plus one
@@ -476,28 +482,6 @@ class ReadOnlyNative:
     def contains(self, table, key):
         return self._db.execute(f'SELECT 1 FROM {table} WHERE id=?', (key,)).fetchone() is not None
 
-    def saved_ids(self, budget, held, *, cancel=None):
-        """This file's chunk and snapshot ids as sorted 32-byte arrays, booked in ``held``; None when memory is declined."""
-        counts = {table: self._db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
-                  for table in ('chunks', 'snapshots')}
-        with budget.try_reserve(1 << 20, category='interval-saved-ids') as funded:
-            if not funded:
-                return None
-            own = budget.try_reserve(SAVED_IDS_FILE_BYTES + 32 * sum(counts.values()), category='interval-saved-ids')
-            if not own.__enter__():       # a declined booking isn't kept
-                return None
-            held.push(own)
-            tables = {}
-            for table, count in counts.items():
-                ids, at = np.empty(count, 'S32'), 0
-                rows = self._db.execute(f'SELECT id FROM {table} ORDER BY id')
-                while part := rows.fetchmany(2048):
-                    check_cancel(cancel)
-                    ids[at:at + len(part)] = np.frombuffer(bytes.fromhex(''.join(key for key, in part)), 'S32')
-                    at += len(part)
-                tables[table] = ids
-            return tables
-
     def chunk(self, key, descriptor, *, batched=False, typed=None):
         """One authenticated payload chunk (stored checksum and typed content
         hash verified on every read). Identity checks as in manifest()."""
@@ -791,12 +775,17 @@ class IntervalStoreSet:
             path = relative_file(self.catalog_path.parent, entry.filename)
             with self.scope.reserve(ChargeSpec('interval-handle', HANDLE_CHARGE),
                                     required=True, cancel=cancel) as reservation:
-                reader = ReadOnlyNative(path, scope=self.scope)
+                reader = None
                 try:
+                    reader = ReadOnlyNative(path, scope=self.scope)
                     check_cancel(cancel)
                     owner = reservation.commit(reader)
                 except BaseException:
-                    reader.close()
+                    try:
+                        if reader is not None:
+                            reader.close()
+                    finally:
+                        reservation.close()
                     raise
             self._handles[interval] = owner
             self.opened_intervals.append(interval)
@@ -909,7 +898,8 @@ class IntervalStoreSet:
                           dependencies=(handle,))
 
     @_serial
-    def begin_interval(self, parent, *, producer_identity, runtime_identity, cancel=None, query_quota_bytes=None):
+    def begin_interval(self, parent, *, producer_identity, runtime_identity, cancel=None, query_quota_bytes=None,
+                       saved_ids=None):
         check_cancel(cancel)
         if len(self._handles) == MAX_OPEN_FILES:
             for interval, owner in list(self._handles.items()):
@@ -924,7 +914,7 @@ class IntervalStoreSet:
             else:
                 raise ContractError('all eight native handles are pinned')
         candidate = UnlistedCandidate(self, producer_identity, runtime_identity, cancel=cancel,
-                                      query_quota_bytes=query_quota_bytes)
+                                      query_quota_bytes=query_quota_bytes, saved_ids=saved_ids)
         self._candidate = candidate
         return candidate
 
@@ -1188,11 +1178,555 @@ class IntervalStoreSet:
         self._closed = True
         self._home_access.close()
 
+_HEADER_STRUCT = struct.Struct('<8sI4xQQQ')
+_ROW_DTYPE = np.dtype([('id', 'S32'), ('at', '<i4')])
+MAPPED_INDEX_CHARGE = 64 << 10
+MIN_MERGE_WORKSPACE_BYTES = 1 << 20
+MAX_MERGE_WORKSPACE_BYTES = 16 << 20
+MERGE_FIXED_OVERHEAD = 512 << 10
+BYTES_PER_ROW = 224
+FETCH_BATCH = 512
+DIGEST_CHUNK = 1024
+
+
+class _SavedIdsIndex:
+    """Writer-only cache of the earliest holder of each sealed chunk and snapshot."""
+
+    def __init__(self, writer, pre_open, cancel):
+        self.stores = writer.stores
+        self.entries = self.stores._entries()
+        self.pre_open = pre_open
+        self.cancel = cancel
+        self.poll = writer._poll_saved_cancel
+        self.owner = self.scratch = None
+        self.acquired_stages = set()
+
+    class _Unavailable(Exception):
+        pass
+
+    @staticmethod
+    @contextmanager
+    def _cache_io(*, opening=False):
+        try:
+            yield
+        except InterruptedError:
+            raise
+        except OSError as error:
+            if (opening or error.errno in (errno.ENOSPC, getattr(errno, 'EDQUOT', -1))
+                    or getattr(error, 'winerror', None) in (112, 39)):
+                raise _SavedIdsIndex._Unavailable(str(error)) from error
+            raise
+
+    def _reader(self, idx):
+        self.poll(self.cancel)
+        with self.stores._lock:
+            if idx not in self.stores._handles:
+                self._release_temp_handles(self.pre_open, only_if_full=True)
+            return self.stores._handle(idx, cancel=self.cancel, validate=False).value._db
+
+    def _release_temp_handles(self, pre_open, *, only_if_full=False):
+        with self.stores._lock:
+            if only_if_full and len(self.stores._handles) < MAX_OPEN_FILES:
+                return
+            for interval in list(self.stores._handles):
+                if interval in pre_open:
+                    continue
+                owner = self.stores._handles[interval]
+                try:
+                    owner.assert_unborrowed()
+                except (ValueError, RuntimeError):
+                    continue
+                owner.value.close()
+                owner.close()
+                del self.stores._handles[interval]
+                if only_if_full and len(self.stores._handles) < MAX_OPEN_FILES:
+                    break
+
+    def _counts(self, idx):
+        db = self._reader(idx)
+        counts = []
+        for table in ('chunks', 'snapshots'):
+            self.poll(self.cancel)
+            cursor = db.execute(f'SELECT count(*) FROM {table}')
+            try:
+                counts.append(cursor.fetchone()[0])
+            finally:
+                cursor.close()
+        return counts
+
+    def _fill_cursor_slice(self, cursor, interval, arr, filled=0):
+        try:
+            while filled < len(arr):
+                self.poll(self.cancel)
+                part = cursor.fetchmany(min(FETCH_BATCH, len(arr) - filled))
+                if not part:
+                    break
+                end = filled + len(part)
+                arr['id'][filled:end] = np.frombuffer(bytes.fromhex(''.join(key for key, in part)), 'S32')
+                arr['at'][filled:end] = interval
+                filled = end
+                part = None
+            return filled
+        finally:
+            arr = part = None
+
+    def _batch(self, table, start, end, count):
+        try:
+            arr = np.empty(count, _ROW_DTYPE)
+            filled = 0
+            for idx in range(start, end):
+                cursor = self._reader(idx).execute(f'SELECT id FROM {table}')
+                try:
+                    filled = self._fill_cursor_slice(cursor, idx, arr, filled)
+                finally:
+                    cursor.close()
+            if len(arr) > 1:
+                order = arr['id'].argsort(kind='stable')
+                arr = arr[order]
+                order = None
+                mask = np.empty(len(arr), dtype=bool)
+                mask[0] = True
+                mask[1:] = arr['id'][1:] != arr['id'][:-1]
+                arr = arr[mask]
+                mask = None
+            return arr
+        finally:
+            arr = order = mask = None
+
+    def _table(self, out, old_f, offset, old_total, n_files, kept, end, table, count):
+        cursor = arr = None
+        remaining = count
+        try:
+            if count and end == kept + 1:
+                cursor = self._reader(kept).execute(f'SELECT id FROM {table} ORDER BY id')
+            elif count:
+                arr = self._batch(table, kept, end, count)
+
+            def next_new():
+                nonlocal arr, remaining
+                if cursor is None:
+                    out_arr, arr = arr, None
+                    return out_arr
+                if remaining:
+                    arr = np.empty(min(self.rows_cap, remaining), _ROW_DTYPE)
+                    remaining -= self._fill_cursor_slice(cursor, kept, arr)
+                    out_arr, arr = arr, None
+                    return out_arr
+                return None
+
+            old_remaining = old_total if old_f is not None and kept else 0
+            if old_remaining:
+                old_f.seek(offset)
+
+            def next_old():
+                nonlocal old_remaining
+                blk = None
+                try:
+                    while old_remaining > 0:
+                        self.poll(self.cancel)
+                        take = min(self.rows_cap, old_remaining)
+                        blk = np.fromfile(old_f, _ROW_DTYPE, count=take)
+                        old_remaining -= len(blk)   # advance by physical rows read
+                        if kept < n_files:
+                            blk = blk[blk['at'] < kept]
+                        if len(blk) > 0:
+                            return blk
+                        blk = None
+                    return None
+                except BaseException:
+                    blk = None
+                    raise
+
+            old_blk = new_blk = old_view = new_view = tail = None
+            old_pos = new_pos = out_count = 0
+            try:
+                old_blk = next_old()
+                new_blk = next_new()
+                while old_blk is not None and new_blk is not None:
+                    self.poll(self.cancel)
+                    old_view = old_blk[old_pos:]
+                    new_view = new_blk[new_pos:]
+                    old_max = old_view['id'][-1]
+                    new_max = new_view['id'][-1]
+                    cut_key = old_max if old_max <= new_max else new_max
+                    old_end = len(old_view) if old_max == cut_key else int(old_view['id'].searchsorted(cut_key, side='right'))
+                    new_end = len(new_view) if new_max == cut_key else int(new_view['id'].searchsorted(cut_key, side='right'))
+                    out_count += self._write_merged_segment(out, old_view[:old_end], new_view[:new_end])
+                    old_pos += old_end
+                    new_pos += new_end
+                    old_view = new_view = None
+                    if old_pos == len(old_blk):
+                        old_blk = None
+                        old_blk = next_old()
+                        old_pos = 0
+                    if new_pos == len(new_blk):
+                        new_blk = None
+                        new_blk = next_new()
+                        new_pos = 0
+                # True EOF on at least one stream: flush the remaining stream directly
+                while old_blk is not None:
+                    self.poll(self.cancel)
+                    tail = old_blk[old_pos:]
+                    if len(tail):
+                        with _SavedIdsIndex._cache_io():
+                            out.write(memoryview(tail).cast('B'))
+                        out_count += len(tail)
+                    tail = old_blk = None
+                    old_blk = next_old()
+                    old_pos = 0
+                while new_blk is not None:
+                    self.poll(self.cancel)
+                    tail = new_blk[new_pos:]
+                    if len(tail):
+                        with _SavedIdsIndex._cache_io():
+                            out.write(memoryview(tail).cast('B'))
+                        out_count += len(tail)
+                    tail = new_blk = None
+                    new_blk = next_new()
+                    new_pos = 0
+            finally:
+                old_blk = new_blk = old_view = new_view = tail = None
+            return out_count
+        finally:
+            arr = None
+            if cursor is not None:
+                cursor.close()
+
+    @staticmethod
+    def _write_merged_segment(out, old_seg, new_seg):
+        pos = in_bounds = dup = ib_idx = keep = new_out = merged = old_mask = None
+        try:
+            m, k = len(old_seg), len(new_seg)
+            if m == 0:
+                if k:
+                    with _SavedIdsIndex._cache_io():
+                        out.write(memoryview(new_seg).cast('B'))
+                return k
+            if k == 0:
+                with _SavedIdsIndex._cache_io():
+                    out.write(memoryview(old_seg).cast('B'))
+                return m
+            pos = old_seg['id'].searchsorted(new_seg['id'])
+            # When old_end < len(old_view), new_seg may hold keys strictly between
+            # old_seg['id'][-1] and cut_key, giving pos == m; guard with in_bounds.
+            in_bounds = pos < m
+            dup = np.zeros(k, dtype=bool)
+            if in_bounds.any():
+                ib_idx = pos[in_bounds]
+                dup[in_bounds] = (old_seg['id'][ib_idx] == new_seg['id'][in_bounds])
+                ib_idx = None
+            in_bounds = None
+            keep = ~dup
+            dup = None
+            keep_n = int(keep.sum())
+            if keep_n == 0:
+                pos = keep = None
+                with _SavedIdsIndex._cache_io():
+                    out.write(memoryview(old_seg).cast('B'))
+                return m
+            total = m + keep_n
+            new_out = pos[keep] + np.arange(keep_n, dtype=np.intp)
+            pos = None
+            merged = np.empty(total, dtype=_ROW_DTYPE)
+            merged[new_out] = new_seg[keep]
+            keep = None
+            old_mask = np.ones(total, dtype=bool)
+            old_mask[new_out] = False
+            new_out = None
+            merged[old_mask] = old_seg
+            old_mask = None
+            with _SavedIdsIndex._cache_io():
+                out.write(memoryview(merged).cast('B'))
+            merged = None
+            return total
+        finally:
+            old_seg = new_seg = pos = in_bounds = dup = ib_idx = keep = new_out = merged = old_mask = None
+
+    @staticmethod
+    def _foreign(path):
+        _LOG.warning('Leaving %s untouched. It can be deleted if Atlas created it.', path)
+        raise SavePointRefused(str(path))
+
+    def _create_stage(self, path, *, private_scratch):
+        try:
+            info = ordinary_leaf(path)
+        except SavePointRefused:
+            self._foreign(path)
+        if info is not None:
+            if not stat.S_ISREG(info.st_mode):
+                self._foreign(path)
+            if info.st_size:
+                with self._cache_io(opening=True), path.open('rb') as prior:
+                    if prior.read(8) not in (b'ATLSIDST', b'ATLSID01'):
+                        self._foreign(path)
+            elif not private_scratch:
+                self._foreign(path)
+            path.unlink()
+        with self._cache_io(opening=True):
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        self.acquired_stages.add(path)
+        try:
+            return os.fdopen(fd, 'wb')
+        except BaseException:
+            os.close(fd)
+            raise
+
+    @contextmanager
+    def _open_stage(self, path, *, private_scratch):
+        with self._cache_io():
+            out = self._create_stage(path, private_scratch=private_scratch)
+        try:
+            with self._cache_io():
+                out.write(b'ATLSIDST' + bytes(32))
+                flush_file(out)
+            yield out
+        except BaseException:
+            try:
+                out.close()
+            except OSError as error:
+                _LOG.warning('Closing failed saved ID stage: %s', error)
+            raise
+        else:
+            with self._cache_io():
+                out.close()
+
+    def _prefix(self, path):
+        path, info = ordinary_info(path)
+        if info is None:
+            return None, 0, 0, 0, 0
+        if not stat.S_ISREG(info.st_mode):
+            self._foreign(path)
+        with self._cache_io(opening=True):
+            old_f = path.open('rb')
+        try:
+            hdr = old_f.read(40)
+            if len(hdr) < 8 or hdr[:6] != b'ATLSID' or not hdr[6:8].isdigit():
+                self._foreign(path)
+            if len(hdr) == 40:
+                magic, version, n_files, chunks, snapshots = _HEADER_STRUCT.unpack(hdr)
+                if magic == b'ATLSID01' and version == 1:
+                    entries = self.entries
+                    n_target = len(entries)
+                    kept = 0
+                    limit = min(n_files, n_target)
+                    while kept < limit:
+                        self.poll(self.cancel)
+                        take = min(DIGEST_CHUNK, limit - kept)
+                        raw = old_f.read(32 * take)
+                        for i in range(take):
+                            if raw[32 * i : 32 * (i + 1)] != bytes.fromhex(entries[kept].file_sha256):
+                                limit = kept
+                                break
+                            kept += 1
+                    if kept:
+                        return old_f, n_files, chunks, snapshots, kept
+        except BaseException:
+            old_f.close()
+            raise
+        old_f.close()
+        return None, 0, 0, 0, 0
+
+    def _build(self, writer, path, persistent):
+        if persistent:
+            old_f, n_files, chunks, snapshots, kept = self._prefix(path)
+        else:
+            old_f, n_files, chunks, snapshots, kept = None, 0, 0, 0, 0
+        target = len(self.entries)
+        previous = pending = None
+        try:
+            if kept == n_files == target:
+                return path, chunks, snapshots
+            protected = 16 << 20
+            if os.stat(path.parent).st_dev == os.stat(writer.path.parent).st_dev:
+                quota = writer._query_quota_bytes
+                if quota is not None:
+                    protected = LIMITS.max_store_bytes + LIMITS.max_staging_bytes + quota
+                protected += LIMITS.max_store_bytes
+            stages = Path(str(path) + '.tmp'), Path(str(path) + '.tmp2')
+            stage = stages[0]
+            while True:
+                self.poll(self.cancel)
+                end = kept
+                new_c = new_s = 0
+                if end < target:
+                    new_c, new_s = pending if pending is not None else self._counts(end)
+                    pending = None
+                    end += 1
+                    while end < target and new_c + new_s <= self.rows_cap:
+                        c, s = self._counts(end)
+                        if new_c + new_s + c + s > self.rows_cap:
+                            pending = c, s
+                            break
+                        new_c += c
+                        new_s += s
+                        end += 1
+                estimate = 40 + 32 * end + 36 * (chunks + snapshots + new_c + new_s)
+                if shutil.disk_usage(path.parent).free < protected + estimate:
+                    return None
+                self.poll(self.cancel)
+                with self._open_stage(stage, private_scratch=not persistent) as out:
+                    for start in range(0, end, DIGEST_CHUNK):
+                        self.poll(self.cancel)
+                        with self._cache_io():
+                            out.write(b''.join(bytes.fromhex(self.entries[i].file_sha256)
+                                               for i in range(start, min(start + DIGEST_CHUNK, end))))
+                    base = 40 + 32 * n_files
+                    out_c = self._table(out, old_f, base, chunks, n_files, kept, end, 'chunks', new_c)
+                    out_s = self._table(out, old_f, base + 36 * chunks, snapshots,
+                                        n_files, kept, end, 'snapshots', new_s)
+                    self.poll(self.cancel)
+                    with self._cache_io():
+                        out.seek(0)
+                        out.write(_HEADER_STRUCT.pack(b'ATLSID01', 1, end, out_c, out_s))
+                        flush_file(out)
+                if old_f is not None:
+                    old_f.close()
+                    old_f = None
+                if previous is not None:
+                    previous.unlink()
+                    self.acquired_stages.remove(previous)
+                if end == target:
+                    return stage, out_c, out_s
+                n_files = kept = end
+                chunks, snapshots = out_c, out_s
+                previous = stage
+                stage = stages[1] if stage == stages[0] else stages[0]
+                with self._cache_io(opening=True):
+                    old_f = previous.open('rb')
+        finally:
+            if old_f is not None:
+                old_f.close()
+
+    def _prepare(self, writer):
+        path = writer._saved_ids_path
+        if path is not None:
+            try:
+                result = self._build(writer, path, True)
+            except SavePointRefused as error:
+                _LOG.warning('Saved ID path unavailable: %s', error)
+                self._cleanup()
+            else:
+                if result is None:
+                    return None
+                stage, chunks, snapshots = result
+                if stage != path:
+                    self.poll(self.cancel)
+                    # A failure after rename must propagate even if directory sync ran out of space.
+                    durable_replace(stage, path)
+                    self.acquired_stages.remove(stage)
+                return path, chunks, snapshots
+        store_hash = hashlib.sha256(str(self.stores.catalog_path.resolve()).encode('utf-8')).hexdigest()[:16]
+        folder, info = ordinary_info(Path(tempfile.gettempdir()) / f'atlas-saved-ids-{store_hash}')
+        if info is None:
+            with self._cache_io(opening=True):
+                folder.mkdir(mode=0o700)
+        elif not stat.S_ISDIR(info.st_mode):
+            self._foreign(folder)
+        self.scratch = folder
+        return self._build(writer, folder / 'index', False)
+
+    def open(self, writer):
+        self.poll(self.cancel)
+        budget = writer.scope.run_budget
+        scratch = min(MAX_MERGE_WORKSPACE_BYTES, budget.available_bytes // 2)
+        if scratch < MIN_MERGE_WORKSPACE_BYTES:
+            return False
+        with budget.try_reserve(scratch, category='interval-saved-ids') as funded:
+            if not funded:
+                return False
+            self.rows_cap = min(65_536, (scratch - MERGE_FIXED_OVERHEAD) // BYTES_PER_ROW)
+            try:
+                result = self._prepare(writer)
+            except (SavePointRefused, self._Unavailable) as error:
+                _LOG.warning('Saved IDs unavailable: %s', error)
+                return False
+            if result is None:
+                return False
+            path, chunks, snapshots = result
+        base = 40 + 32 * len(self.entries)
+        self.tables = {'chunks': (base, chunks), 'snapshots': (base + 36 * chunks, snapshots)}
+        self.poll(self.cancel)
+        reservation = writer.scope.reserve(ChargeSpec('interval-owned', MAPPED_INDEX_CHARGE),
+                                           required=False, cancel=self.cancel)
+        if reservation is None:
+            return False
+        f = mm = None
+        try:
+            try:
+                f = path.open('rb')
+                mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            except InterruptedError:
+                raise
+            except (OSError, MemoryError, OverflowError) as error:
+                _LOG.warning('Cannot map saved IDs: %s', error)
+                return False
+            self.poll(self.cancel)
+            self.owner = reservation.commit((f, mm))
+            return True
+        finally:
+            if self.owner is None:
+                try:
+                    if mm is not None:
+                        mm.close()
+                finally:
+                    try:
+                        if f is not None:
+                            f.close()
+                    finally:
+                        reservation.close()
+
+    def find(self, table, key_bytes):
+        base, count = self.tables[table]
+        mm = self.owner.value[1]
+        lo, hi = 0, count
+        while lo < hi:
+            mid = (lo + hi) >> 1
+            off = base + mid * 36
+            cell = mm[off:off + 32]
+            if cell < key_bytes:
+                lo = mid + 1
+            elif cell > key_bytes:
+                hi = mid
+            else:
+                return struct.unpack_from('<i', mm, off + 32)[0]
+        return None
+
+    def _cleanup(self):
+        for stage in self.acquired_stages:
+            try:
+                stage.unlink(missing_ok=True)
+            except OSError as error:
+                _LOG.warning('Cannot remove saved ID stage %s: %s', stage, error)
+        self.acquired_stages.clear()
+        if self.scratch is not None:
+            try:
+                self.scratch.rmdir()
+            except OSError as error:
+                _LOG.warning('Cannot remove saved ID directory %s: %s', self.scratch, error)
+            self.scratch = None
+
+    def close(self):
+        try:
+            if self.owner is not None:
+                f, mm = self.owner.value
+                try:
+                    for resource in (mm, f):
+                        try:
+                            resource.close()
+                        except OSError as error:
+                            _LOG.warning('Cannot close saved ID resource: %s', error)
+                finally:
+                    self.owner.close()
+                    self.owner = None
+        finally:
+            self._cleanup()
+
 
 class UnlistedCandidate:
     """One unlisted writer. The sole final seal write is followed by read-only mode."""
 
-    def __init__(self, stores, producer_identity, runtime_identity, *, cancel=None, query_quota_bytes=None):
+    def __init__(self, stores, producer_identity, runtime_identity, *, cancel=None, query_quota_bytes=None,
+                 saved_ids=None):
         _sha(producer_identity, 'producer identity')
         _sha(runtime_identity, 'runtime identity')
         self.stores, self.scope, self.workflow_id = stores, stores.scope, stores.workflow_id
@@ -1202,9 +1736,10 @@ class UnlistedCandidate:
         self.path = relative_file(stores.catalog_path.parent, f'interval-{self.interval:04d}.sqlite')
         self._state, self._closed, self._failed = 'WRITING', False, False
         self._references = set()
-        self._saved_ids = None  # {earlier interval: its id lists}, where memory allowed; None before they are listed
-        self._index = None    # those lists merged into one
-        self._held = ExitStack()  # the memory booked for either
+        self._saved_ids_path = None if saved_ids is None else Path(saved_ids)
+        self._saved_index = None
+        self._query_quota_bytes = query_quota_bytes
+        self._cancel = cancel
         self._lock = threading.RLock()
         self._sealed = None
         self._reader = None
@@ -1215,9 +1750,18 @@ class UnlistedCandidate:
         self._stats = {'encodes': 0, 'local_chunks': 0, 'manifests': 0,
                        'manifest_bytes': 0, 'encoded_payload_bytes': 0,
                        'retained_record_bytes': 0, _CHUNK_BINDING_STAT: (0, 0)}
-        self._owner = _owned(self.scope, WRITER_CHARGE, lambda: None, cancel=cancel)
+        check_cancel(cancel)
+        with self.scope.reserve(ChargeSpec('interval-owned', WRITER_CHARGE),
+                                required=True, cancel=cancel) as reservation:
+            self._owner = reservation.commit(None)
         try:
             check_cancel(cancel)
+            if self.interval:
+                try:
+                    self._open_saved_ids(cancel)
+                except MemoryLimitError as error:
+                    _drop_preserved_workspaces(error)
+                    self._close_saved_ids()
             # O_EXCL makes orphan collision a refusal, including stale sealed files.
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
@@ -1242,10 +1786,15 @@ class UnlistedCandidate:
             self._db.execute('INSERT INTO settings VALUES(1,?)',
                              (native._json({'schema': native._SCHEMA, 'chunk_bytes': NATIVE_CHUNK_BYTES}),))
         except BaseException:
-            if hasattr(self, '_db'):
-                self._db.close()
-            self._owner.close()
-            self._closed = True
+            try:
+                self._close_saved_ids()
+            finally:
+                try:
+                    if hasattr(self, '_db'):
+                        self._db.close()
+                finally:
+                    self._owner.close()
+                    self._closed = True
             raise
 
     def _writing(self, cancel=None):
@@ -1286,10 +1835,6 @@ class UnlistedCandidate:
             # Preserve complete required closure in the successor's reference set.
             self._references.update(entry.reference_intervals())
 
-    def _ancestors(self):
-        # Earlier sealed catalog entries form the eligible immutable lineage.
-        return range(self.interval)
-
     @_serial
     def find_manifest(self, snapshot_key, *, cancel=None):
         self._writing(cancel)
@@ -1299,94 +1844,72 @@ class UnlistedCandidate:
         owner = self._earliest_holder('snapshots', snapshot_key, cancel)
         return None if owner is None else SnapshotLocator(self.workflow_id, owner, snapshot_key)
 
-    def _earliest_holder(self, table, key, cancel):
-        """Earliest sealed interval that saved this id, now referenced; None when it is new.
+    def _poll_saved_cancel(self, cancel):
+        check_cancel(cancel)
+        if self._cancel is not None and self._cancel is not cancel:
+            check_cancel(self._cancel)
 
-        Only a few files stay open, so asking each file about each id would reopen them all every time. Every file's
-        ids are merged once per candidate into one sorted list instead. Without memory for that, each file's own list
-        is searched, and a file whose list was declined is asked. Whoever reads the entry authenticates it.
-        """
-        # An array, not a scalar: NumPy drops trailing zero bytes from a scalar, and it would then match nothing.
-        wanted = np.array([bytes.fromhex(key)], 'S32')
-        if self.interval and self._index is None and self._saved_ids is None:
+    def _open_saved_ids(self, cancel):
+        with self.stores._lock:
+            pre_open = frozenset(self.stores._handles)
+        index = _SavedIdsIndex(self, pre_open, cancel if cancel is not None else self._cancel)
+        try:
+            if index.open(self):
+                self._saved_index = index
+        finally:
             try:
-                self._list_ids(cancel)
-            except MemoryLimitError as error:
-                _drop_preserved_workspaces(error)
-                self._saved_ids = {}
-        if self._index is not None:
-            ids, owners = self._index[table]
-            at = ids.searchsorted(wanted)[0]
-            if not (ids[at:at + 1] == wanted).any():
+                if self._saved_index is None:
+                    index.close()
+            finally:
+                index._release_temp_handles(pre_open)
+
+    def _close_saved_ids(self):
+        index, self._saved_index = self._saved_index, None
+        if index is not None:
+            index.close()
+
+    def _earliest_holder(self, table, key, cancel):
+        """Earliest sealed interval that saved this id, now referenced; None when it is new."""
+        if not self.interval:
+            return None
+        if self._saved_index is not None:
+            owner = self._saved_index.find(table, bytes.fromhex(key))
+            if owner is None:
                 return None
-            owner = int(owners[at])
             self._reference(owner)
             return owner
-        for owner in self._ancestors():
-            check_cancel(cancel)
-            listed = (self._saved_ids or {}).get(owner)
-            if listed is None:
-                found = self.stores._handle(owner, cancel=cancel, validate=False).value.contains(table, key)
-            else:
-                ids = listed[table]
-                at = ids.searchsorted(wanted)[0]
-                found = (ids[at:at + 1] == wanted).any()
-            if found:
-                self._reference(owner)
-                return owner
+        token = cancel if cancel is not None else self._cancel
+        try:
+            for owner in range(self.interval):
+                self._poll_saved_cancel(cancel)
+                if self.stores._handle(owner, cancel=token, validate=False).value.contains(table, key):
+                    self._reference(owner)
+                    return owner
+        except (InterruptedError, CancelledError):
+            self._failed = True
+            raise
         return None
-
-    def _list_ids(self, cancel):
-        """List every earlier file, then merge the lists: per table, all ids sorted, with the interval each came from,
-        earliest first. The lists are kept instead when memory for merging them is declined."""
-        run = self.scope.run_budget
-        budget = WorkBudget(run.available_bytes // 2, parent=run)       # the save needs the rest
-        with ExitStack() as held:
-            lists = {}
-            for owner in self._ancestors():
-                listed = self.stores._handle(owner, cancel=cancel, validate=False).value.saved_ids(budget, held,
-                                                                                                   cancel=cancel)
-                if listed is not None:
-                    lists[owner] = listed
-            if len(lists) == self.interval:
-                size, index = sum(len(ids) for listed in lists.values() for ids in listed.values()), {}
-                with ExitStack() as merged, budget.try_reserve(48 * size + 128 * len(lists),
-                                                               category='interval-saved-ids') as funded:
-                    if funded and merged.enter_context(budget.try_reserve(36 * size, category='interval-saved-ids')):
-                        for table in ('chunks', 'snapshots'):
-                            part = [listed[table] for listed in lists.values()]
-                            ids = np.concatenate(part)
-                            order = ids.argsort(kind='stable')
-                            owners = np.repeat(np.arange(len(part), dtype=np.int32), [len(own) for own in part])
-                            index[table] = ids[order], owners[order]
-                        self._index, self._held = index, merged.pop_all()
-                        return
-            self._saved_ids, self._held = lists, held.pop_all()
 
     @contextmanager
     def _room(self, count, category):
-        """Memory a save can't do without. If it is refused, the id lists give theirs up and the files are asked."""
+        """Drop the optional mapping before retrying mandatory save work."""
         with ExitStack() as held:
             try:
                 held.enter_context(_workspace(self.scope.run_budget, count, category))
-            except MemoryLimitError:
+            except MemoryLimitError as error:
                 if not self.give_up_ids():
                     raise
+                _drop_preserved_workspaces(error)
                 held.enter_context(_workspace(self.scope.run_budget, count, category))
             yield
 
     @_serial
     def give_up_ids(self):
-        """Give the id lists' memory back and ask the files from now on. False when the lists hold none."""
-        if self._index is None and not self._saved_ids:
+        """Release the optional mapped index (69,632 B retained) and fall back to direct contains."""
+        if self._saved_index is None:
             return False
-        self._drop_ids()
-        self._saved_ids = {}
+        self._close_saved_ids()
         return True
-
-    def _drop_ids(self):
-        self._index, self._saved_ids = None, None
-        self._held.close()
 
     def _find_chunk_location(self, chunk_id, *, cancel=None):
         # Current candidate first, then deterministic earliest sealed ancestor.
@@ -1517,7 +2040,7 @@ class UnlistedCandidate:
         self._db.execute('COMMIT')
         self._db.close()
         self._state = 'QUIESCED'
-        self._drop_ids()        # nothing is looked up again, and the save still needs memory
+        self._close_saved_ids()
         _sidecars_absent(self.path)
         if self.stores.crash_hook:
             self.stores.crash_hook('candidate_quiesced')
@@ -1581,9 +2104,13 @@ class UnlistedCandidate:
     def close(self):
         if self._closed:
             return
-        if self._state == 'WRITING':
-            self._db.close()
-        self._references.clear()
-        self._drop_ids()
-        self._owner.close()
-        self._closed = True
+        try:
+            if self._state == 'WRITING':
+                self._db.close()
+        finally:
+            self._references.clear()
+            try:
+                self._close_saved_ids()
+            finally:
+                self._owner.close()
+                self._closed = True
