@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev885 - 2027-01-02
+
+### Interval restart
+
+- The optional `commit_interval` route supports full reader proofs and stack sampling on sequential runs. It stays off by default. Overlap, failed-step recording, reader-files-only changes and tree profiling retain separate launches.
+- New verdicts record which reader ran. A full-proof restart requires a saved full-proof command for reuse or a full verdict for interrupted publication. (#138)
+
 ## 0.1.0.dev884 - 2027-01-02
 
 ### Source distribution and developer tools

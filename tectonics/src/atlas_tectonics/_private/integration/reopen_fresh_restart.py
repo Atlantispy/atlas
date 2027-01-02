@@ -1053,7 +1053,7 @@ def _promote_and_adopt(profile, *, mode, verdict_sha256, approval_sha256=None, i
     return 0
 
 
-def _commit_interval(profile, *, mode, interval, producer_receipt_sha256, gate):
+def _commit_interval(profile, *, mode, interval, producer_receipt_sha256, gate, full_core=False, run_profile=frozenset()):
     """A guard failure ends this invocation before any store publication."""
     sources = F.FreshSources(profile)
     row = profile.record()
@@ -1067,13 +1067,16 @@ def _commit_interval(profile, *, mode, interval, producer_receipt_sha256, gate):
                 and verdict.get('producer_receipt_sha256') == producer_receipt_sha256
                 and verdict.get('runner_record_sha256') == producer['runner_sha256'],
                 'issued reader verdict differs from this producer')
+        if full_core:
+            require(verdict.get('reader_core') == 'full', 'full-core requires a full reader verdict')
         _validate_adoption(path.parent, number, pin, None, verdict, producer['runner'], producer['sealed'])
         limits = SG.run_limits(gate)
         require(MONITOR.free_memory() >= limits['free_floor_bytes'], 'adoption free memory floor')
     else:
         G = sources.module('private_heat_continuation_guard_r3')
         argv = _workload_argv(profile, sys.executable, bytecode_options(protect_sources=True), mode=mode, interval=interval,
-                              producer_receipt_sha256=producer_receipt_sha256, start_gate=gate)
+                              producer_receipt_sha256=producer_receipt_sha256, start_gate=gate,
+                              full_core=full_core, run_profile=run_profile.intersection(('stacks',)))
         output = reader_output(row, mode, interval)
         RUN.ordinary(output.parent, directory=True)
         limits = SG.guard_limits(SG.admit(gate, MONITOR.free_memory()))
@@ -1089,11 +1092,12 @@ def _commit_interval(profile, *, mode, interval, producer_receipt_sha256, gate):
         reopen, digest = OR.read_json(output/'reopen.json', limit=RO.MAX_RECEIPT)
         guard, _ = OR.read_json(output/'reopen.guard.json')
         control, _ = OR.read_json(output/'reopen.guard-control.json')
-        validate_reopen_receipt(reopen, guard_receipt=guard, guard_control=control, producer=producer, mode=mode)
+        validate_reopen_receipt(reopen, guard_receipt=guard, guard_control=control, producer=producer, mode=mode,
+                                full_core=full_core)
         differing = RUN.settings_differences(producer['run_settings'], reopen.get('run_settings'))
         if differing:
             emit('WARNING', f'run settings differ: {differing}')
-        verdict = _reader_verdict(producer, reopen, digest, F.COMMIT_READER_PASS[mode], 'commit-records')
+        verdict = _reader_verdict(producer, reopen, digest, F.COMMIT_READER_PASS[mode], reopen.get('reader_core'))
         require(MONITOR.free_memory() >= limits['free_floor_bytes'], 'reader free memory floor')
         require(not (output/'reopen.cancel').exists(), 'reader was cancelled')
         pin = F.write_durable(path, verdict)
@@ -1153,12 +1157,14 @@ def main(argv=None):
         profiling.profile_tool(run_profile, args.profile_tool)
     if args.commit_interval:
         require(is_sha256(args.producer_receipt_sha256) and not (
-            args.full_core or args.review or args.overlap_spec is not None or args.reader_fallback or reusing
-            or args.record_failed_prior), '--commit-interval requires a producer pin and an ordinary records reader')
+            args.review or args.overlap_spec is not None or args.reader_fallback or reusing
+            or args.record_failed_prior or 'tree' in run_profile or args.profile_tool is not None),
+            '--commit-interval requires a producer pin and a sequential reader without tree profiling')
     with _reader_admission(profile, reuse_previous) as previous:
         if args.commit_interval:
             return _commit_interval(profile, mode=args.mode, interval=args.interval,
-                                    producer_receipt_sha256=args.producer_receipt_sha256, gate=gate)
+                                    producer_receipt_sha256=args.producer_receipt_sha256, gate=gate,
+                                    full_core=args.full_core, run_profile=run_profile)
         if args.adopt:
             return adopt(profile, mode=args.mode, verdict_sha256=args.verdict_sha256,
                          approval_sha256=args.review_approval_sha256, interval=args.interval)

@@ -96,6 +96,8 @@ These rules apply to intermediate work that the restart policy retained. They do
 
 ### Retrying an interrupted interval promotion
 
+Keep the original proof request when settling an interrupted promotion. With `full_core` enabled, the [chain driver](../tools/runs/iv1_chain.py#L4036) can reuse a passed combined reader step only if its saved command includes `--full-core`. Recovering an issued verdict requires `reader_core` equal to `full`. Records, recovered widths and the older `commit-records` label cannot satisfy that request.
+
 If a copied save is missing a verdict or adoption record, restore the intact copy and restart from the journal that came with it. The refusal journal can end before the interval producer. Retrying that shorter journal can leave the catalogue ahead of its last checkpoint.
 
 If a package change affects a partially committed interval, resume the interrupted journal on the build that stopped and finish the promotion first. For an affected completed promotion, stage the change from that interval’s producer so the protected rollback can include the entire interval.
@@ -106,6 +108,6 @@ If a mixed restore was interrupted, finish it on the stopping build before anoth
 
 1. **Read the staging decision.** `kept_saves` lists the families selected for retention. The [staging code](../tools/runs/chain_restart.py#L100) distinguishes `measurements`, `queries`, `enclosure` and `heat_faces`. Extending a completed chain excludes initial measurements from this list.
 2. **Check the type of change.** Without a package change, `keep_query_leftovers` covers queries and completed heat together and defaults to true. A changed resume key can still prevent reuse. For a package change, omitted families normally default to keep. **A data-only `cross_version_upgrade` reverses that default.** It discards unnamed families. Use `--keeps-json` to retain a family deliberately, with a reason.
-3. **Read the producer receipt.** The [interval driver](../tools/runs/iv1_chain.py#L3058) can follow earlier restart journals to find eligible legacy query and enclosure saves. Retention alone earns no timing credit. Use the available-save and successful-restore counts in `run.json` to identify work actually reused.
+3. **Read the producer receipt.** The [interval driver](../tools/runs/iv1_chain.py#L3059) can follow earlier restart journals to find eligible legacy query and enclosure saves. Retention alone earns no timing credit. Use the available-save and successful-restore counts in `run.json` to identify work actually reused.
 
 Interval 1 loads its start from the saved root. Its producer records `start_owner` as `restored-from-root`. Only an interrupted root reuses initial measurements. The [receipt check](../tools/runs/iv1_chain.py#L1936) still reports status, errors and retained reservations.

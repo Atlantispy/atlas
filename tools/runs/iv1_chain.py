@@ -2202,6 +2202,7 @@ class Chain:
         self.whole = None                               # o4: the pair whose producer was reused; its reader must be too
         self.run_log = None
         self.producer_profile_words = self.reader_profile_words = ()
+        self.reader_profile_selected = frozenset()
         self.package_change = None                     # RP: set by resume_key when the rule applies
         self._issued_commit = self._saved_commit = None
         self._admitted_commit = {}
@@ -3901,7 +3902,7 @@ class Chain:
     def stage(self, mode, parent=None):
         n = stage_index(mode)
         pkg_mode = stage_mode(mode)
-        if self.config.get('commit_interval') and ('stop_after' in self.config or mode in self.overlap_stages):
+        if self.config.get('commit_interval') and mode in self.overlap_stages:
             self._uses_commit_interval(mode)
         receipt_path = self.attempt/folder('run', mode)/'run.json'
         store_names = [self.store/f'{kind}-interval-{n:04d}.json' for kind in ('runner-record', 'sealed-awaiting-reader')]
@@ -4005,11 +4006,10 @@ class Chain:
         if not config.get('commit_interval'):
             return False
         for reason, excluded in (
-                ('stop_after', 'stop_after' in config), ('full_core', config.get('full_core')),
-                ('overlap', mode in self.overlap_stages), ('capture', config['capture']),
-                ('record_failed_steps', config['record_failed_steps']), ('continuation', self.continuation is not False),
-                ('open_proofs', config.get('open_proofs')), ('data_only', config.get('data_only')),
-                ('package_change', self.package_change is not None), ('reader profiling', self.reader_profile_words)):
+                ('overlap', mode in self.overlap_stages),
+                ('record_failed_steps', config['record_failed_steps']),
+                ('reader_files_only', self.package_change is not None and self.package_change['reader_files_only']),
+                ('tree', 'tree' in self.reader_profile_selected)):
             if excluded:
                 self.journal['commit_interval'] = {'enabled': False, 'reason': reason}
                 return False
@@ -4042,26 +4042,29 @@ class Chain:
         deferred = mixed is not None and mixed.deferred(reader)
         saved = mixed.original if deferred else self.reusable
         old = saved.get(reader)
-        unit = '--commit-interval' in ((old or {}).get('argv') or ())
+        saved_argv = (old or {}).get('argv') or ()
+        unit = '--commit-interval' in saved_argv
         same = self.package_change is None or (mixed is not None and mixed.resuming)
         affected = (mixed is None or deferred) and any(self._affected(reader, unit))
         if passed_in(old):
             checked = type(old.get('checkpoint')) is dict or old.get('accepted') is True
             if not affected and (checked or self.continuation is True or
                                  (self.released and old is self.earlier['steps'][-1])):
-                require(not unit or not self.config.get('full_core'), 'full-core requires an independent reader')
+                if unit and self.config.get('full_core'):
+                    require('--full-core' in saved_argv, 'full-core requires a full reader command')
                 if unit and same and not deferred:
                     self._saved_commit = reader
                 return unit
-        if same and not (affected or (not unit and (mixed is None or deferred) and any(self._affected(reader, True)))):
+        if same and (mixed is not None or not (affected or (not unit and any(self._affected(reader, True))))):
             if self._recover_commit(reader, k, stage_mode(mode)):
                 return True
         return eligible
 
     def _recover_commit(self, reader, k, mode):
         path = self.store/f'reader-verdict-interval-{k:04d}.json'
-        if os.path.lexists(path) and load_json(path).get('status') == COMMIT_READER_PASS[mode]:
-            require(not self.config.get('full_core'), 'full-core requires an independent reader')
+        if os.path.lexists(path) and (verdict := load_json(path)).get('status') == COMMIT_READER_PASS[mode]:
+            if self.config.get('full_core'):
+                require(verdict.get('reader_core') == 'full', 'full-core requires a full reader verdict')
             self._issued_commit = reader
             return True
         return False
@@ -4070,11 +4073,12 @@ class Chain:
         n = stage_index(mode)
         _, reader, finalise, adopt = interval_steps(n)
         args, peak = self.booking('reader-'+mode)
-        argv = self.command('reader', mode)+['--producer-receipt-sha256', producer_sha, '--commit-interval']+args
+        argv = self.reader_command(mode)+['--producer-receipt-sha256', producer_sha, '--commit-interval']+args
         verdict_path = self.store/f'reader-verdict-interval-{n:04d}.json'
         adopted_path = self.store/f'adopted-interval-{n:04d}.json'
         status = COMMIT_READER_PASS[stage_mode(mode)]
-        entry = self.run(reader, argv, [], peak)
+        added = ['--run-profile', 'stacks'] if 'stacks' in self.reader_profile_selected else []
+        entry = self.run(reader, argv, [], peak, added=added)
         if entry is None:  # a reuse miss cannot authorise a fresh helper under an exclusion
             return self.reader_steps(mode, receipt, producer_sha)
         if 'reused_from' not in entry:
@@ -4509,7 +4513,8 @@ class Chain:
                 requested = profiler.profile_selection(run_profile)
                 tool = ['--profile-tool', str(profiler.profile_tool(requested, profile_tool))] if 'tree' in requested else []
                 self.producer_profile_words = [*profiler.profile_words(requested), *tool]
-                self.reader_profile_words = [*profiler.profile_words(requested.intersection(('stacks', 'tree'))), *tool]
+                self.reader_profile_selected = requested.intersection(('stacks', 'tree'))
+                self.reader_profile_words = [*profiler.profile_words(self.reader_profile_selected), *tool]
             else:
                 require(profile_tool is None, '--profile-tool needs --run-profile tree')
             self.env = child_environment(self.config['environment'])

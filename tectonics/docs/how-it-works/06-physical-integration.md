@@ -3705,7 +3705,9 @@ nor its numerical tolerances.
 ### Request a full fresh reader proof
 
 Set `"full_core": true` in the pinned chain configuration for independent
-workflow proof. Direct callers pass `--full-core` at launch and finalisation.
+workflow proof. Direct callers pass `--full-core` at launch and finalisation
+or once with the optional `--commit-interval` supervisor. Both routes run
+the proof in a guarded child process.
 Keep that choice on restart. The producer's `open_proofs` option is separate.
 
 By default all profiles, including non-diagnostic runs, use a sequential
