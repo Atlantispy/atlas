@@ -194,7 +194,8 @@ class DirectHeat(unittest.TestCase):
                 else:
                     self.assertNotEqual(default_id, ref['call_id'])
                 receipt = ref['checkpoint']
-                self.assertEqual(list(folder.glob('*.heat-*.json')), [])
+                self.assertTrue(SAVES.open_saves(ref['call_id'])._path('direct').is_file())
+                self.assertFalse(list(folder.glob('*.heat-finish*.json')))
                 self.assertIsInstance(live._result._snapshot, CompactHeatSnapshot)
                 with live._result._snapshot.field('direct_coarse_solver') as field:
                     keys = {'route', 'nc', 'nz', 'pred_nnz', 'policy'}
@@ -235,6 +236,7 @@ class DirectHeat(unittest.TestCase):
                 del opened, detached, live, context, restore
             # A committed untagged LOW on the default call still enters the legacy geometry stage.
             prior = SAVES.open_saves(default_id)
+            prior._path('direct').unlink()
             prior.save('low', dict(low=_low_view()), budget=budget)
             with (patch.object(issuer.F, '_direct', side_effect=AssertionError('ignored LOW')),
                   patch.object(issuer.F.GEOMETRY, 'prepare', side_effect=CancelledError)):

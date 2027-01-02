@@ -77,10 +77,10 @@ Final receipts and guard records request durable renames. The reader publishes `
 | Pressure, trace, partition support and transport | Committed units allow the producer to resume within the calculation. Trace and partition support can commit in groups. An unfinished group can require further work. |
 | Enclosure and solution | A saved final trace and exact closure can supply the solution and closed graph. Their reuse follows the enclosure choice. |
 | Thermal mesh | Builds without an endpoint provider can restore the complete mesh. A compact restore counts when the mesh is usable. The qualification END provider has its own route. |
-| Heat | The [heat worker](../tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py#L424) tries a finished issue, then the LOW and HIGH predictor pair, then LOW alone. With none available, insulated and fixed-temperature cases use the [degree-two solver](SYSTEMS_REFERENCE.md#composed-spatial-solve). Nonzero prescribed outward power and restored predictors use the earlier calculation. On that route FINISH can reuse correction and, for a closed domain, the guard. |
+| Heat | The [heat worker](../tectonics/src/atlas_tectonics/_private/integration/heat/forward_kernel.py#L440) tries a finished issue, then the LOW and HIGH predictor pair, then LOW alone. With none available, insulated and fixed-temperature cases use the [degree-two solver](SYSTEMS_REFERENCE.md#composed-spatial-solve). Nonzero prescribed outward power and restored predictors use the earlier calculation. On that route FINISH can reuse correction and, for a closed domain, the guard. |
 
-On a fresh degree-two solve the heat checkpoint is the first durable heat result.
-Stopping before it can mean repeating the solve even when preceding geometry is reusable.
+With a save folder, an issued degree-two solve can commit its LOW inputs and final transfers before FINISH.
+A restart takes that file after the older save choices. It repeats FINISH and projection. Without a committed file it repeats the solve.
 The direct route uses one worker. A fully restored predictor route can also report
 a width of one when every advance had a pair or issue and no pool call ran.
 Use the recorded route and restore counts to distinguish the two.
@@ -98,6 +98,6 @@ These rules apply to intermediate work that the restart policy retained. They do
 
 1. **Read the staging decision.** `kept_saves` lists the families selected for retention. The [staging code](../tools/runs/chain_restart.py#L100) distinguishes `measurements`, `queries`, `enclosure` and `heat_faces`. Extending a completed chain excludes initial measurements from this list.
 2. **Check the type of change.** Without a package change, `keep_query_leftovers` covers queries and completed heat together and defaults to true. A changed resume key can still prevent reuse. For a package change, omitted families normally default to keep. **A data-only `cross_version_upgrade` reverses that default.** It discards unnamed families. Use `--keeps-json` to retain a family deliberately, with a reason.
-3. **Read the producer receipt.** The [interval driver](../tools/runs/iv1_chain.py#L3030) can follow earlier restart journals to find eligible legacy query and enclosure saves. Retention alone earns no timing credit. Use the available-save and successful-restore counts in `run.json` to identify work actually reused.
+3. **Read the producer receipt.** The [interval driver](../tools/runs/iv1_chain.py#L3033) can follow earlier restart journals to find eligible legacy query and enclosure saves. Retention alone earns no timing credit. Use the available-save and successful-restore counts in `run.json` to identify work actually reused.
 
-Interval 1 loads its start from the saved root. Its producer records `start_owner` as `restored-from-root`. Only an interrupted root reuses initial measurements. The [receipt check](../tools/runs/iv1_chain.py#L1933) still reports status, errors and retained reservations.
+Interval 1 loads its start from the saved root. Its producer records `start_owner` as `restored-from-root`. Only an interrupted root reuses initial measurements. The [receipt check](../tools/runs/iv1_chain.py#L1936) still reports status, errors and retained reservations.

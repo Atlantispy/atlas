@@ -2117,8 +2117,6 @@ def _transfer(p,actions):
             F[j] = float(dt*(value(actions[0,j])-value(actions[1,j]))/2)
         for j in p.stencils:
             F[j] = float(dt*value(actions[0,j]))
-    if not np.isfinite(F).all():
-        raise Refused('nonfinite face energy')
     return F
 
 

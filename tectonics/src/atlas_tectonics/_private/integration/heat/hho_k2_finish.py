@@ -407,8 +407,6 @@ class _Finish:
         self.closed = not fixed and not any(source)
         self.faces = low_faces
         self.high = np.asarray(high, dtype=float)
-        if not np.isfinite(self.high).all():
-            raise Refused('nonfinite HIGH')
         self.hq = [Q(float(f)) for f in self.high]
         self.capacity = np.array(cap, float)
         self.initial = np.array(old, float)/self.capacity

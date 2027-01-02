@@ -274,65 +274,83 @@ def _direct_boundary(boundary):
 
 
 def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, check,
-            stage, work, sealed_output, counts, coarse_policy, *, release_cells=False, layers=None,
+            stage, work, sealed_output, counts, coarse_policy, *, release_cells=False, layers=None, saves=None,
             _failure_dir=None, _failure_tag=None, _failure_cell_ids=None):
     from . import hho_k2_solver as high, hho_k2_finish as inward
 
     keep = work.stack.enter_context
     closed = frozenset() if layers is None else layers.closed
-    # LOW reads nothing the high operator produces: where the call can use a worker, one child computes it
-    # while this process assembles, and is ended before the prepare and solve stages.
-    with FUNCTIONS.PARALLEL.low_beside(geometry, k, boundary, old, capacity, dt, source, target, budget,
-                                       check, closed) as beside:
-        stage('heat-hho-assemble')
-        with high.assemble(geometry, k, budget=budget, closed=closed, cancel=beside.check(check)) as assembly:
-            beside.join(check)
-            if release_cells and beside.done and FUNCTIONS.PARALLEL.strict():   # else LOW may yet be computed here
-                geometry._release_cells()
-            kinds = {fid: kind for fid, (kind, _) in boundary.items()}
-            values = {fid: val for fid, (_, val) in boundary.items()}
-            stage('heat-hho-prepare')
-            with high.prepare(assembly, capacity, dt, kinds, cancel=check, coarse_policy=coarse_policy) as operator:
-                stage('heat-hho-solve')
-                with high.solve(operator, old, source, values, cancel=check) as solved:
-                    # Only first-owner transfers survive the operator and its factor.
-                    keep(budget.reserve(solved.F.nbytes + 256, category='heat-high-transfers'))
-                    transfers = solved.F.copy()
-                    iterations = solved.k_used
-                    solver = dict(solved.direct_coarse_solver)
-                    fill = solved.actual_lu_nnz
-                    krylov_basis = dict(solved.krylov_basis)
-                    heat_stores = dict(solved.heat_stores)
+    saved = None if saves is None else saves.take_direct(budget=budget, keep=keep, check=check)
+    if saved is not None:
+        saves.taken.append('direct')
+        if release_cells:
+            geometry._release_cells()
+        low = saved
+        walls, weights, face_ids = saved['walls'], saved['weights'], geometry._face_ids
+        temperature, transfers = saved['temperature'], saved['transfers']
+        direct = saved['facts']
+        layer_facts = direct.pop('layer_facts')
+    else:
+        # LOW reads nothing the high operator produces: where the call can use a worker, one child computes it
+        # while this process assembles, and is ended before the prepare and solve stages.
+        with FUNCTIONS.PARALLEL.low_beside(geometry, k, boundary, old, capacity, dt, source, target, budget,
+                                           check, closed) as beside:
+            stage('heat-hho-assemble')
+            with high.assemble(geometry, k, budget=budget, closed=closed, cancel=beside.check(check)) as assembly:
+                beside.join(check)
+                if release_cells and beside.done and FUNCTIONS.PARALLEL.strict():   # else LOW may yet be computed here
+                    geometry._release_cells()
+                kinds = {fid: kind for fid, (kind, _) in boundary.items()}
+                values = {fid: val for fid, (_, val) in boundary.items()}
+                stage('heat-hho-prepare')
+                with high.prepare(assembly, capacity, dt, kinds, cancel=check, coarse_policy=coarse_policy) as operator:
+                    stage('heat-hho-solve')
+                    with high.solve(operator, old, source, values, cancel=check) as solved:
+                        # Only first-owner transfers survive the operator and its factor.
+                        keep(budget.reserve(solved.F.nbytes + 256, category='heat-high-transfers'))
+                        transfers = solved.F.copy()
+                        iterations = solved.k_used
+                        solver = dict(solved.direct_coarse_solver)
+                        fill = solved.actual_lu_nnz
+                        krylov_basis = dict(solved.krylov_basis)
+                        heat_stores = dict(solved.heat_stores)
 
-        # Beside, these two stages are the reading of the child's result.
-        stage('prepare-issued-metric-low')
-        low = beside.take(budget, keep, check)
-        if low is None:
-            prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, closed=closed,
-                                                 cancel=check)).value
-            if release_cells:
-                geometry._release_cells()
-            stage('heat-low-predictor')
-            low = keep(LOW.solve(prepared, old, capacity, dt, source, target=target,
-                                 budget=budget, closed=bool(closed), cancel=check)).value
-            walls, weights, face_ids = (prepared['boundary'], [r['conductance'] for r in prepared['rows']],
-                                        prepared['face_ids'])
-            temperature = low['temperature']
-        else:
-            if release_cells:
-                geometry._release_cells()
-            stage('heat-low-predictor')
-            for at, count in enumerate(low['report'][0].values()):
-                LOW._solves[at] += count
-            walls, weights, face_ids = dict(low['boundary']), low['conductances'], list(geometry._face_ids)
-            temperature, = low['temperature']
-    layer_facts = {}
-    if closed:
-        # A part with one exact temperature carries no heat. The high solve leaves rounding there, which FINISH
-        # could not book: every such cell already sits at the edge of its allowed range.
-        uniform = [f for f, (i, j, _) in enumerate(low['faces']) if j is not None and low['uniform_cells'][i]]
-        layer_facts['layers'] = dict(closed=len(closed), zeroed_transfers=sum(1 for f in uniform if transfers[f]))
-        transfers[uniform] = 0.
+            # Beside, these two stages are the reading of the child's result.
+            stage('prepare-issued-metric-low')
+            low = beside.take(budget, keep, check)
+            if low is None:
+                prepared = keep(GEOMETRY.prepare_low(geometry, k, boundary, budget=budget, closed=closed,
+                                                     cancel=check)).value
+                if release_cells:
+                    geometry._release_cells()
+                stage('heat-low-predictor')
+                low = keep(LOW.solve(prepared, old, capacity, dt, source, target=target,
+                                     budget=budget, closed=bool(closed), cancel=check)).value
+                walls, weights, face_ids = (prepared['boundary'], [r['conductance'] for r in prepared['rows']],
+                                            prepared['face_ids'])
+                temperature = low['temperature']
+            else:
+                if release_cells:
+                    geometry._release_cells()
+                stage('heat-low-predictor')
+                for at, count in enumerate(low['report'][0].values()):
+                    LOW._solves[at] += count
+                walls, weights, face_ids = dict(low['boundary']), low['conductances'], geometry._face_ids
+                temperature, = low['temperature']
+        layer_facts = {}
+        if closed:
+            # A part with one exact temperature carries no heat. The high solve leaves rounding there, which FINISH
+            # could not book: every such cell already sits at the edge of its allowed range.
+            uniform = [f for f, (i, j, _) in enumerate(low['faces']) if j is not None and low['uniform_cells'][i]]
+            layer_facts['layers'] = dict(closed=len(closed), zeroed_transfers=sum(1 for f in uniform if transfers[f]))
+            transfers[uniform] = 0.
+        direct = dict(k_used=iterations, direct_coarse_solver=solver, actual_lu_nnz=fill,
+                      krylov_basis=krylov_basis, heat_stores=heat_stores, low_beside=beside.record)
+        if saves is not None:
+            saves.save_direct(dict(energy=low['energy'], faces=low['faces'], weights=weights,
+                                   temperature=temperature, residual_exact=low['residual_exact'],
+                                   transfers=transfers, walls=walls, facts=dict(direct, layer_facts=layer_facts)),
+                              budget=budget, check=check)
     stage('finish-conservative-ledger')
     try:
         issue, info = inward.finish(old, capacity, dt, source, walls,
@@ -355,9 +373,7 @@ def _direct(geometry, old, capacity, dt, source, boundary, k, target, budget, ch
         raise
     result = keep(issue).value
     info.update(layer_facts)
-    info.update(facts := dict(route='direct_hho_k2', workers=1, k_used=iterations, direct_coarse_solver=solver,
-                              actual_lu_nnz=fill, krylov_basis=krylov_basis, heat_stores=heat_stores,
-                              low_beside=beside.record,
+    info.update(facts := dict(route='direct_hho_k2', workers=1, **direct,
                               inward={k: info[k] for k in ('arm', 'oracle_source', 'active', 'solves', 'fallbacks',
                                                            'factor', 'slow_bytes')}))
     if counts is not None:
@@ -425,7 +441,7 @@ frame disappears before the returned result graph replaces its entire stack.
         if saved_issue is not None:
             direct_only()
             stage('finish-conservative-ledger')
-            result, info = FINISH._restore_issue(saved_issue, len(old), work, budget, check, began, amount, saves)
+            result, info = FINISH._restore_issue(saved_issue, work, budget, check, began, amount, saves)
             return SPARSE.P.OwnedSolve((result, _forward_info(info, began, amount, None, [], None)), work)
         # The saved pair is in original order. A LOW-only restore still needs the inverse map for HIGH.
         pair = None if saves is None else saves.take('low-high', budget=budget, check=check)
@@ -442,7 +458,7 @@ frame disappears before the returned result graph replaces its entire stack.
                 with threadpool_limits(1):
                     return _direct(geometry, old, capacity, dt, source, boundary, k, target,
                                    budget, check, stage, work, sealed_output, counts, coarse_policy,
-                                   release_cells=issued, layers=layers, _failure_dir=_failure_dir,
+                                   release_cells=issued, layers=layers, saves=saves, _failure_dir=_failure_dir,
                                    _failure_tag=_failure_tag, _failure_cell_ids=_failure_cell_ids)
             direct_only()
             if taken is not None:

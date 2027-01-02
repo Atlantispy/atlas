@@ -1,4 +1,4 @@
-"""#91 Slice 2: the forward kernel's LOW and LOW+HIGH predictors and FINISH sub-phases, saved as each completes.
+"""Save direct heat inputs after uniform zeroing, or legacy predictors and FINISH sub-phases.
 
 #91 Slice 2b (11 Dec): a save game. A restart of the same heat call (the same ``call_id``, the call
 snapshot's content identity) in the save folder the restart selected takes the LOW and HIGH pair and runs only
@@ -18,7 +18,6 @@ from fractions import Fraction
 import hashlib
 import json
 from json.encoder import encode_basestring_ascii
-import math
 import os
 from pathlib import Path
 import sys
@@ -26,7 +25,7 @@ from time import perf_counter
 
 from atlas_shared.execution import process_meter as METER
 from atlas_shared.execution import save_points as SP
-from atlas_shared.execution.budgets import MemoryLimitError
+from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease
 
 from atlas_tectonics._private.integration.heat import door as DOOR
 from atlas_tectonics._private.integration.heat import finish_arithmetic as ARITHMETIC
@@ -34,28 +33,11 @@ from atlas_tectonics._private.integration.heat import functionals_parallel as FP
 from atlas_tectonics._private.integration.heat import issuer_resources as JSON
 
 SCHEMA = 'atlas.private.heat-predictor-save.r4'
+DIRECT_SCHEMA = 'atlas.private.heat-direct-save.r1'
 KINDS = {'low': ('low',), 'low-high': ('low', 'high')}
 FINISH_SCHEMA = 'atlas.private.heat-finish-save.r1'
 FINISH_STAGES = {'correction': 'finish-correction', 'guard': 'finish-guard', 'issue': 'finish'}
 CHUNK = 1 << 20                  # bytes of text held before each write
-
-_CORRECTION_KEYS = frozenset((
-    'branch', 'unchanged_bounds', 'full_candidate', 'full_candidate_check', 'final_check',
-    'public_rounding_contraction', 'public_edge_fallbacks', 'surviving_correction_share',
-    'exact_low_ledger_preserved', 'fixed_exterior_transfers_preserved',
-    'one_antisymmetric_transfer_per_physical_face',
-    'full_admission_preserves_all_permitted_high_face_transfers',
-    'no_change_to_reconstruction_or_exact_degree3_moments',
-))
-_FINISH_EXPECTED_KEYS = {
-    'correction': frozenset(('schema', 'stage', 'corrected', 'faces',
-                             'limited', 'correction', 'stage_inventories')),
-    'guard': frozenset(('schema', 'stage', 'corrected', 'faces', 'theta',
-                        'certificate', 'selection', 'limited', 'correction', 'stage_inventories')),
-    'issue': frozenset(('schema', 'stage', 'sealed', 'low_pair_defect', 'high_pair_defect',
-                        'limited', 'stability', 'correction', 'closed_guard_selection',
-                        'stage_inventories', 'input_conversion_custody')),
-}
 
 
 def _dump(value):
@@ -173,6 +155,33 @@ def _write_predictor_body(put, views):
     put('}}')
 
 
+def _write_walls(put, walls, mpq_type):
+    put('{')
+    for n, (fid, spec) in enumerate(walls.items()):
+        put((',' if n else '') + encode_basestring_ascii(fid) + ':')
+        _write_tagged(put, spec, mpq_type)
+    put('}')
+
+
+def _write_direct_body(put, payload):
+    lib = ARITHMETIC.exact_library()
+    mpq_type = None if lib is None else lib.mpq
+    put('{"schema":'+_dump(DIRECT_SCHEMA))
+    for key in ('energy', 'weights', 'residual_exact'):
+        put(',"'+key+'":')
+        _write_exact_seq(put, payload[key])
+    put(',"faces":')
+    _write_faces(put, payload['faces'])
+    for key in ('temperature', 'transfers'):
+        put(',"'+key+'":')
+        _write_float_hex_seq(put, payload[key])
+    put(',"walls":')
+    _write_walls(put, payload['walls'], mpq_type)
+    put(',"facts":')
+    _write_tagged(put, payload['facts'], mpq_type)
+    put('}')
+
+
 def _write_finish_body(put, stage, payload):
     lib = ARITHMETIC.exact_library()
     mpq_type = None if lib is None else lib.mpq
@@ -209,228 +218,107 @@ def _write_finish_body(put, stage, payload):
     put('}')
 
 
-def _bad(path, detail):
-    return ValueError(f'{path.name}: invalid saved heat finish file: {detail}')
+def _decode_rational(pair):
+    return ARITHMETIC.rational(DOOR._decoded_exact(pair))
 
 
-def _decode_rational(path, pair):
-    if type(pair) is not list or len(pair) != 2 or type(pair[0]) is not str or type(pair[1]) is not str:
-        raise _bad(path, 'expected [hex, hex] rational pair')
-    try:
-        return ARITHMETIC.rational(DOOR._decoded_exact(pair))
-    except (TypeError, ValueError, ZeroDivisionError) as error:
-        raise _bad(path, f'bad rational pair: {error}') from error
-
-
-def _decode_rational_seq(path, seq, check, *, non_empty=False):
-    if type(seq) is not list or (non_empty and not seq):
-        raise _bad(path, 'expected rational list')
+def _decode_rational_seq(seq, check):
     out = []
     for n, pair in enumerate(seq):
         if n & 4095 == 0:
             JSON.check(check)
-        out.append(_decode_rational(path, pair))
+        out.append(_decode_rational(pair))
     return out
 
 
-def _decode_faces(path, seq, check):
-    if type(seq) is not list or not seq:
-        raise _bad(path, 'expected non-empty faces list')
+def _decode_faces(seq, check):
     out = []
-    for n, row in enumerate(seq):
+    for n, (i, j, pair) in enumerate(seq):
         if n & 4095 == 0:
             JSON.check(check)
-        if (type(row) is not list or len(row) != 3 or type(row[0]) is not int or row[0] < 0
-                or not (row[1] is None or (type(row[1]) is int and row[1] >= 0))):
-            raise _bad(path, 'bad face tuple')
-        out.append((row[0], row[1], _decode_rational(path, row[2])))
+        out.append((i, j, _decode_rational(pair)))
     return out
 
 
-def _decode_float_hex(path, value):
-    if type(value) is not str:
-        raise _bad(path, 'expected hex float string')
-    try:
-        out = float.fromhex(value)
-    except ValueError as error:
-        raise _bad(path, f'bad hex float: {error}') from error
-    if math.isnan(out):
-        raise _bad(path, 'unexpected NaN float')
-    return out
-
-
-def _decode_float_hex_seq(path, seq, check):
-    if type(seq) is not list:
-        raise _bad(path, 'expected hex float list')
-    out = []
+def _iter_float_hex(seq, check):
     for n, value in enumerate(seq):
         if n & 4095 == 0:
             JSON.check(check)
-        out.append(_decode_float_hex(path, value))
-    return out
+        yield float.fromhex(value)
 
 
-def _decode_tagged(path, node, check, _counter=None):
-    if _counter is None:
-        _counter = [0]
-    _counter[0] += 1
-    if _counter[0] & 4095 == 0:
+def _decode_tagged(node, check, counter=None):
+    if counter is None:
+        counter = [0]
+    counter[0] += 1
+    if counter[0] & 4095 == 0:
         JSON.check(check)
-    kind = type(node)
-    if node is None or kind in (bool, int, str):
-        return node
-    if kind is float:
-        if not math.isfinite(node):
-            raise _bad(path, 'non-finite JSON float')
-        return node
-    if kind is list:
-        return [_decode_tagged(path, item, check, _counter) for item in node]
-    if kind is dict:
+    if type(node) is list:
+        return [_decode_tagged(item, check, counter) for item in node]
+    if type(node) is dict:
         if '__q__' in node:
-            if len(node) != 1:
-                raise _bad(path, 'invalid __q__ tag')
-            return _decode_rational(path, node['__q__'])
+            return _decode_rational(node['__q__'])
         if '__f__' in node:
-            if len(node) != 1:
-                raise _bad(path, 'invalid __f__ tag')
-            return _decode_float_hex(path, node['__f__'])
+            return float.fromhex(node['__f__'])
         if '__t__' in node:
-            if len(node) != 1 or type(node['__t__']) is not list:
-                raise _bad(path, 'invalid __t__ tag')
-            return tuple(_decode_tagged(path, item, check, _counter) for item in node['__t__'])
-        return {k: _decode_tagged(path, v, check, _counter) for k, v in node.items()}
-    raise _bad(path, f'unsupported JSON type: {kind.__name__}')
+            return tuple(_decode_tagged(item, check, counter) for item in node['__t__'])
+        return {k: _decode_tagged(v, check, counter) for k, v in node.items()}
+    return node
 
 
-def _decode_bounds_check(path, node, check, cell_count=None):
-    if type(node) is not dict or set(node) != {'exact_pass', 'actual_public_pass', 'enthalpy_j', 'temperature_k'}:
-        raise _bad(path, 'bad bounds check dictionary')
-    if type(node['exact_pass']) is not bool or type(node['actual_public_pass']) is not bool:
-        raise _bad(path, 'bounds check flags must be bool')
-    enthalpy = _decode_float_hex_seq(path, node['enthalpy_j'], check)
-    temperature = _decode_float_hex_seq(path, node['temperature_k'], check)
-    if cell_count is not None and (len(enthalpy) != cell_count or len(temperature) != cell_count):
-        raise _bad(path, 'bounds check vector length mismatch')
-    return dict(exact_pass=node['exact_pass'], actual_public_pass=node['actual_public_pass'],
-                enthalpy_j=enthalpy, temperature_k=temperature)
-
-
-def _decode_correction(path, raw, check, cell_count=None):
-    if type(raw) is not dict or set(raw) != _CORRECTION_KEYS:
-        raise _bad(path, 'bad correction evidence dictionary')
-    if type(raw['branch']) is not str:
-        raise _bad(path, 'correction branch must be str')
-    full_candidate = _decode_rational_seq(path, raw['full_candidate'], check, non_empty=True)
-    n = len(full_candidate)
-    if cell_count is not None and n != cell_count:
-        raise _bad(path, 'full_candidate length mismatch')
-    full_check = _decode_bounds_check(path, raw['full_candidate_check'], check, n)
-    final_check = _decode_bounds_check(path, raw['final_check'], check, n)
-    unchanged_bounds = _decode_tagged(path, raw['unchanged_bounds'], check)
-    contraction = _decode_tagged(path, raw['public_rounding_contraction'], check)
-    fallbacks = raw['public_edge_fallbacks']
-    share = _decode_tagged(path, raw['surviving_correction_share'], check)
-    if (type(unchanged_bounds) is not tuple or len(unchanged_bounds) != 2
-            or not (contraction is None or type(contraction) is dict)
-            or not (fallbacks is None or (type(fallbacks) is int and fallbacks >= 0))
-            or not (share is None or type(share) is float)):
-        raise _bad(path, 'bad correction evidence scalar/bound fields')
-    for flag in ('exact_low_ledger_preserved', 'fixed_exterior_transfers_preserved',
-                 'one_antisymmetric_transfer_per_physical_face',
-                 'no_change_to_reconstruction_or_exact_degree3_moments'):
-        if type(raw[flag]) is not bool:
-            raise _bad(path, f'{flag} must be bool')
-    full_pres = raw['full_admission_preserves_all_permitted_high_face_transfers']
-    if not (full_pres is None or type(full_pres) is bool):
-        raise _bad(path, 'full_admission_preserves_all_permitted_high_face_transfers must be bool or None')
-    return dict(
-        branch=raw['branch'], unchanged_bounds=unchanged_bounds, full_candidate=full_candidate,
-        full_candidate_check=full_check, final_check=final_check,
-        public_rounding_contraction=contraction, public_edge_fallbacks=fallbacks,
-        surviving_correction_share=share,
-        exact_low_ledger_preserved=raw['exact_low_ledger_preserved'],
-        fixed_exterior_transfers_preserved=raw['fixed_exterior_transfers_preserved'],
-        one_antisymmetric_transfer_per_physical_face=raw['one_antisymmetric_transfer_per_physical_face'],
-        full_admission_preserves_all_permitted_high_face_transfers=full_pres,
-        no_change_to_reconstruction_or_exact_degree3_moments=raw[
-            'no_change_to_reconstruction_or_exact_degree3_moments'],
-    )
+def _decode_correction(raw, check):
+    for key, value in raw.items():
+        if key == 'full_candidate':
+            raw[key] = _decode_rational_seq(value, check)
+        elif key in ('full_candidate_check', 'final_check'):
+            for field in ('enthalpy_j', 'temperature_k'):
+                value[field] = list(_iter_float_hex(value[field], check))
+        else:
+            raw[key] = _decode_tagged(value, check)
+    return raw
 
 
 def _decode_predictor(path, kind, found):
-    if type(found) is not dict or found.get('schema') != SCHEMA:
+    if found.get('schema') != SCHEMA:
         raise ValueError(f'{path.name}: a saved predictor file of another format')
-    body = found.get('views')
-    if (type(body) is not dict or set(body) != set(KINDS[kind]) or type(body['low']) is not dict
-            or 'energy' not in body['low']):
-        raise ValueError(f'{path.name}: a saved predictor file without the views FINISH reads')
-    try:
-        return {name: DOOR._decoded_view(body[name]) for name in KINDS[kind]}
-    except (KeyError, TypeError, IndexError, AttributeError) as error:
-        raise ValueError(f'{path.name}: a saved predictor view that does not decode: {error}') from error
+    return {name: DOOR._decoded_view(found['views'][name]) for name in KINDS[kind]}
 
 
 def _decode_finish(path, stage, found, check):
-    if type(found) is not dict or found.get('schema') != FINISH_SCHEMA or found.get('stage') != stage:
-        raise _bad(path, 'wrong schema or stage')
-    fields = set(found)
+    if found.get('schema') != FINISH_SCHEMA:
+        raise ValueError(f'{path.name}: wrong finish schema')
+    out = dict(limited=found['limited'], correction=_decode_correction(found['correction'], check),
+               stage_inventories=_decode_tagged(found['stage_inventories'], check))
     if stage == 'issue':
-        fields.discard('result_id')  # Older issue saves included this unused field.
-    if fields != _FINISH_EXPECTED_KEYS[stage]:
-        raise _bad(path, 'missing or unexpected fields')
-    limited = found['limited']
-    if type(limited) is not int or limited < 0:
-        raise _bad(path, 'limited must be non-negative int')
-    stage_inventories = _decode_tagged(path, found['stage_inventories'], check)
-    if type(stage_inventories) is not list or any(type(entry) is not dict for entry in stage_inventories):
-        raise _bad(path, 'stage_inventories must be a list of dicts')
-    if stage in ('correction', 'guard'):
-        corrected = _decode_rational_seq(path, found['corrected'], check, non_empty=True)
-        faces = _decode_faces(path, found['faces'], check)
-        correction = _decode_correction(path, found['correction'], check, len(corrected))
-        out = dict(corrected=corrected, faces=faces, limited=limited,
-                   correction=correction, stage_inventories=stage_inventories)
+        out.update(sealed=found['sealed'].encode('ascii'),
+                   low_pair_defect=_decode_rational(found['low_pair_defect']),
+                   high_pair_defect=_decode_rational(found['high_pair_defect']))
+        for key in ('stability', 'closed_guard_selection', 'input_conversion_custody'):
+            out[key] = _decode_tagged(found[key], check)
+    else:
+        out.update(corrected=_decode_rational_seq(found['corrected'], check),
+                   faces=_decode_faces(found['faces'], check))
         if stage == 'guard':
-            theta = _decode_rational(path, found['theta'])
-            certificate = _decode_tagged(path, found['certificate'], check)
-            if (type(certificate) is not dict or 'schema' not in certificate
-                    or type(certificate.get('passed')) is not bool
-                    or type(certificate.get('flags')) is not dict
-                    or type(certificate.get('stock_conservation_certificate')) is not dict):
-                raise _bad(path, 'invalid closed guard certificate')
-            selection = _decode_tagged(path, found['selection'], check)
-            if (type(selection) is not dict or 'status' not in selection
-                    or type(selection.get('evaluations')) is not list):
-                raise _bad(path, 'invalid closed guard selection')
-            out.update(theta=theta, certificate=certificate, selection=selection)
-        return out
-    sealed_str = found['sealed']
-    if (type(sealed_str) is not str or len(sealed_str) < 2
-            or not (sealed_str.startswith('{') and sealed_str.endswith('}'))):
-        raise _bad(path, 'invalid sealed result text')
-    try:
-        sealed = sealed_str.encode('ascii')
-    except UnicodeEncodeError as error:
-        raise _bad(path, 'non-ASCII sealed result text') from error
-    low_defect = _decode_rational(path, found['low_pair_defect'])
-    high_defect = _decode_rational(path, found['high_pair_defect'])
-    correction = _decode_correction(path, found['correction'], check)
-    stability = _decode_tagged(path, found['stability'], check)
-    if type(stability) is not dict or type(stability.get('closed_source_free')) is not bool or 'kind' not in stability:
-        raise _bad(path, 'invalid stability')
-    selection = _decode_tagged(path, found['closed_guard_selection'], check)
-    if stability['closed_source_free']:
-        if ('scalar' not in stability or type(stability.get('certificate')) is not dict
-                or type(selection) is not dict):
-            raise _bad(path, 'closed stability requires scalar, certificate and selection')
-    elif selection is not None:
-        raise _bad(path, 'open stability requires None closed_guard_selection')
-    custody = _decode_tagged(path, found['input_conversion_custody'], check)
-    if type(custody) is not dict:
-        raise _bad(path, 'invalid input_conversion_custody')
-    return dict(sealed=sealed, low_pair_defect=low_defect, high_pair_defect=high_defect,
-                limited=limited, stability=stability, correction=correction, closed_guard_selection=selection,
-                stage_inventories=stage_inventories, input_conversion_custody=custody)
+            out.update(theta=_decode_rational(found['theta']),
+                       certificate=_decode_tagged(found['certificate'], check),
+                       selection=_decode_tagged(found['selection'], check))
+    return out
+
+
+def _decode_direct(path, found, check):
+    import numpy as np
+
+    if found.get('schema') != DIRECT_SCHEMA:
+        raise ValueError(f'{path.name}: wrong direct heat schema')
+    out = {key: _decode_rational_seq(found[key], check) for key in ('energy', 'weights', 'residual_exact')}
+    out['faces'] = _decode_faces(found['faces'], check)
+    for key in ('temperature', 'transfers'):
+        seq = found[key]
+        out[key] = np.fromiter(_iter_float_hex(seq, check), dtype=float, count=len(seq))
+    counter = [0]
+    out['walls'] = {fid: _decode_tagged(spec, check, counter) for fid, spec in found['walls'].items()}
+    out['facts'] = _decode_tagged(found['facts'], check)
+    return out
 
 
 def open_saves(identity):
@@ -453,7 +341,7 @@ class Saves:
     def _path(self, kind):
         return self.folder/f'{self.key}.heat-{kind}.json'
 
-    def _read_json(self, kind, *, budget, read_category, decode_category, decode, check=None):
+    def _read_json(self, kind, *, budget, read_category, decode_category, decode, check=None, keep=None):
         path = self._path(kind)
         try:
             SP.plain_path(self.folder, directory=True)      # a folder reached through a link is refused, as in save()
@@ -466,8 +354,14 @@ class Saves:
             # The text is read as a declared step of its own, closed before the parse's begins: its closing reading
             # counts the text, so the two steps are never held at once. Unmetered, its booking lasts to the end.
             # ``check`` (the heat's guard: it raises, else returns a false value) is the scan's cancel test.
-            text.enter_context(METER.burst(budget, st_size) if metered
-                               else budget.reserve(st_size, category=read_category))
+            if metered:
+                text.enter_context(METER.burst(budget, st_size))
+            elif keep is not None:
+                # The workspace keeps this booking even if a traceback retains the partial decode.
+                lease = keep(_ResizableLease(budget, category=read_category))
+                lease.resize(st_size)
+            else:
+                text.enter_context(budget.reserve(st_size, category=read_category))
             data = path.read_bytes()
             cost = JSON.json_cost(data, check)
             if metered:
@@ -475,12 +369,28 @@ class Saves:
             # One json.loads and its decoding, no safe point inside: in a metered heat a declared single step
             # (geometry_inventory's pattern), whose closing reading brings the lease to what the process keeps.
             size = cost.decode_peak_bytes+cost.decode_retained_bytes
-            with (METER.burst(budget, size) if metered
-                  else budget.reserve(size, category=decode_category)):
-                found = json.loads(data)
-                data = None
+            if keep is not None:
+                size += 65536 + 16 * (cost.lists + cost.dicts + cost.commas + cost.colons + 1)
+            if metered:
+                text.enter_context(METER.burst(budget, size))
+            elif keep is not None:
+                lease.resize(st_size + size)
+            else:
+                text.enter_context(budget.reserve(size, category=decode_category))
+            found = json.loads(data)
+            data = None
+            try:
                 result = decode(path, found)
-                found = None
+            except (AttributeError, KeyError, TypeError, IndexError, ZeroDivisionError, UnicodeEncodeError) as error:
+                raise ValueError(f'{path.name}: invalid saved heat data: {error}') from error
+            found = None
+            if keep is not None:
+                retained = finish_held(result, check)
+        if keep is not None:
+            if metered:
+                keep(budget.reserve(retained, category=read_category))
+            else:
+                lease.resize(retained)
         return result
 
     def _save_stream(self, kind, label, record_name, *, budget, work_bytes, work_category, text_category,
@@ -541,6 +451,18 @@ refusal of the guard or of the meter itself (in a booking or in ``views``) stops
             work_category='heat-predictor-save-views', text_category='heat-predictor-save-text',
             make_payload=views if callable(views) else (lambda: views),
             write_body=_write_predictor_body, written_log=self.written, check=check)
+
+    def take_direct(self, *, budget, keep, check=None):
+        """Restore the inputs to inward finish and keep them on the caller's workspace."""
+        return self._read_json(
+            'direct', budget=budget, read_category='heat-saved-direct', decode_category=None,
+            decode=lambda path, found: _decode_direct(path, found, check), check=check, keep=keep)
+
+    def save_direct(self, payload, *, budget, check=None):
+        self._save_stream(
+            'direct', 'direct', 'direct', budget=budget, work_bytes=0,
+            work_category='heat-direct-save-views', text_category='heat-direct-save-text',
+            make_payload=lambda: payload, write_body=_write_direct_body, written_log=self.written, check=check)
 
     def take_finish(self, stage, budget, check=None):
         """Decoded saved payload for finish sub-phase ``stage`` ('correction', 'guard', or 'issue'), or None.

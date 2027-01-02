@@ -1829,8 +1829,11 @@ def check_pool(receipt, bound):
                 saves = row.get('predictor_saves', {})
                 require(type(row.get('workers')) is int and row['workers'] == 1
                         and row.get('face_rows_reused') == 0 and not calls
-                        and type(saves) is dict and ('predictor_saves' not in row or
-                            all(saves.get(k) == [] for k in ('taken', 'finish_taken', 'written', 'finish_written'))),
+                        and type(saves) is dict and ('predictor_saves' not in row or (
+                            saves.get('taken') in ([], ['direct'])
+                            and saves.get('written') in ([], ['direct'])
+                            and saves.get('finish_taken') == []
+                            and saves.get('finish_written') == [])),
                         'direct heat conflicts with saved predictors or pool work')
                 direct += 1
     if not calls:

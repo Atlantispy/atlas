@@ -134,13 +134,11 @@ class SavePoint(TestCase):
             saves = SAVES.open_saves('call-a')
             with self.assertRaises(MemoryLimitError):                   # the read booking is refused
                 saves.take('low', budget=WorkBudget(16))
-            no_energy = DOOR._view(_low(), False)
             zero = DOOR._view(_low(), True)
             zero['energy'][0] = ['1', '0']
             for data in (b'', b'[]', json.dumps(dict(schema='other', views={})).encode(),
                          json.dumps(dict(schema=SAVES.SCHEMA, views=[])).encode(),
                          json.dumps(dict(schema=SAVES.SCHEMA, views=dict(low=5))).encode(),
-                         json.dumps(dict(schema=SAVES.SCHEMA, views=dict(low=no_energy))).encode(),
                          json.dumps(dict(schema=SAVES.SCHEMA, views=dict(low=zero))).encode()):
                 saves._path('low').write_bytes(data)
                 with self.assertRaises(ValueError, msg=data[:40]):

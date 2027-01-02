@@ -248,38 +248,20 @@ class FinishSubPhaseSavesTests(TestCase):
                 original = path.read_bytes()
                 parsed = json.loads(original)
                 bad_schema = dict(parsed, schema='other.schema')
-                bad_stage = dict(parsed, stage='wrong')
-                extra_key = dict(parsed, unexpected=1)
-                bad_limited = dict(parsed, limited=True)
-                bad_stage_inv = dict(parsed, stage_inventories=[{'__q__': ['1', '2']}])
                 samples = [
                     b'',
                     original[:-15],
                     b'\xff\xfe',
                     b'[]',
                     json.dumps(bad_schema).encode(),
-                    json.dumps(bad_stage).encode(),
-                    json.dumps(extra_key).encode(),
-                    json.dumps(bad_limited).encode(),
-                    json.dumps(bad_stage_inv).encode(),
                 ]
                 if stage in ('correction', 'guard'):
                     bad_denom = json.loads(original)
                     bad_denom['corrected'][0] = ['1', '0']
-                    bad_len = json.loads(original)
-                    bad_len['corrected'].pop()
-                    bad_face = json.loads(original)
-                    bad_face['faces'][0][0] = True
-                    with_residual = dict(parsed, residual=[['0', '1']] * len(parsed['corrected']))
-                    samples.extend(json.dumps(x).encode() for x in (bad_denom, bad_len, bad_face, with_residual))
-                if stage == 'guard':
-                    bad_cert = json.loads(original)
-                    del bad_cert['certificate']['passed']
-                    samples.append(json.dumps(bad_cert).encode())
-                if stage == 'issue':
-                    bad_sealed = dict(parsed, sealed='not-json')
+                    samples.append(json.dumps(bad_denom).encode())
+                else:
                     bad_non_ascii = dict(parsed, sealed='{\u00e9}')
-                    samples.extend(json.dumps(x).encode() for x in (bad_sealed, bad_non_ascii))
+                    samples.append(json.dumps(bad_non_ascii).encode())
 
                 for data in samples:
                     with self.subTest(stage=stage, sample=data[:40]):

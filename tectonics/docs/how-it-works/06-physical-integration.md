@@ -1937,8 +1937,8 @@ the solver's working vectors, if any, were held in memory or on disk.
    paired transfers, stocks and retained residual for projection and checkpoint
    storage.
 
-The first durable result of a fresh direct step is the heat checkpoint.
-An interruption before that save repeats the direct step. With proofs enabled
+With a save folder, direct heat writes the LOW ledger, weights, wall conditions, solver details and high-order transfers after zeroing uniform parts. It stores exact fractions as integer pairs and binary64 values as hexadecimal text.
+If interrupted after that file commits, the same call can repeat the conservative finish, projection and checkpoint without either solve. An absent file means unfinished work. A committed file that cannot be decoded or held stops the call. With proofs enabled
 the reader checks the original inputs and balance equations. Physical accuracy
 still needs independent temperature and flux references.
 

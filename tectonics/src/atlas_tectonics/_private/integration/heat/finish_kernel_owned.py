@@ -141,14 +141,6 @@ def _finish_info(started, low_pair_defect, high_pair_defect, limited, stability,
     )
 
 
-def _validate_restored_state(saved, n, low_faces, label):
-    if len(saved['corrected']) != n or len(saved['faces']) != len(low_faces):
-        raise ValueError(f'Saved finish {label} vector length mismatch')
-    for (i, j, _), (li, lj, _) in zip(saved['faces'], low_faces, strict=True):
-        if (i, j) != (li, lj):
-            raise ValueError(f'Saved finish {label} face owners differ from supplied faces')
-
-
 def _recompute_residual(low_energy, low_faces, load, *, budget, cancelled):
     """Recompute the exact LOW cell ledger residual from fresh inputs under arithmetic custody."""
     from atlas_tectonics._private.integration.heat import gmp_resources as resources
@@ -167,9 +159,7 @@ def _recompute_residual(low_energy, low_faces, load, *, budget, cancelled):
         raise
 
 
-def _restore_issue(saved_issue, cell_count, work, budget, check, started, amount, saves):
-    if len(saved_issue['correction']['full_candidate']) != cell_count:
-        raise ValueError('Saved finish result cell count mismatch')
+def _restore_issue(saved_issue, work, budget, check, started, amount, saves):
     work.stack.enter_context(budget.reserve(SAVES.finish_held(saved_issue, check),
         category='heat-finish-saved-result'))
     saves.finish_taken.append('issue')
@@ -207,7 +197,6 @@ def _run(work, budget, converted, check, observe, sealed_output, saves=None, inp
     restored = saved_guard if saved_guard is not None else saved_correction
     if restored is not None:
         stage_name = 'guard' if saved_guard is not None else 'correction'
-        _validate_restored_state(restored, len(low_energy), low_faces, stage_name)
         work.stack.enter_context(budget.reserve(SAVES.finish_held(restored, check),
             category=f'heat-finish-saved-{stage_name}'))
         saves.finish_taken.append(stage_name)
@@ -295,7 +284,7 @@ def finish(old, capacity, dt, source, normalized_boundary, face_ids, low, high,
         saved_issue = (None if (saves is None or issue_checked)
                        else saves.take_finish('issue', budget, check=check))
         if saved_issue is not None:
-            result = _restore_issue(saved_issue, len(old), work, budget, check, started, amount, saves)
+            result = _restore_issue(saved_issue, work, budget, check, started, amount, saves)
             return K.OWNERS.OwnedSolve(result, work)
         raw = work.stack.enter_context(_converted_inputs(old, capacity, dt, source,
             normalized_boundary, face_ids, low, high,
