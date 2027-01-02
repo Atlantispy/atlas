@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev845 - 2027-01-01
+
+- Far-wall drift integrals skip stages outside the displacement window, retaining neighbours where rounding can cross a boundary. Jump integrals share forward and backward displacements at each quadrature node while keeping the summation order, cache keys and fill policy unchanged (#138).
+
 ## 0.1.0.dev844 - 2027-01-01
 
 - Convection reports compare saved fields from the last save at or before the steady window's start through the endpoint and report the span. An earlier save can make the comparison stricter.

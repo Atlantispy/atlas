@@ -160,10 +160,12 @@ def _quad_to_bernstein(vals, axis=-1):
     return np.moveaxis(arr, 0, axis)
 
 
-def _disp(t, tau, u_stages):
+def _disp(t, tau, u_stages, *, lo=0, hi=None):
+    # Unit stages only. Keep the adjacent stage where squared nodes can round across a cut.
     tot = np.zeros_like(tau, dtype=float)
-    for k, uk in enumerate(u_stages):
-        tot += uk*np.maximum(np.minimum(t, float(k+1))-np.maximum(tau, float(k)), 0.0)
+    n = len(u_stages)
+    for k in range(lo, n if hi is None else min(hi, n)):
+        tot += u_stages[k]*np.maximum(np.minimum(t, float(k+1))-np.maximum(tau, float(k)), 0.0)
     return tot
 
 
@@ -196,12 +198,14 @@ def _edge_drift_exact(d, changes, u_stages, pace_stages, t0, n_int, *, return_ab
                 ts, dts = ts_d, dts_d
             else:
                 ts, dts = ts_u, dts_u
+            lo = max(0, k-1)
             for ti, dti in zip(ts, dts, strict=True):
                 t = float(ti)
                 uu, duu = _gl_u_panels(t-min(t, float(k+1)), t-float(k), 16)
                 ss = uu*uu
-                an = _disp(t, t-ss, u_stages)
-                ap = _disp(t, t-ss, pace_stages)
+                tau = t-ss
+                an = _disp(t, tau, u_stages, lo=lo, hi=m+1)
+                ap = _disp(t, tau, pace_stages, lo=lo, hi=m+1)
                 v = -ap/(math.sqrt(2.0*d)*uu)
                 rest_v = 0.5*v*erfc(-v/math.sqrt(2.0))+np.exp(-0.5*v*v)/math.sqrt(2.0*math.pi)
                 kern = (d/math.sqrt(2.0*math.pi))*np.exp(-an*an/(4.0*d*ss))*rest_v
@@ -260,19 +264,15 @@ def _flux_drift_exact(d, powers, u_stages, t0, n_int, *, return_abs=False):
                 t = float(ti)
                 s0 = t-min(t, float(k+1))
                 s1 = t-float(k)
-                a0 = float(_disp(t, np.array([t-s0]), u_stages)[0])
+                a0 = float(_disp(t, np.array([t-s0]), u_stages, lo=k, hi=m+1)[0])
                 term = pk*_flux_drift_inner_closed(d, a0-uk*s0, uk, s0, s1)
                 total += float(dti)*term
                 abs_total += abs(float(dti)*term)
     return (total, abs_total) if return_abs else total
 
 
-def _kern_uv(d, rf, s_arr, a_arr, u_stages, *, ad=None, bd=None):
+def _kern_uv(d, s_arr, a_arr, ad, bd):
     """4*sqrt(s*a)*K(r; s, a) with the 1/s factor cancelled via mu + bd = s*(ad + bd)/(a + s)."""
-    if ad is None:
-        ad = _disp(rf, rf-a_arr, u_stages)
-    if bd is None:
-        bd = _disp(rf+s_arr, np.full_like(s_arr, rf), u_stages)
     denom = a_arr+s_arr
     inv_d = 1.0/denom
     var = 2.0*d*a_arr*s_arr*inv_d
@@ -283,10 +283,13 @@ def _kern_uv(d, rf, s_arr, a_arr, u_stages, *, ad=None, bd=None):
     return (1.0/(4.0*math.pi*d))*inv_d*(4.0*d*a_arr*e_ab+(ad+bd)*math.sqrt(math.pi)*sq_2v*e_sum*erf(mu/sq_2v))
 
 
-def _rect_duffy_uv(d, rf, s_lo, s_hi, a_lo, a_hi, u_stages, n=16):
+def _rect_duffy_uv(d, rf, s_lo, s_hi, a_lo, a_hi, u_stages, n=16, *,
+                   a_stages, s_stages, back_cache, fwd_cache):
     """Integrate 1st-order jump kernel over [s_lo, s_hi] x [a_lo, a_hi] in pole-free (u, v) = (sqrt(s), sqrt(a))."""
     if s_hi <= s_lo or a_hi <= a_lo:
         return 0.0
+    a_s0, a_s1 = a_stages
+    s_s0, s_s1 = s_stages
     if s_lo == 0.0 and a_lo == 0.0:
         u_hi, v_hi = math.sqrt(s_hi), math.sqrt(a_hi)
         mm = min(u_hi, v_hi)
@@ -294,8 +297,17 @@ def _rect_duffy_uv(d, rf, s_lo, s_hi, a_lo, a_hi, u_stages, n=16):
         t, wt = _gl_lin(0.0, 1.0, n)
         xx, tt = x[:, None], t[None, :]
         ww = (wx[:, None]*wt[None, :])*xx
-        tot = float(np.sum(ww*_kern_uv(d, rf, xx*xx, (tt*xx)**2, u_stages)))
-        tot += float(np.sum(ww*_kern_uv(d, rf, (tt*xx)**2, xx*xx, u_stages)))
+        s1, a1 = xx*xx, (tt*xx)**2
+        tot = float(np.sum(ww*_kern_uv(
+            d, s1, a1,
+            ad=_disp(rf, rf-a1, u_stages, lo=a_s0, hi=a_s1),
+            bd=_disp(rf+s1, np.full_like(s1, rf), u_stages, lo=s_s0, hi=s_s1),
+        )))
+        tot += float(np.sum(ww*_kern_uv(
+            d, a1, s1,
+            ad=_disp(rf, rf-s1, u_stages, lo=a_s0, hi=a_s1),
+            bd=_disp(rf+a1, np.full_like(a1, rf), u_stages, lo=s_s0, hi=s_s1),
+        )))
         if u_hi > mm:
             uu, duu = _gl_u_panels(mm*mm, u_hi*u_hi, n)
             vv, dvv = _gl_lin(0.0, mm, n)
@@ -305,15 +317,30 @@ def _rect_duffy_uv(d, rf, s_lo, s_hi, a_lo, a_hi, u_stages, n=16):
         else:
             return tot
         s_vec, a_vec = uu*uu, vv*vv
-        ad_v = _disp(rf, rf-a_vec, u_stages)[None, :]
-        bd_v = _disp(rf+s_vec, np.full_like(s_vec, rf), u_stages)[:, None]
-        return tot+float(np.sum((duu[:, None]*dvv[None, :])*_kern_uv(d, rf, s_vec[:, None], a_vec[None, :], u_stages, ad=ad_v, bd=bd_v)))
-    uu, duu = _gl_u_panels(s_lo, s_hi, n, split_at=(a_lo if s_lo == 0.0 else None))
-    vv, dvv = _gl_u_panels(a_lo, a_hi, n, split_at=(s_lo if a_lo == 0.0 else None))
-    s_vec, a_vec = uu*uu, vv*vv
-    ad_v = _disp(rf, rf-a_vec, u_stages)[None, :]
-    bd_v = _disp(rf+s_vec, np.full_like(s_vec, rf), u_stages)[:, None]
-    return float(np.sum((duu[:, None]*dvv[None, :])*_kern_uv(d, rf, s_vec[:, None], a_vec[None, :], u_stages, ad=ad_v, bd=bd_v)))
+        ad_v = _disp(rf, rf-a_vec, u_stages, lo=a_s0, hi=a_s1)[None, :]
+        bd_v = _disp(rf+s_vec, np.full_like(s_vec, rf), u_stages, lo=s_s0, hi=s_s1)[:, None]
+        return tot+float(np.sum((duu[:, None]*dvv[None, :])*_kern_uv(d, s_vec[:, None], a_vec[None, :], ad_v, bd_v)))
+
+    # At zero the opposite panel determines the split, so only share positive bounds.
+    forward = fwd_cache.get(s_lo) if s_lo > 0.0 else None
+    if forward is None:
+        uu, duu = _gl_u_panels(s_lo, s_hi, n, split_at=a_lo if s_lo == 0.0 else None)
+        s_vec = uu*uu
+        bd_v = _disp(rf+s_vec, np.full_like(s_vec, rf), u_stages, lo=s_s0, hi=s_s1)[:, None]
+        if s_lo > 0.0:
+            fwd_cache[s_lo] = s_vec, duu, bd_v
+    else:
+        s_vec, duu, bd_v = forward
+    backward = back_cache.get(a_lo) if a_lo > 0.0 else None
+    if backward is None:
+        vv, dvv = _gl_u_panels(a_lo, a_hi, n, split_at=s_lo if a_lo == 0.0 else None)
+        a_vec = vv*vv
+        ad_v = _disp(rf, rf-a_vec, u_stages, lo=a_s0, hi=a_s1)[None, :]
+        if a_lo > 0.0:
+            back_cache[a_lo] = a_vec, dvv, ad_v
+    else:
+        a_vec, dvv, ad_v = backward
+    return float(np.sum((duu[:, None]*dvv[None, :])*_kern_uv(d, s_vec[:, None], a_vec[None, :], ad_v, bd_v)))
 
 
 _JUMP_CACHE_MAX_ENTRIES = 1024
@@ -331,46 +358,56 @@ def _flux_jump_1st_order_drift(d, powers, u_stages, j_stages, t0, n_int, *, retu
         jm = j_stages[m]
         if jm == 0.0:
             continue
-        right_k = _TRIG_DYAD_K
         cut_stages = range(max(m, t0_i), n_int)
-        grid_cache = {}
-        for k in range(m+1):
-            pk = powers[k]
-            if pk == 0.0:
+        split_k = max(0, m-1)
+        # Contiguous groups preserve k order and use different quadrature grids.
+        for left_k, ks in ((0, range(split_k)), (_TRIG_DYAD_K, range(split_k, m+1))):
+            group_ks = [k for k in ks if powers[k] != 0.0]
+            if not group_ks:
                 continue
-            left_k = _TRIG_DYAD_K if k >= m-1 else 0
-            key = (left_k, right_k)
-            if key not in grid_cache:
-                grid_cache[key] = _gl_trig_dyadic(m, 16, left_k=left_k, right_k=right_k)
-            rs, drs = grid_cache[key]
-            cut_vecs = []
-            for j in cut_stages:
-                ckey = None if jump_cache is None else (float(d), u_key, m, k, j)
-                vec = None if jump_cache is None else jump_cache.get(ckey)
-                if vec is None:
-                    vec = np.fromiter(
-                        (
-                            _rect_duffy_uv(
-                                d, float(r),
-                                0.0 if j == m else float(j)-float(r),
-                                float(j+1)-float(r),
-                                float(r)-min(float(r), float(k+1)),
-                                float(r)-float(k),
-                                u_stages, 16,
-                            )
-                            for r in rs
-                        ),
-                        dtype=np.float64,
-                        count=len(rs),
-                    )
-                    if jump_cache is not None and len(jump_cache) < _JUMP_CACHE_MAX_ENTRIES:
+            rs, drs = _gl_trig_dyadic(m, 16, left_k=left_k, right_k=_TRIG_DYAD_K)
+            vecs = {}
+            missing = []
+            for k in group_ks:
+                for j in cut_stages:
+                    ckey = None if jump_cache is None else (float(d), u_key, m, k, j)
+                    vec = None if jump_cache is None else jump_cache.get(ckey)
+                    if vec is None:
+                        vec = np.empty(len(rs), dtype=np.float64)
+                        missing.append((k, j, ckey, vec))
+                    vecs[k, j] = vec
+            if missing:
+                for ir, r in enumerate(rs):
+                    rf = float(r)
+                    back_cache = {}
+                    fwd_cache = {}
+                    for k, j, _, vec in missing:
+                        vec[ir] = _rect_duffy_uv(
+                            d, rf,
+                            0.0 if j == m else float(j)-rf,
+                            float(j+1)-rf,
+                            rf-min(rf, float(k+1)),
+                            rf-float(k),
+                            u_stages, 16,
+                            a_stages=(max(0, k-1), m+1), s_stages=(m, j+2),
+                            back_cache=back_cache, fwd_cache=fwd_cache,
+                        )
+                del back_cache, fwd_cache
+                if jump_cache is not None:
+                    for _, _, ckey, vec in missing:
+                        if len(jump_cache) >= _JUMP_CACHE_MAX_ENTRIES:
+                            break
                         vec.setflags(write=False)
                         jump_cache[ckey] = vec
-                cut_vecs.append(vec)
-            for dr, *vals in zip(drs, *cut_vecs, strict=True):
-                term = pk*sum(map(float, vals))
-                total += float(dr)*jm*term
-                abs_total += abs(float(dr)*jm*term)
+            # Reduce in the original (m, k, r, j) order, even on partial hits.
+            for k in group_ks:
+                pk = powers[k]
+                cut_vecs = [vecs[k, j] for j in cut_stages]
+                for dr, *vals in zip(drs, *cut_vecs, strict=True):
+                    term = pk*sum(map(float, vals))
+                    total += float(dr)*jm*term
+                    abs_total += abs(float(dr)*jm*term)
+            del cut_vecs, vecs, missing
     return (total, abs_total) if return_abs else total
 
 
