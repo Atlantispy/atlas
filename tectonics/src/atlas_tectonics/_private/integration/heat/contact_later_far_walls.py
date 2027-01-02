@@ -570,8 +570,8 @@ def _m0_bar_stages(d, edges, l_win, centre_stages):
     return out
 
 
-def _volterra_linear_split(edges, m0, ls_apart, lc_changes, hs_hom):
-    """Exact linear Volterra split q = q_1 + q_rem (q_1 = L_apart(m0))."""
+def _volterra_linear_splits(edges, m0, ls_apart, lc_changes, hs_hom):
+    """Exact linear Volterra split q = q_1 + q_rem (q_1 = L_apart(m0)) sharing q_1 and its homogeneous solve."""
     m = len(edges)-1
     u_lo, u_hi = edges[:-1], edges[1:]
     h = u_hi-u_lo
@@ -580,13 +580,18 @@ def _volterra_linear_split(edges, m0, ls_apart, lc_changes, hs_hom):
     sing_int = 2.0*(np.sqrt(di_lo)-np.sqrt(di_hi))
     tri = np.tril(np.ones((m, m), dtype=bool), k=-1)
     q1 = np.where(tri, ls_apart*sing_int, 0.0)@m0+2.0*ls_apart*np.sqrt(h)*m0
-    sol_ch = _solve_volterra(
-        edges, (m0,),
-        lambda d: np.zeros_like(d),
-        lambda d: np.full_like(d, lc_changes),
-        lambda d: np.full_like(d, hs_hom),
-        lambda d: np.zeros_like(d),
-    )
+    sol_chs = []
+    for lc in lc_changes:
+        sol_ch = _solve_volterra(
+            edges, (m0,),
+            lambda d: np.zeros_like(d),
+            lambda d, lc=lc: np.full_like(d, lc),
+            lambda d: np.full_like(d, hs_hom),
+            lambda d: np.zeros_like(d),
+        )
+        if sol_ch is None:
+            return None, None
+        sol_chs.append(sol_ch[0])
     sol_hq1 = _solve_volterra(
         edges, (q1,),
         lambda d: np.full_like(d, hs_hom),
@@ -594,9 +599,10 @@ def _volterra_linear_split(edges, m0, ls_apart, lc_changes, hs_hom):
         lambda d: np.full_like(d, hs_hom),
         lambda d: np.zeros_like(d),
     )
-    if sol_ch is None or sol_hq1 is None:
+    if sol_hq1 is None:
         return None, None
-    return q1, sol_ch[0]+sol_hq1[0]
+    hq1 = sol_hq1[0]
+    return q1, tuple(sol_ch+hq1 for sol_ch in sol_chs)
 
 
 _V_WIN_MAX = 0.5
@@ -1034,12 +1040,14 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
     chain = (apart+sum(slip))/root
     changes_in = float(sum(slopes[a, a] for a in along))
     changes_rim = changes_in+6.0*sum(v/side for v, side in zip(slip, sides, strict=True))
-    q1_p, qr_in = _volterra_linear_split(edges, m0, apart/root, changes_in, chain)
-    _, qr_rim = _volterra_linear_split(edges, m0, apart/root, changes_rim, chain)
-    if q1_p is None or qr_in is None or qr_rim is None:
+    q1_p, qr_pair = _volterra_linear_splits(edges, m0, apart/root, (changes_in, changes_rim), chain)
+    if qr_pair is None:
         raise Refused('far-wall error bound diverged')
+    qr_in, qr_rim = qr_pair
     q1_t = q1_p[pan]
-    qr_t = (1.0-rim)*np.minimum(qr_in[pan], qr_rim[pan])+rim*qr_rim[pan]
+    qr_rim_t = qr_rim[pan]
+    qr_t = (1.0-rim)*np.minimum(qr_in[pan], qr_rim_t)+rim*qr_rim_t
+    del qr_rim_t
     q_tot = q1_t+qr_t
 
     def p_int1_vec(p_seq):

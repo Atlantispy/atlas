@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev851 - 2027-01-01
+
+### Optimisations
+
+- The far-wall heat error bound now shares the first-order term and its homogeneous Volterra solve between the interior and rim. This reduces four solves to three per successful split pair. (#138)
+
 ## 0.1.0.dev850 - 2027-01-01
 
 ### Documentation
