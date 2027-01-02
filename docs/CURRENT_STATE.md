@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 1 January 2027, tectonics `0.1.0.dev851` and `atlas-shared` `0.1.62`.
+**Source baseline** — `remake` on 1 January 2027, tectonics `0.1.0.dev852` and `atlas-shared` `0.1.62`.
 
 Use a fresh package for dev824. The admission and worker changes together are ineligible for a
 mixed `iv1_chain.py` package-change continuation. The separate diagnostic upgrade route retains

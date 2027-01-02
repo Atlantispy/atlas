@@ -1308,7 +1308,7 @@ Far-wall estimates weight each stage's heating separately. At low normal
 speeds the calculation uses a numerical envelope for the interval. Earlier
 arrivals can still conduct heat, so first arrival alone cannot establish a
 rigorous bound. Above the envelope's speed range the calculation retains
-the full time history. These estimates do not settle near-wall accuracy.
+the full time history. At the base edge, continuation allows for plate velocity changes over 2,500 metres times the square root of the number of intervals since contact began. Birth uses 2,000 metres. These estimates do not settle near-wall accuracy.
 
 Beside the trench, a change in speed or heating can produce a new transient
 even when the saved temperature is smooth. The second interval starts with

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev852 - 2027-01-01
+
+### Fixes
+
+- The far-wall heat error bound now accounts for plate velocity changes over the full continuation depth at the base edge. The local error allowance can increase. This accuracy correction carries no speed credit. Reusing the depth term and the square root of diffusivity preserves the corrected calculation exactly (0 ULP). (#138)
+
 ## 0.1.0.dev851 - 2027-01-01
 
 ### Optimisations

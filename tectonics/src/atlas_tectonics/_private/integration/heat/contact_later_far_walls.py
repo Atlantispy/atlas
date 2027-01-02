@@ -982,11 +982,12 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
                 tot_sp += sp_cell
         spread_eff_stages.append(tot_sp / (_WALL_SUB * _WALL_SUB))
 
+    turn_pad = float(steep*deep_m)
     deep = (slopes+steep)*deep_m
-    slip = [v+float(steep*deep_m) for v in slip_own]
+    slip = [v+turn_pad for v in slip_own]
     slip_g = [slip_g[n]+float(deep[a, axis]) for n, a in enumerate(along)]
     apart = apart_k
-    jumps_h = jumps_sub+float(steep*deep_m)
+    jumps_h = jumps_sub+turn_pad
     moves_g = [fast_g+jumps_g/2.0+float(deep[axis, axis]), *slip_g]
     centre_max = max(abs(c) for c in centre_stages)
 
@@ -1078,8 +1079,9 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
     # still conduct, so neither first arrivals nor a difference of upper
     # moments proves this estimate. Keep the full moments outside its range.
     first, second = ways_t[0]
+    sqrt_d = math.sqrt(d)
     for m, (speed, *_) in enumerate(moves_adj):
-        if speed <= _V_WIN_MAX*math.sqrt(d):
+        if speed <= _V_WIN_MAX*sqrt_d:
             on = stage_idx == m
             first[on] = _mean_max(d, speed, s1[on])-_mean_max(d, -speed, s0[on])
             second[on] -= _gets_t(d, speed, s0[on])[1]
@@ -1096,12 +1098,12 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
     scale_n = math.sqrt(n_f/d)
     most = most_adj[0]
     j2_avg = max(avg3(jq**2) for jq in j3_stages)
-    j_l2_slab = math.sqrt(j2_avg)+float(steep*deep_m)
+    j_l2_slab = math.sqrt(j2_avg)+turn_pad
     d2p_bound = (s1-s0)*(_C_H3/d)
     q0_unit = (np.sqrt(s1)-np.sqrt(s0))/root
     du_local = spread_t * (2.0 * np.sqrt(d * s1) + moves_t_vec[0] * s1) + lean_n * (2.0 * np.sqrt(d * s1) + np.maximum(moves_t_vec[1], moves_t_vec[2]) * s1)
 
-    spread_1st = math.sqrt(d) * sum(
+    spread_1st = sqrt_d * sum(
         abs(float(power_stages[k])) * spread_eff_stages[m] * _spread_weight(t0, n_int, k, m)
         for k in range(n_int) for m in range(k, n_int)
     )
@@ -1175,6 +1177,7 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
                 leaves_edges += length*d*float(_CORNER[0])*w_rest
                 leaves_abs += length*d*float(_CORNER[0])*w_rest_abs
                 seg_w = length/_EDGE_SEGS
+                turn_seg = turn_pad/sqrt_d
                 for s_i in range(_EDGE_SEGS):
                     z_a = seg_lo+seg_w*s_i
                     z_b = seg_lo+seg_w*(s_i+1)
@@ -1224,18 +1227,17 @@ def _leaves_multi(stages, speeds_list, plates_list, axis, up, spans, entry_k, t0
                         along_k.append(along_k_val)
                     w_lin_seg = sum(power_stages[k]*clw_stages[k]*paces_seg[k] for k in range(n_int))
                     w_lin_seg_abs = sum(abs(power_stages[k]*clw_stages[k]*paces_seg[k]) for k in range(n_int))
-                    leaves_edges += seg_w*math.sqrt(d)*float(_CORNER[1])*w_lin_seg
-                    leaves_abs += seg_w*math.sqrt(d)*float(_CORNER[1])*w_lin_seg_abs
-                    turn_seg = float(steep*_DEEP_BASE)
+                    leaves_edges += seg_w*sqrt_d*float(_CORNER[1])*w_lin_seg
+                    leaves_abs += seg_w*sqrt_d*float(_CORNER[1])*w_lin_seg_abs
                     b_val = seg_w * d * _beside_multi(
-                        tuple(v/math.sqrt(d) for v in paces_seg),
-                        tuple(v / math.sqrt(d) for v in jump_k),
-                        tuple(v / math.sqrt(d) for v in off_k),
-                        tuple(v / math.sqrt(d) for v in along_k),
-                        turn_seg/math.sqrt(d),
+                        tuple(v/sqrt_d for v in paces_seg),
+                        tuple(v / sqrt_d for v in jump_k),
+                        tuple(v / sqrt_d for v in off_k),
+                        tuple(v / sqrt_d for v in along_k),
+                        turn_seg,
                         power_stages, t0, n_int,
                         inward_only=seg_inw_k,
-                        pace_abs_max=tuple(v / math.sqrt(d) for v in seg_abs_k),
+                        pace_abs_max=tuple(v / sqrt_d for v in seg_abs_k),
                         lin_wts=clw_stages,
                     )
                     wrong += b_val
