@@ -406,6 +406,13 @@ def _copy_original(admission, destination, *, budget, check):
     return result
 
 
+def _compact_original(original, admission, *, check):
+    path = original.path
+    require(file_hash(path, check) == admission.binding()['database_sha256'],
+            'historical checkpoint digest mismatch')
+    return path
+
+
 def _census(directory):
     """Completed-query files by kind; committed entries end in .query."""
     result = dict(query_files=0, query_bytes=0, partial_files=0, partial_bytes=0,
@@ -811,134 +818,121 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
     compatibility = _compatibility(sources, row)
     check = lambda: guard.check(force=True)
     guard.phase('prepare-current-plans-without-funding')
-    original_path = original_pin = None
-    try:
-        with profiling.diagnostic_captures(captures), (retained_run(budget, record) if compact else nullcontext(None)) as scope, \
-                ExecutionContext('scipy') as execution, preparation(budget=budget, pressure_space='q1-p0',
-                material_quadrature=True) as case:
-            profiling.checkpoint('current-plans-prepared')
-            guard.phase('authenticate-historical-endpoint-readonly')
-            with H.open_original_readonly(root=historical_root, historical_inputs=sources.historical_inputs, limits=limits, compression=compression,
-                                          budget=budget) as original:
-                admission = H.admit_historical_endpoint(original, root=historical_root, historical_inputs=sources.historical_inputs, execution=execution,
-                                                        budget=budget, guard=guard)
-                profiling.checkpoint('historical-endpoint-authenticated')
-                guard.phase('bind-authenticated-original-for-compact-migration' if compact else
-                            'copy-authenticated-checkpoint-to-fresh-output')
-                if compact:
-                    original_path, original_pin = original.path, admission.binding()['database_sha256']
-                else:
-                    original_path, original_pin = _copy_original(admission, destination, budget=budget, check=check)
-                profiling.checkpoint('authenticated-original-bound' if compact else 'authenticated-checkpoint-copied')
-                storage_point(record, 'original', checkpoint=original_path)
-                if not compact:
-                    storage_point(record, 'after-copy', checkpoint=destination, query_directory=query_directory,
-                                  output=output)
-                save()
-                # Compact conversion publishes only into this exclusive output.
-                current_store = (compact_module.CompactRestartStore.create_migration(destination,
-                    workflow_id=admission.record()['source']['workflow_id'], scope=scope,
-                    producer_identity=profile.sha256, runtime_identity=execution.provenance['execution_identity'],
-                    query_quota_bytes=query_limits['max_store_bytes'])
-                    if compact else ArrayStore(destination, limits, compression, budget=budget))
-                with current_store as store:
-                    guard.phase('transfer-authenticated-endpoint-to-current-owners')
-                    # The forced check stays unwrapped (materialise throttles the
-                    # mesh side, PW the partition nodes); phases reach the guard.
-                    with M.materialise(original_store=original, admission=admission, native=case['native'],
-                            collar=case['collar'], execution=execution, compatibility=compatibility,
-                            budget=budget, check=check, working_store=store, phase=guard.phase,
-                            **({'scope': scope} if compact else {})) as base:
-                        profiling.checkpoint('endpoint-materialised')
-                        storage_point(record, 'after-materialise', checkpoint=destination, store=store)
-                        guard.phase('authenticate-frozen-initial-workload')
-                        state = IW.initial_workload_state(original_store=original, admission=admission,
-                            collar=case['collar'], budget=budget, check=check)
-                        # The original plan-only owner remains in its own context;
-                        # continuation receives the actual evolved spatial owner.
-                        continuation_case = dict(case, funding=base._spatial.funding,
-                            created_tracers=('tracer:accumulated_strain_ii',), state=state)
-                        duration = control.duration(continuation_case)
-                        record['initial_workload'] = dict(state=state.record(), duration_s=duration,
-                            gate='duration selected by the continuation control')
-                        del state
-                        profiling.checkpoint('frozen-initial-workload-authenticated')
-                        publication = dict(prepare_next=not stop_before_advance,
-                            producer_identity=profile.sha256,
-                            runtime_identity=execution.provenance['execution_identity'],
-                            query_quota_bytes=query_limits['max_store_bytes']) if compact else {}
-                        with publish_and_reopen(store, base, budget=budget, check=check, phase=guard.phase,
-                                                routine_poll=guard.check, **publication) as workflow:
-                            profiling.checkpoint('root-published-and-reopened')
-                            record['published_root'] = _published_root(workflow, store, base, case,
-                                                                       execution, budget)
-                            storage_point(record, 'after-publish-reopen', checkpoint=destination, store=store)
-                            save()
-                            if stop_before_advance:
-                                before, after = record['published_root']['inspect'], None
-                                guard.phase('stopped-before-advance-root-published')
-                            else:
-                                guard.phase('advance-exactly-one-current-interval')
-                                # The declared owner records its counts after flush(), on success and failure.
-                                with completed_queries(EndpointCheckpoints, query_directory, declared=declared,
-                                        arguments=query_arguments, execution=execution, budget=budget,
-                                        cancel=check, limits=query_limits, record=record, save=save,
-                                        query_stages=query_stages) as query_checkpoints:
-                                    storage_point(record, 'before-advance', checkpoint=destination,
-                                                  query_directory=query_directory, store=store)
-                                    save()
-                                    before, after = _advance_checked(driver, workflow=workflow, base=base,
-                                        case=continuation_case, execution=execution, guard=guard,
-                                        record=record, save=save, artifacts=output,
-                                        query_checkpoints=query_checkpoints)
-                                storage_point(record, 'after-advance', checkpoint=destination,
+    with profiling.diagnostic_captures(captures), (retained_run(budget, record) if compact else nullcontext(None)) as scope, \
+            ExecutionContext('scipy') as execution, preparation(budget=budget, pressure_space='q1-p0',
+            material_quadrature=True) as case:
+        profiling.checkpoint('current-plans-prepared')
+        guard.phase('authenticate-historical-endpoint-readonly')
+        with H.open_original_readonly(root=historical_root, historical_inputs=sources.historical_inputs, limits=limits, compression=compression,
+                                      budget=budget) as original:
+            admission = H.admit_historical_endpoint(original, root=historical_root, historical_inputs=sources.historical_inputs, execution=execution,
+                                                    budget=budget, guard=guard)
+            profiling.checkpoint('historical-endpoint-authenticated')
+            guard.phase('bind-authenticated-original-for-compact-migration' if compact else
+                        'copy-authenticated-checkpoint-to-fresh-output')
+            if compact:
+                original_path = _compact_original(original, admission, check=check)
+            else:
+                original_path, _ = _copy_original(admission, destination, budget=budget, check=check)
+            profiling.checkpoint('authenticated-original-bound' if compact else 'authenticated-checkpoint-copied')
+            storage_point(record, 'original', checkpoint=original_path)
+            if not compact:
+                storage_point(record, 'after-copy', checkpoint=destination, query_directory=query_directory,
+                              output=output)
+            save()
+            # Compact conversion publishes only into this exclusive output.
+            current_store = (compact_module.CompactRestartStore.create_migration(destination,
+                workflow_id=admission.record()['source']['workflow_id'], scope=scope,
+                producer_identity=profile.sha256, runtime_identity=execution.provenance['execution_identity'],
+                query_quota_bytes=query_limits['max_store_bytes'])
+                if compact else ArrayStore(destination, limits, compression, budget=budget))
+            with current_store as store:
+                guard.phase('transfer-authenticated-endpoint-to-current-owners')
+                # The forced check stays unwrapped (materialise throttles the
+                # mesh side, PW the partition nodes); phases reach the guard.
+                with M.materialise(original_store=original, admission=admission, native=case['native'],
+                        collar=case['collar'], execution=execution, compatibility=compatibility,
+                        budget=budget, check=check, working_store=store, phase=guard.phase,
+                        **({'scope': scope} if compact else {})) as base:
+                    profiling.checkpoint('endpoint-materialised')
+                    storage_point(record, 'after-materialise', checkpoint=destination, store=store)
+                    guard.phase('authenticate-frozen-initial-workload')
+                    state = IW.initial_workload_state(original_store=original, admission=admission,
+                        collar=case['collar'], budget=budget, check=check)
+                    # The original plan-only owner remains in its own context;
+                    # continuation receives the actual evolved spatial owner.
+                    continuation_case = dict(case, funding=base._spatial.funding,
+                        created_tracers=('tracer:accumulated_strain_ii',), state=state)
+                    duration = control.duration(continuation_case)
+                    record['initial_workload'] = dict(state=state.record(), duration_s=duration,
+                        gate='duration selected by the continuation control')
+                    del state
+                    profiling.checkpoint('frozen-initial-workload-authenticated')
+                    publication = dict(prepare_next=not stop_before_advance,
+                        producer_identity=profile.sha256,
+                        runtime_identity=execution.provenance['execution_identity'],
+                        query_quota_bytes=query_limits['max_store_bytes']) if compact else {}
+                    with publish_and_reopen(store, base, budget=budget, check=check, phase=guard.phase,
+                                            routine_poll=guard.check, **publication) as workflow:
+                        profiling.checkpoint('root-published-and-reopened')
+                        record['published_root'] = _published_root(workflow, store, base, case,
+                                                                   execution, budget)
+                        storage_point(record, 'after-publish-reopen', checkpoint=destination, store=store)
+                        save()
+                        if stop_before_advance:
+                            before, after = record['published_root']['inspect'], None
+                            guard.phase('stopped-before-advance-root-published')
+                        else:
+                            guard.phase('advance-exactly-one-current-interval')
+                            # The declared owner records its counts after flush(), on success and failure.
+                            with completed_queries(EndpointCheckpoints, query_directory, declared=declared,
+                                    arguments=query_arguments, execution=execution, budget=budget,
+                                    cancel=check, limits=query_limits, record=record, save=save,
+                                    query_stages=query_stages) as query_checkpoints:
+                                storage_point(record, 'before-advance', checkpoint=destination,
                                               query_directory=query_directory, store=store)
                                 save()
-                                del query_checkpoints
-                            if compact:
-                                if after is None:      # root-only: store already sealed (line 636); unchanged
-                                    record['record_identities'] = reader.endpoint_record_identities(workflow)
-                                else:
-                                    from atlas_tectonics._private.integration import bounded_preseal as PRESEAL
-                                    record['record_identities'] = PRESEAL.record_identities(workflow._head)
-                                    save()
-                                    check()
-                                    store.seal_and_promote(after['head'])
-                                record['compact_operations'] = store.statistics()
-                        # Only the independent reader cold-reopens the successor.
-                        record.update(migrated_base=base.record(), previous_endpoint=before,
-                            checkpoint=str(destination), independent_process_reopen=False)
-                        if after is None:
-                            record['same_process_cold_reopen'] = True
-                        else:
-                            record.update(advanced_endpoint=after, same_process_cold_reopen=False,
-                                same_process_cold_reopen_reason=SAME_PROCESS_REOPEN_DROPPED)
-                        del continuation_case, base, workflow
-                del current_store, store
-                storage_point(record, 'after-store-close', checkpoint=destination,
-                              query_directory=query_directory, output=output)
-                save()
-                del admission
-        if compact:
-            storage = reader.storage_inventory(destination, budget=budget, check=check, verify_members=False)
-            record['compact_storage'] = storage
-            record['checkpoint_sha256'] = storage['catalog_sha256']
-        else:
-            record['checkpoint_sha256'] = file_hash(destination, check)
-        record['original_database_unchanged'] = True
-        profiling.checkpoint('sources-and-original-verified')
-        return budget
-    finally:
-        # Even a failed continuation cannot silently lose its original binding.
-        # The outer workload records errors/held memory before retiring frames.
-        if original_path is not None:
-            active_error = sys.exception()
-            try:
-                require(file_hash(original_path, check) == original_pin, 'original checkpoint changed during failed work')
-            except BaseException as verification_error:
-                if active_error is None:
-                    raise
-                active_error.add_note('Original binding finalisation also failed: '+repr(verification_error))
+                                before, after = _advance_checked(driver, workflow=workflow, base=base,
+                                    case=continuation_case, execution=execution, guard=guard,
+                                    record=record, save=save, artifacts=output,
+                                    query_checkpoints=query_checkpoints)
+                            storage_point(record, 'after-advance', checkpoint=destination,
+                                          query_directory=query_directory, store=store)
+                            save()
+                            del query_checkpoints
+                        if compact:
+                            if after is None:      # root-only: store already sealed (line 636); unchanged
+                                record['record_identities'] = reader.endpoint_record_identities(workflow)
+                            else:
+                                from atlas_tectonics._private.integration import bounded_preseal as PRESEAL
+                                record['record_identities'] = PRESEAL.record_identities(workflow._head)
+                                save()
+                                check()
+                                store.seal_and_promote(after['head'])
+                            record['compact_operations'] = store.statistics()
+                    # Only the independent reader cold-reopens the successor.
+                    record.update(migrated_base=base.record(), previous_endpoint=before,
+                        checkpoint=str(destination), independent_process_reopen=False)
+                    if after is None:
+                        record['same_process_cold_reopen'] = True
+                    else:
+                        record.update(advanced_endpoint=after, same_process_cold_reopen=False,
+                            same_process_cold_reopen_reason=SAME_PROCESS_REOPEN_DROPPED)
+                    del continuation_case, base, workflow
+            del current_store, store
+            storage_point(record, 'after-store-close', checkpoint=destination,
+                          query_directory=query_directory, output=output)
+            save()
+            del admission
+    if compact:
+        storage = reader.storage_inventory(destination, budget=budget, check=check)
+        record['compact_storage'] = storage
+        record['checkpoint_sha256'] = storage['catalog_sha256']
+    else:
+        record['checkpoint_sha256'] = file_hash(destination, check)
+    record['original_database_unchanged'] = True
+    profiling.checkpoint('sources-and-original-verified')
+    return budget
 
 
 def gate_key(profile, python, *, stop_before_advance=False, dev_timing=False):

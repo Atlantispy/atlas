@@ -385,9 +385,6 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
             m.geometry_observer.observe(guard, stages, ticks, joined=m.joined,
                                         geometry=m.G.enclose_differential_ale) as end_mesh_scope, \
             m.threadpool_limits(1), query_checkpoints(a.heat_execution) as checkpoints, ExitStack() as root_scope:
-        # Keep the root reopen, pressure step and advance in one read batch.
-        batch = root_scope.enter_context(ExitStack())
-        batch.enter_context(store.store_set.read_batch())
         workflow = root_scope.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
             a.case['collar'], a.case['owner'], a.case['funding'], budget=budget))
         a.owner, a.current, a.partition = (workflow._exterior_owner, workflow.current_geometry,
@@ -448,7 +445,6 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
                     **m.D.ADVANCE_OPTIONS, **extra)
                 record['joined_global_and_created_tracer_controls'] = report
                 after = workflow.inspect()
-                batch.close()
                 save()
                 TIMING.checkpoint('post-publication-reopen-controls-complete')
                 return finish(workflow, before=before, after=after, parent=parent, root_bytes=root_bytes)
@@ -488,9 +484,7 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
             pressure_workers = first_workers(m.InterfaceParallelPolicy, PARALLEL, load, 'pressure')
         record['pool_widths']['widths']['pressure'] = pressure_workers
         phase('reopen-adopted-successor-head')
-        with ExitStack() as batch, ExitStack() as opened:
-            # K9: include the reopen in the same sealed read batch as the advance.
-            batch.enter_context(store.store_set.read_batch())
+        with ExitStack() as opened:
             workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
                 a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, head_key=lineage['head_key']))
             a.owner = workflow._exterior_owner
@@ -507,7 +501,6 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
                     worker_selection=worker_selection, heat_pool_set=True,
                     reference_execution=a.reference_execution, launch_load=load)
                 after = workflow.inspect()
-                batch.close()
                 save()
                 return finish(workflow, before=before, after=after, parent=parent, root_bytes=root_bytes)
 

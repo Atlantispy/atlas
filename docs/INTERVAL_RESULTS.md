@@ -22,7 +22,7 @@ The [exporter](../tectonics/tools/report/interval_result.py#L91) uses the checko
 
 The file contains the interval number, time and duration in seconds, angular velocity vectors in radians per second in plate order, and the thermal cell count, minimum, mean and maximum in kelvin. The mean averages cells equally. Counts also cover plates, network vertices, arrays and their byte total. The provenance identifies the exporter, workflow, state, producer, runtime and catalogue.
 
-The recipient needs only the JSON file and the reporting tool. The [reader](../tectonics/tools/report/interval_result.py#L58) accepts the `atlas.interval-result-summary.v1` schema, checks the fields, shapes, finite numbers and content digest, and limits input to 64 KiB. Exporter version is provenance. A successful read establishes internal consistency. The file contains neither the original arrays nor the evidence needed to authenticate the producer or resume the job. A reported command failure returns exit code 2.
+The recipient needs only the JSON file and the reporting tool. The [reader](../tectonics/tools/report/interval_result.py#L58) accepts the `atlas.interval-result-summary.v1` schema, checks the fields, shapes, finite numbers and content digest, and limits input to 512 KiB. Exporter version is provenance. A successful read establishes internal consistency. The file contains neither the original arrays nor the evidence needed to authenticate the producer or resume the job. A reported command failure returns exit code 2.
 
 ## Interpret a verdict
 

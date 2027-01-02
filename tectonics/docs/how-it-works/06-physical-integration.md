@@ -2562,9 +2562,9 @@ Scratch and routing owners carry the support facts and sizes already issued.
 Scheduling, endpoint and checkpoint lookups reuse existing indices and allowances.
 Wall, collar and moving-interface paths reuse parent identities, adjacent geometry
 and signed wall pairs; walls keep the original member route. A compact support
-rebuilt from the store's stream is hashed once per sealed view, which proves the
-rebuilt bytes and not only the stored files. The view's freshness check still runs
-at every issue, and older views without a proof slot hash every time.
+rebuilt from the store's stream is hashed once per sealed view to identify the
+rebuilt bytes. Each issue checks cancellation and the lifetime of the backing
+writer. Older views without a proof slot hash every time.
 
 ### Choose heat reconstruction workers and prepare exact geometry proofs
 
@@ -2576,7 +2576,7 @@ legacy reconstruction still requires the strict worker evidence below.
 
 Fresh intervals and migrated restarts share the [interval advance](../../src/atlas_tectonics/_private/integration/runtime_joined_control.py). The [fresh control](../../src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py#L6) also handles fresh successors launched by the prepared driver. It selects the END provider where applicable, compact mesh handling, recorded rereads and scoped transport. The [prepared control](../../src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py#L6) binds the migrated route. These controls pass their choices explicitly. The restart report identifies the selected interfaces.
 
-The [successor driver](../../src/atlas_tectonics/_private/integration/fresh_interval_driver.py#L461)
+The [successor driver](../../src/atlas_tectonics/_private/integration/fresh_interval_driver.py#L458)
 restores only its own starting state. For interval 1 that is the root. The [pressure trace](../../src/atlas_tectonics/integration/geometry/differential_trace.py#L1187)
 keeps the same encoded moment records that determine its identity. Force proposals read the
 partition and geometry identifiers directly. The boundary lift and final audit still read the full records.
@@ -2624,22 +2624,12 @@ each exact integer storage size in the adjacent capacity calculations that
 need it. The scan, retained geometry and validation allocations keep their
 original amounts and lifetimes.
 
-For a reopened mesh backed by ordinary sealed segment columns, the scan
-opens the store set's existing read batch after the scan workspace admits.
-Both profile loops and every deferred incidence read finish inside that
-batch. The capacity pair is returned after the batch and workspace exit,
-before retained geometry and typed-row validation are admitted. Fresh
-arrays, published views retaining their arrays, candidate intervals and
-other backings keep their existing read paths.
-
-The store checks its verified sealed-file tokens on batch entry. Column
-reads retain cancellation, liveness, locks and owned ranges.
-An ordinary escaping error runs the existing
-failure diagnostic; a clean exit ends batch bookkeeping without another
-physical file-identity sweep. The scope adds no scan-wide segment pin or
-column-page registry. It ends before the scan workspace transfers failure
-custody. This placement supplies no measured constructor speed-up or
-captured-scale fit.
+For a reopened mesh backed by sealed segment columns, both profile loops
+and deferred incidence reads use the admitted scan workspace. Column reads
+retain cancellation, writer lifetime checks, locks and owned ranges. Atlas
+checks for an unfinished SQLite write when opening each sealed file. It trusts
+that file for the lifetime of the handle. The scan releases its workspace
+before admission of retained geometry and typed-row validation.
 
 The capacity scan and the heat constructor use the same compact view.
 Once the budget covers the geometry and scratch space, the constructor

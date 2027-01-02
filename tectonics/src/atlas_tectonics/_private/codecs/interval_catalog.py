@@ -226,15 +226,12 @@ def extended(workflow_id, schema, entries, entry):
 
 
 def _read_catalog_image(path, *, expected_size=None):
-    path = Path(path).absolute()
-    before = file_token(path)
-    if expected_size is not None and before[2] != expected_size:
-        raise ContractError('catalog changed while reading')
-    # Read the stat size plus one byte (no preallocation); a file that
-    # grew is caught by the length and token checks below.
+    path, info = _checked_path(Path(path).absolute(), existing=True)
+    size = info.st_size if expected_size is None else expected_size
+    # A concurrent publisher may replace the catalogue after memory has been booked.
     with path.open('rb') as source:
-        raw = source.read(before[2] + 1)
-    if file_token(path) != before or len(raw) != before[2]:
+        raw = source.read(size + 1)
+    if len(raw) != size:
         raise ContractError('catalog changed while reading')
     return raw, digest(raw)
 

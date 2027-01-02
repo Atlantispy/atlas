@@ -757,7 +757,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
                       same_process_cold_reopen=False,
                       same_process_cold_reopen_reason=RUN.SAME_PROCESS_REOPEN_DROPPED)
         # What the publication kept: R2's adopted token, R3's heat-checkpoint token decision
-        # ({token_kept, reason, rows}; absent unless R3 is composed) and the end mesh's
+        # ({token_kept, reason}, absent unless R3 is composed) and the end mesh's
         # supports (shared or copied, with the copy's bytes and booking; G-R3-1 (b')).
         published = getattr(workflow, '_published_identity', None) or {}
         record['publication'] = {'token_adopted': published.get('token_adopted'),

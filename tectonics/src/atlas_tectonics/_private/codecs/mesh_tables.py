@@ -492,7 +492,7 @@ def _shared_bytes(value, renderers=None, *, budget=None):
         if _compiled_support_eligible(record, size):
             raw = _compiled_support_bytes(
                 record, node, size,
-                check=view.check_unchanged if source else None,
+                check=view._live if source else None,
                 budget=budget,
             )
             if raw is not None:
@@ -512,7 +512,7 @@ def _shared_bytes(value, renderers=None, *, budget=None):
                         cache[record] = emit
                 emit(node, 0, out, size)
             if source:
-                view.check_unchanged()
+                view._live()
             if len(out) == size:
                 return found.sha256, bytes(out)
         except _Overflow:
@@ -1488,7 +1488,7 @@ class CompactMesh:
         """Reuse only this process's verified immutable logical identity."""
         self._check()
         if self._segment is not None:
-            self._segment.check_unchanged()
+            self._segment.check_usable()
         if self._owner is not None:
             self._owner.value
         return self._logical_identity
@@ -1865,8 +1865,7 @@ class CompactMesh:
         return self._support_blob(self._support_position(table, ident))[1]
 
     def _row_batch(self):
-        # Option A: the sealed store set's file identity is checked once before and once after each streamed
-        # row (segment verified_read), not once per decoded scalar; the row is yielded only after the closing check.
+        # Pin the metadata until the row is ready to yield.
         return nullcontext() if self._segment is None else self._segment._sealed_read()
 
     def iter_legacy_json(self):
@@ -2162,9 +2161,7 @@ def mesh_from_segment(segment, metadata, arrays, reader, *, check=lambda: None):
     view._grids, view._tables = tuple(metadata['grid_fields']), tuple(metadata['support_tables'])
     view._required = metadata['required_faces_present']
     view._sealed = False
-    # Accept the completed view only after both immutable sources pass their
-    # closing freshness check. Scalars keep cancellation checks within this
-    # single bounded, paid internal read operation.
+    # Both immutable sources retain their page pins during validation.
     from atlas_tectonics._private.codecs.compact_contracts import proving
     if proving() or WG.active(segment.resolver) is not None:    # proof mode, or unit A's width scan
         with arrays['id.bytes'].columns.read_batch(), reader.source._partition.record._read_batch():

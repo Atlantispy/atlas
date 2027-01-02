@@ -402,7 +402,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 from atlas_tectonics._private.codecs import compact_contracts
                 compact_contracts.open_proofs = not recover_widths    # off for legacy width recovery
                 guard.phase('independent-open-fresh-workflow')
-                with (nullcontext(None) if recover_widths else WG.collect_proofs(store)) as proofs, view.read_batch():
+                with (nullcontext(None) if recover_widths else WG.collect_proofs(store)) as proofs:
                     from atlas_tectonics._private.integration.retained_balance import balance_applies
                     saved_root = store.metadata(None, ref=view._entry(0).head)
                     root_applies = (balance_applies(None, saved_root)

@@ -10,7 +10,6 @@ from fractions import Fraction
 import hashlib
 import json
 from atlas_shared.execution import profiling as TIMING
-from atlas_tectonics._private.codecs import compact_restart_patch as _RESTART
 from atlas_tectonics._private.integration.geometry import spatial_records_patch as _COMPACT_RECORDS
 from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as _COMPACT_SPATIAL
 from atlas_tectonics._private.integration.geometry import partition_workflow_patch as _COMPACT_PARTITION
@@ -852,52 +851,16 @@ class CollarWorkflow:
                              differential_solution=differential_solution, cancel=cancel)
 
     def _r3_write_mark(self):
-        """R3 (WP-owned): where this workflow's own next store write starts, or None.
-
-        Only a compact restart facade with a writing interval candidate, and only while
-        this workflow's token is current; anything else keeps today's behaviour."""
-        import sqlite3
-        import sys
-        try:
-            from atlas_tectonics._private.codecs.interval_store_set import UnlistedCandidate
-            facade = sys.modules.get('atlas_tectonics._private.codecs.compact_restart_store')
-            candidate = getattr(self._store, 'candidate', None)
-            if (self._token is None or facade is None or not facade.is_compact_restart_store(self._store) or
-                    type(candidate) is not UnlistedCandidate):
-                return None
-            token = self._store.change_token()
-            if token != self._token:
-                return None
-            return {'token': token, 'candidate': candidate}
-        except (KeyError, ValueError, TypeError, AttributeError, sqlite3.Error):
-            return None
-
-    def _r3_heat_checkpoint_reason(self, mark):
-        """R3: why the token after this workflow's own heat checkpoint save cannot be kept, or None.
-        Compares tokens only: the save is not read back."""
-        candidate, before = mark['candidate'], mark['token']
-        after = self._store.change_token()
-        if self._token != before or self._store.candidate is not candidate:
-            return 'workflow token or candidate changed during the heat step', after
-        if after[:2] != before[:2] or after[2][0] != before[2][0]:
-            return 'catalog or interval changed during the heat step', after
-        return None, after
+        """Whether the workflow is current on a compact candidate before its heat checkpoint."""
+        return (self._token is not None and getattr(self._store, 'candidate', None) is not None and
+                self._store.change_token() == self._token)
 
     def _r3_after_heat_checkpoint(self, mark):
-        """R3 (WP-owned): keep the token across this workflow's OWN heat checkpoint save.
-
-        Adopted only when _r3_heat_checkpoint_reason finds nothing; otherwise nothing is
-        set and the next _refresh() runs in full, exactly as today."""
-        import sqlite3
-        reason = 'workflow not current on a compact candidate before the save'
-        if mark is not None:
-            try:
-                reason, after = self._r3_heat_checkpoint_reason(mark)
-            except (KeyError, ValueError, TypeError, AttributeError, sqlite3.Error) as error:
-                reason = 'check refused: ' + type(error).__name__
-            if reason is None:
-                self._token = after
-        self._r3_heat_checkpoint = {'token_kept': reason is None, 'reason': reason}
+        """Stay current across that save. Otherwise the next refresh looks again."""
+        if mark:
+            self._token = self._store.change_token()
+        self._r3_heat_checkpoint = {'token_kept': mark,
+                                    'reason': None if mark else 'workflow not current on a compact candidate before the save'}
 
     def _publish(self, parent, result, exterior_advance, *, differential_interval=None,
                  differential_partition=None, differential_solution=None, cancel=None):
@@ -961,33 +924,22 @@ class CollarWorkflow:
                                 cancel=cancel, budget=self._budget)
         else:
             self._store.put(row['key'], payload, row, publication_check=check, cancel=cancel, budget=self._budget)
-        # R2: adopt only the in-transaction token, and only when no write intervened
-        # after commit; the adopted head is the persisted metadata. Otherwise None.
-        _r2_after = self._store.change_token()
-        _r2_head = None
-        row_sha = _hash(row)
-        if len(_r2_tokens) == 1 and _r2_tokens[0] == _r2_after:
-            _r2_head = self._store.metadata(row['key'])
-            if (_r2_head is None or _hash(_r2_head) != row_sha or
-                    self._store.change_token() != _r2_after):
-                _r2_head = None
+        # Another writer can commit to a single-file store after this one, forcing a refresh.
+        raw = _json(row)
+        token = _r2_tokens[0] if _r2_tokens == [self._store.change_token()] else None
         bi = getattr(exterior_advance, 'balance_inputs', None)
         if bi is not None:
             object.__setattr__(exterior_advance, 'balance_inputs', None)
-        self._published_identity = dict(key=row['key'], sha256=row_sha,
-                                        token_adopted=_r2_head is not None,
+        self._published_identity = dict(key=row['key'], sha256=hashlib.sha256(raw).hexdigest(),
+                                        token_adopted=token is not None,
                                         balance_inputs=bi)
-        if _r2_head is None:
-            self._head, self._state, self._token = row, result.state, None
-        else:
-            self._head, self._state, self._token = _r2_head, result.state, _r2_tokens[0]
+        self._head, self._state, self._token = json.loads(raw), result.state, token
         # Mirror the full _refresh post-state for a successor head: _refresh keeps a head it already holds.
         self._initial_current_geometry = None
         self._exterior_state = exterior_state
         self._source_audit = result.source_stage.source_audit
         self._differential_interval = differential_interval
         self._differential_partition = differential_partition
-        _RESTART.postpublication(self)
         return result if exterior_advance is None else CoupledCollarAdvance(result, exterior_advance)
 
     def close(self):

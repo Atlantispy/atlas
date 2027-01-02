@@ -192,12 +192,12 @@ class PartitionV2:
         return self.support(self._index.value[1][identity])
 
     def support_identity(self, support_id):
-        """The saved hash and length of one support, while its file is unchanged."""
+        """The saved hash and length of one support in a live view."""
         self.identity()
         return self._index.value[2][self._index.value[1][support_id]]
 
     def support_entry(self, support_id):
-        """(node, identity) of one support under one freshness check."""
+        """Return (node, identity) of one support after a single liveness check."""
         self.identity()
         index = self._index.value[1][support_id]
         return self._index.value[3][index], self._index.value[2][index]
@@ -209,7 +209,7 @@ class PartitionV2:
     def identity(self):
         segment = getattr(self._record._columns, 'segment', None)
         if segment is not None:
-            segment.check_unchanged()
+            segment.check_usable()
         return self._record.identity()
 
     def iter_json(self, *, max_chunk_bytes=T.CHUNK):

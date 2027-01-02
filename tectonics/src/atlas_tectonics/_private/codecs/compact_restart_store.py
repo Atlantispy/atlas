@@ -23,7 +23,6 @@ from atlas_tectonics.codecs import storage as N
 from atlas_tectonics._private.codecs.compact_contracts import (ContractError, LogicalIdentity, SegmentRef,
                                ROOT_METADATA_MAX)
 from atlas_tectonics._private.codecs.content_cache import ChargeSpec, OwnedStream
-from atlas_tectonics._private.codecs.interval_catalog import file_token
 from atlas_tectonics._private.codecs.interval_store_set import IntervalStoreSet, UnlistedCandidate, LIMITS
 from atlas_tectonics._private.codecs.segment_store import SegmentBackend, ArrayInfo, canonical, cancel_check, parse
 if TYPE_CHECKING:
@@ -129,7 +128,6 @@ class CompactRestartStore:
         self.readonly = self.candidate is None
         self._historical_readonly = self.readonly
         self.in_publication = False
-        self._read_scope_depth = 0
         self._last_sealed_candidate = None
         self._owns_resolver, self._closed = owns_resolver, False
         self._lock = RLock()
@@ -226,13 +224,7 @@ class CompactRestartStore:
     def _read_scope(self, *, budget=None):
         with self._lock:
             self._live()
-            # K1: a scope is one store-set batch; a nested scope joins it and sweeps nothing.
-            with self.store_set.read_batch():
-                self._read_scope_depth += 1
-                try:
-                    yield
-                finally:
-                    self._read_scope_depth -= 1
+            yield
 
     def _alias(self, invocation, *, cancel=None):
         if self.candidate is not None:
@@ -265,7 +257,7 @@ class CompactRestartStore:
             view.close()            # nothing has borrowed from the view yet
             raise
         # Close only after the caller's block succeeds. A refusal inside it (for
-        # example a chunk checksum mismatch) can leave child borrows of the view
+        # example cancellation during a read) can leave child borrows of the view
         # in the failed frames; closing then would refuse and replace that error
         # with "owner has live child borrows". On failure the view stays paid
         # until those frames are released, then its owner retires.
@@ -517,8 +509,7 @@ class CompactRestartStore:
 
     def change_token(self):
         with self._read_scope():
-            catalog_token = file_token(self.catalog_path) if self.catalog_path.exists() else None
-            return (self.store_set.catalog_digest, catalog_token,
+            return (self.store_set.catalog_digest,
                     None if self.candidate is None else (self.candidate.interval, self.candidate._db.total_changes))
 
     def seal_and_promote(self, head_key, *, cancel=None):

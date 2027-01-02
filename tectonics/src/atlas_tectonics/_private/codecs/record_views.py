@@ -56,7 +56,7 @@ _CAST = sys.byteorder == 'little' and all(struct.calcsize(code) == np.dtype(dtyp
                                           for dtype, code in _FORMATS.items())
 # Inside one read batch, a pinned-page column read re-checks liveness,
 # cancellation and its page's batch pin on every _ACCESS_CHECK-th access and
-# on every page change; freshness stays checked before and after each batch.
+# on every page change.
 _ACCESS_CHECK = 64
 # Subtrees up to this canonical width are decoded by one C JSON decode of
 # their exact canonical bytes in the large export route (buffer + decoder str
@@ -485,23 +485,14 @@ class _Segment:
         normal exit of this view's outer batch, the registry and its pins are
         carried to this view's next outer batch (_carry: trimmed LRU-first to
         _CARRY_VIEW_BYTES, refused and dropped beyond _CARRY_TOTAL_BYTES),
-        booked at their existing charges. When this batch's verified read is
-        the store set's outermost read, the carry follows its closing
-        freshness check. When it is nested in another view's batch or another
-        verified read of the same store set (compact_store's preparation
-        enters two batches in one statement), the carry happens before that
-        enclosing read's closing check, and a refusal there does not drop it.
-        That is safe because the store set never re-pins or refreshes a
-        changed token, so the next batch's entry check refuses before
-        anything carried is adopted (cross-lane contract C-L3S1). Carried
+        booked at their existing charges. Carried
         pages are adopted only after the next batch has entered its verified
         read, and dropped on release() (view close), a failed entry, an
         uncached fallback, the caps, an eviction request that unpinned pages
         cannot meet, or scope close (_CarryReclaimer). Outside a batch no reader sees them
         (_batch_pages is None, and the batch's page views are dropped).
-        A carried page is immutable and content-addressed. The
-        batch's verified read still checks the file identity. Failed frames
-        keep their paid registry until their traceback is freed; it is never
+        Carried pages are immutable and content-addressed. Failed frames
+        keep their paid registry until their traceback is freed. It is never
         carried.
         """
         if self.cache is None:
@@ -852,7 +843,7 @@ class _Segment:
         view's authenticated root-to-leaf walk (_native_binding, kept in the
         bounded cursor index). SegmentView.read would walk to the same leaf
         again and then make exactly this resolver call. One verified read
-        keeps freshness before and after it. None means use SegmentView.read.
+        pins metadata across the lookup. None means use SegmentView.read.
         """
         chunk = getattr(sys.modules.get(type(self.segment).__module__), '_chunk', None)
         if chunk is None:
@@ -912,7 +903,7 @@ class _Segment:
                         result = (held.scalar(index-start, dtype) if isinstance(held, _BatchPage) else
                             np.frombuffer(held.value.raw, dtype=dtype, count=1,
                                           offset=(index-start)*dtype.itemsize)[0].item())
-                    self.segment.check_unchanged()
+                    self.segment.check_usable()
                     return result
             except MemoryLimitError:
                 pass
@@ -934,7 +925,7 @@ class _Segment:
                         result = _owned(self.segment.scope, (stop-start)*dtype.itemsize+4096,
                             lambda: bytes(memoryview(held.value.raw)[start*dtype.itemsize:stop*dtype.itemsize]),
                             'record-column-slice')
-                        self.segment.check_unchanged()
+                        self.segment.check_usable()
                         return result
             except MemoryLimitError:
                 pass
@@ -985,7 +976,7 @@ class _PagedColumn:
     A read inside the pinned page's range is served from that page. Any other
     read (another page, a dropped pin, every _ACCESS_CHECK-th read) goes
     through _Segment's own route: a pinned page is re-borrowed with
-    check_unchanged, an unpinned one is pinned by _Segment.value.
+    check_usable, an unpinned one is pinned by _Segment.value.
     With no batch registry (outside a batch,
     no cache, an optional admission declined) every read is _Segment.value
     and every byte range _Segment.raw, exactly as before.
@@ -1649,7 +1640,7 @@ class CompactRecord:
         # R1: every column value below is read through exact per-validation
         # column views (_Access): the same values and the same checks in the
         # same order; on a sealed segment from the pages pinned in this one
-        # read batch, freshness checked before and after it.
+        # read batch.
         access = self._access()
         column, get = access.column, access.get
         for prefix, count, total in (('node', n, self._n('edge.child')),

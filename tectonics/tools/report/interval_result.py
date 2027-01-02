@@ -29,7 +29,7 @@ else:
     import read_tectonics as bridge  # noqa: E402  the W12 bridge's path, JSON and error handling
 
 SCHEMA = 'atlas.interval-result-summary.v1'
-MAX_SUMMARY = 64 << 10
+MAX_SUMMARY = 512 << 10
 PROVENANCE = ('exporter_version', 'workflow_id', 'state_id', 'producer_identity', 'runtime_identity',
               'catalog_sha256')
 KEYS = {'schema', 'interval', 'time_s', 'duration_s', 'plate_angular_velocity_rad_s', 'temperature_k',
@@ -69,7 +69,7 @@ def checked(summary):
     need(type(summary['interval']) is int and summary['interval'] >= 0, 'The interval number is not valid.')
     need(_number(summary['time_s']) and _number(summary['duration_s']), 'The times are not valid.')
     rows = summary['plate_angular_velocity_rad_s']
-    need(type(rows) is list and 0 < len(rows) <= 64
+    need(type(rows) is list and rows
          and all(type(row) is list and len(row) == 3 and all(map(_number, row)) for row in rows),
          'The plate angular velocities are not valid.')
     heat = summary['temperature_k']

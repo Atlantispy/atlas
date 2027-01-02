@@ -106,22 +106,6 @@ def _owned(scope, value, size, purpose, *, dependencies=()):
     return reservation.commit(value, dependencies=dependencies)
 
 
-def _refuse_if_changed(resolver, error):
-    """Closing identity check after a failed sealed read body (S1 refuter).
-
-    A file that changed during the read refuses with ContractError chained
-    from the body's error; an unchanged file returns and the caller
-    re-raises the body's own error.
-    """
-    try:
-        resolver.assert_cached_read_safe(cancel=None)
-    except ContractError as changed:
-        raise ContractError(*changed.args) from error
-    except OSError as changed:
-        raise ContractError('immutable interval file identity changed '
-                            f'({type(changed).__name__})') from error
-
-
 def _manifest(resolver, locator, cancel):
     return resolver.resolve_manifest(locator, cancel=cancel)
 
@@ -406,7 +390,6 @@ class SegmentInfo:
     def array(self, name):
         view = self._view
         view._live()
-        # S1: one sealed read batch for the walk.
         with view._sealed_read():
             for entry in view._entries(name=name):
                 leaf = entry['content']
@@ -432,7 +415,6 @@ class SegmentView:
         self._admitting_candidate = None
         owners = {ref.root_key.interval, ref.array_bindings.root_key.interval} if admit is not None else None
         self._owner = _metadata(resolver, ref.root_key, scope, cancel)
-        # S1: the whole-index validation walk is one sealed read batch.
         with self._sealed_read():
             self._validate(owners)
         if owners is not None and not self._page_outside_root_interval:
@@ -468,70 +450,29 @@ class SegmentView:
         return sha256(b'atlas.segment-cache-catalog.v1\0' + canonical(dict(
             workflow_id=stores.workflow_id, catalog_digest=stores.catalog_digest))).digest()
 
-    def check_unchanged(self):
-        # Same checks as before (closed, cancel, sealed resolver, fresh file
-        # identities outside a verified read), with _live inlined: this runs
-        # once per decoded scalar on the sealed path.
-        with self._read_lock:
-            stores = self._active_sealed_stores()
-            in_file_batch = stores is not None and self._read_depth
-            if stores is None:
-                stores = self.resolver
-                if hasattr(stores, 'interval'):
-                    stores.check_usable(cancel=self.cancel)
-                    stores = stores.stores
-            # The outer verified read already owns the file checks on this thread.
-            batched = getattr(stores, '_batched', None)
-            if not in_file_batch and not (batched is not None and batched()):
-                stores.assert_cached_read_safe(cancel=self.cancel)
-
-    @contextmanager
-    def _file_batch(self, stores):
-        # S1: initial file-identity check of the whole sealed store set, with
-        # per-call manifest/chunk identity checks skipped inside. The closing
-        # identity check runs when the body fails (S1 refuter): a changed file
-        # refuses with ContractError chained from the body's error, so a
-        # KeyError never escapes as 'absent' from a changed file.
-        batch = getattr(stores, 'read_batch', None)
-        if batch is not None:
-            with batch(cancel=self.cancel):
-                yield
-            return
-        stores.assert_cached_read_safe(cancel=self.cancel)
-        try:
-            yield
-        except Exception as error:
-            _refuse_if_changed(stores, error)
-            raise
+    def check_usable(self):
+        """Refuse after cancellation or once the writer backing this view has closed."""
+        if self._active_sealed_stores() is None:
+            _resolver_usable(self.resolver, self.cancel)
 
     def _sealed_read(self):
         return nullcontext() if self._sealed_stores is None else self.verified_read()
 
     @contextmanager
     def verified_read(self):
-        """One atomic internal read, checking freshness at entry and body failure.
+        """Serialise reads and pin metadata for the outermost read.
 
-        No result may escape while this context is entered. Streaming callers
-        exit it before each yielded block. Nested scalar lookups still check
-        cancellation.
-        S1: for a sealed store set the outermost verified read is one store-set
-        read batch: file identity is checked at entry and again if the body
-        fails (S1 refuter), while manifest/chunk reads inside skip their
-        per-call identity checks.
+        Streaming callers leave this context before yielding each block.
         """
         with self._read_lock:
-            stores = self._active_sealed_stores()
-            outer = not self._read_depth
-            pin = self._owner.retain() if outer else None
+            self._active_sealed_stores()
+            pin = None if self._read_depth else self._owner.retain()
+            self._read_depth += 1
             try:
-                with (self._file_batch(stores) if stores is not None and outer else nullcontext()):
-                    self._read_depth += 1
-                    try:
-                        yield
-                    finally:
-                        self._read_depth -= 1
+                yield
                 self._active_sealed_stores()
             finally:
+                self._read_depth -= 1
                 if pin is not None:
                     pin.close()
 
@@ -691,8 +632,6 @@ class SegmentView:
         booking per tree level, i.e. about 2 x size + 8.5 MiB + depth x page.
         The plan's '2 x segment + chunk' omitted the decode workspace and the
         page bookings; reads are bounded by max_owned_bytes.
-        S1: on a sealed store set one read is one read batch (file identity
-        checked at entry and on body failure, not around every page and chunk).
         """
         self._live()
         with self._sealed_read():

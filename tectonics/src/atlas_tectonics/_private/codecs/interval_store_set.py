@@ -45,7 +45,6 @@ from atlas_tectonics._private.codecs.interval_catalog import (RANGE_SCHEMA, Cata
                               catalog_transient_charge, check_cancel,
                               digest, extended, file_token, publication_lock,
                               publish_catalog, read_catalog, relative_file, safe_path, seal_list, tagged)
-from atlas_tectonics._private.integration import sealed_guard_set
 
 
 LIMITS = native.StoreLimits(chunk_bytes=65536, max_array_bytes=512 << 20,
@@ -63,8 +62,7 @@ QUARANTINE_SCHEMA = 'atlas.interval-quarantine.v1'
 # pending sealed file (open_pending). It is never a catalog file's digest, so
 # sealed-read caches keyed by catalog identity never mix the two.
 PENDING_VIEW_SCHEMA = 'atlas.pending-interval-view.v1'
-# S1 manifest memo of one open sealed handle (bound to that handle's
-# authenticated file token; cleared on any identity mismatch). Optional and
+# Optional manifest memo for the lifetime of one sealed handle. Fully
 # paid: retained-scope slabs of MEMO_SLAB_BYTES (plus their owner carrier) are
 # reserved as the memo grows and released as it shrinks, so the booking stays
 # within one slab of what the memo holds. Per held body the memo is charged
@@ -184,31 +182,6 @@ def _owned(scope, count, producer, *, cancel=None, dependencies=()):
         return reservation.commit(value, dependencies=dependencies)
 
 
-def _closing_check_after_failure(check, error):
-    """The closing identity check of a batched read whose body failed.
-
-    S1 skips per-call identity checks inside a batch, so a failed body must
-    still get the batch's closing check: callers read some failures (a
-    KeyError) as answers ('absent'). A file that changed, vanished or gained
-    a sidecar during the batch refuses with ContractError chained from the
-    body's error. A file whose identity cannot be read (an OSError from the
-    stat) refuses the same way, worded as unverified rather than changed. An
-    unchanged file returns, and the caller re-raises the body's own error.
-    """
-    try:
-        check()
-    except ContractError as changed:
-        raise ContractError(*changed.args) from error
-    except OSError as unreadable:
-        raise ContractError('could not verify immutable interval file identity '
-                            f'({type(unreadable).__name__})') from error
-
-
-# Fix 3 (S1 refuter): read_batch per-thread bookkeeping refusals.
-_NESTED_OUTLIVED = ('inconsistent read batch bookkeeping: a nested read batch ended after its '
-                    'outer batch (a batch spanned a yield)')
-
-
 def _serial(method):
     @wraps(method)
     def locked(self, *args, **kwargs):
@@ -303,10 +276,9 @@ def _other_unlisted_interval_file(directory, listed, pending, cancel):
 class ReadOnlyNative:
     """Genuine mode=ro SQLite reader; constructor performs no writable operation."""
 
-    _guards = None
-
-    def __init__(self, path, *, scope, require_immutable=True):
-        self.path = safe_path(path, existing=True)
+    def __init__(self, path, *, scope):
+        self.path = Path(path).absolute()
+        _sidecars_absent(self.path)
         self.scope, self.limits = scope, LIMITS
         self._closed = False
         # S1 manifest memo (see MANIFEST_MEMO_BYTES); counters are
@@ -314,18 +286,7 @@ class ReadOnlyNative:
         self._memo, self._memo_lock = OrderedDict(), threading.RLock()
         self._memo_used = self._memo_funded = 0
         self._memo_slabs = []
-        self.memo_hits = self.memo_misses = self.memo_invalidations = 0
-        # S1 Stage A: a sealed file's held guard set answers each identity check
-        # (sealed_guard_set); without one, every check walks the path as before.
-        self._guards = sealed_guard_set.acquire(self.path) if require_immutable else None
-        try:
-            self._open_checked(require_immutable)
-        except BaseException:
-            self._release_guards()
-            raise
-
-    def _open_checked(self, require_immutable):
-        self.token = file_token(self.path, reject_sidecars=True)
+        self.memo_hits = self.memo_misses = 0
         self._db = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True,
                                    isolation_level=None, timeout=0, check_same_thread=False)
         try:
@@ -339,32 +300,9 @@ class ReadOnlyNative:
             self._db.execute('PRAGMA trusted_schema=OFF')
             self._db.execute(f'PRAGMA cache_size=-{self.limits.sqlite_cache_bytes // 1024}')
             self._db.set_progress_handler(None, 0)
-            self._check_identity()
         except BaseException:
             self._db.close()
             raise
-
-    def _check_identity(self):
-        try:
-            unchanged = self._current_token() == self.token
-        except (ContractError, OSError):
-            # Missing file, sidecar, link or unreadable path: also a mismatch.
-            self._invalidate_memo()
-            raise
-        if not unchanged:
-            self._invalidate_memo()
-            raise ContractError('immutable interval file identity changed')
-
-    def _current_token(self):
-        guards = self._guards
-        if guards is None:
-            return file_token(self.path, reject_sidecars=True)
-        return guards.token()
-
-    def _release_guards(self):
-        guards, self._guards = self._guards, None
-        if guards is not None:
-            guards.close()
 
     def _release_memo(self):
         with self._memo_lock:
@@ -373,11 +311,6 @@ class ReadOnlyNative:
             slabs, self._memo_slabs = self._memo_slabs, []
         for slab in slabs:
             slab.close()
-
-    def _invalidate_memo(self):
-        # S1: any identity mismatch drops every memoised body of this handle.
-        self.memo_invalidations += 1
-        self._release_memo()
 
     def _memo_get(self, key):
         with self._memo_lock:
@@ -421,30 +354,14 @@ class ReadOnlyNative:
         for slab in released:
             slab.close()
 
-    def manifest(self, key, *, batched=False, memo=True):
-        """One saved canonical manifest body.
-
-        Unbatched, this call is its own atomic read: file identity is checked
-        before and after it (unchanged). ``batched=True`` is passed only by
-        IntervalStoreSet while the calling thread is inside its read_batch,
-        which checks every observed file's identity before and after the
-        whole batch; this call then checks only that the handle is open (S1).
-        A not-found answer (KeyError) is different: callers read it as
-        'absent', so the file identity is always checked before it is
-        raised, batched or not (S1 refuter); missing manifests are off the
-        hot read path.
-        """
-        if not batched:
-            self._check_identity()
+    def manifest(self, key, *, memo=True):
+        """Missing seal records raise KeyError so recovery can identify an unfinished write."""
         body = self._memo_get(key) if memo else None
-        if body is not None:  # K6: the memo reads no file; the check above covers the hit
+        if body is not None:
             return body
         body = _manifest_body(self._db, key)
         if body is None:
-            self._check_identity()
             raise KeyError(key)
-        if not batched:
-            self._check_identity()
         if memo:
             self._memo_put(key, body)
         return body
@@ -452,41 +369,17 @@ class ReadOnlyNative:
     def contains(self, table, key):
         return self._db.execute(f'SELECT 1 FROM {table} WHERE id=?', (key,)).fetchone() is not None
 
-    def chunk(self, key, descriptor, *, batched=False):
-        if not batched:
-            self._check_identity()
-        raw = _read_chunk(self, key, descriptor)
-        if not batched:
-            self._check_identity()
-        return raw
+    def chunk(self, key, descriptor):
+        return _read_chunk(self, key, descriptor)
 
     def close(self):
         if not self._closed:
             self._db.close()
             self._closed = True
         self._release_memo()
-        self._release_guards()
 
 
 def _seal_digest(reader, *, workflow_id, interval, parent_seal, references, cancel=None):
-    """Stream sorted native inventories; never materialise the whole history.
-
-    S1: the inventory is one bounded read batch, so its closing identity
-    check also runs when the scan fails (S1 refuter): a file that changed
-    during the scan refuses with ContractError, never an escaped KeyError.
-    """
-    try:
-        result = _seal_inventory_digest(reader, workflow_id=workflow_id, interval=interval,
-                                        parent_seal=parent_seal, references=references,
-                                        cancel=cancel)
-    except Exception as error:
-        _closing_check_after_failure(reader._check_identity, error)
-        raise
-    reader._check_identity()
-    return result
-
-
-def _seal_inventory_digest(reader, *, workflow_id, interval, parent_seal, references, cancel=None):
     key = seal_key(workflow_id, interval)
     h = hashlib.sha256(b'atlas.interval-seal.v1\0')
     h.update(b'{"chunks":[')
@@ -562,8 +455,6 @@ class IntervalStoreSet:
         self._candidate = None
         self._closed = False
         self._lock = threading.RLock()
-        # S1: per-thread read-batch depth and outer-batch token (see read_batch).
-        self._batch_state = threading.local()
         self.crash_hook = None
         self.opened_intervals = []
         # Step 9(a): set only on a read-only view from open_pending.
@@ -679,13 +570,11 @@ class IntervalStoreSet:
         """Every listed interval's seal, for the ranges of the next entry."""
         return seal_list(self._schema, self._entries())
 
-    def _handle(self, interval, *, cancel=None, validate=True):
+    def _handle(self, interval, *, cancel=None):
         check_cancel(cancel)
         with self._lock:
             if interval in self._handles:
                 result = self._handles[interval]
-                if validate:
-                    result.value._check_identity()
                 self._handles.move_to_end(interval)
                 return result
             entry = self._entry(interval)
@@ -704,7 +593,7 @@ class IntervalStoreSet:
                     break
                 else:
                     raise ContractError('all eight native handles are pinned')
-            path = relative_file(self.catalog_path.parent, entry.filename)
+            path = self.catalog_path.parent / entry.filename
             with self.scope.reserve(ChargeSpec('interval-handle', HANDLE_CHARGE),
                                     required=True, cancel=cancel) as reservation:
                 reader = None
@@ -727,100 +616,30 @@ class IntervalStoreSet:
             return owner
 
     @_serial
-    def assert_cached_read_safe(self, *, cancel=None):
-        """Fresh identity/path/sidecar checks for open handles."""
-        check_cancel(cancel)
-        for handle in self._handles.values():
-            check_cancel(cancel)
-            handle.value._check_identity()
-        check_cancel(cancel)
-
-    def _batched(self):
-        return getattr(self._batch_state, 'depth', 0) > 0
-
-    @contextmanager
-    def read_batch(self, *, cancel=None):
-        """One bounded sealed read batch on the calling thread (S1).
-
-        The identity (path, links, sidecars, file token) of open sealed handles
-        is checked when the batch starts (assert_cached_read_safe), and on
-        body failure (_closing_check_after_failure, chaining ContractError if a
-        file changed before re-raising); manifest and chunk reads on this thread
-        inside the batch skip per-call identity checks. A file first opened
-        inside the batch is checked by its own open. Cancellation remains
-        active on individual calls. Nested
-        batches join the outer batch without extending its exit check. The batch
-        must not span a yield to code outside it (the verified_read rule): each
-        outer batch carries its own token and resets the thread's batch depth on
-        exit, and a nested batch that outlives its outer batch refuses
-        (ContractError).
-        """
-        state = self._batch_state
-        depth = getattr(state, 'depth', 0)
-        if depth:
-            token = getattr(state, 'token', None)
-            state.depth = depth + 1
-            try:
-                yield
-            finally:
-                if getattr(state, 'token', None) is token and state.depth > 1:
-                    state.depth -= 1
-                else:
-                    # Its outer batch already ended: the thread's state belongs
-                    # to no batch or to a later one, so it is left untouched.
-                    raise ContractError(_NESTED_OUTLIVED)
-            return
-        self.assert_cached_read_safe(cancel=cancel)
-        token = object()
-        state.depth, state.token = 1, token
-        try:
-            yield
-        except Exception as error:
-            self._end_batch(state)
-            _closing_check_after_failure(self.assert_cached_read_safe, error)
-            raise
-        except BaseException:
-            self._end_batch(state)
-            raise
-        self._end_batch(state)
-
-    @staticmethod
-    def _end_batch(state):
-        """Close this thread's outer batch."""
-        state.depth, state.token = 0, None
-
-    @_serial
     def held_manifest(self, snapshot_key, *, cancel=None):
         """The head's or a referenced interval's manifest, held; None when none has it. A miss takes no lease."""
         head = self.head
         if head is None:
             return None
         for interval in head.newest_first():
-            handle = self._handle(interval, cancel=cancel, validate=False)
+            handle = self._handle(interval, cancel=cancel)
             if handle.value.contains('snapshots', snapshot_key):
-                batched = self._batched()
-                load = lambda: handle.value.manifest(snapshot_key, batched=batched)
+                load = lambda: handle.value.manifest(snapshot_key)
                 return _owned(self.scope, LIMITS.max_manifest_bytes, load, cancel=cancel,
                               dependencies=(handle,))
         return None
 
     @_serial
     def resolve_manifest(self, locator, *, cancel=None):
-        handle = self._handle(locator.interval, cancel=cancel, validate=False)
-        # Outside a read batch the call is exactly the former atomic read.
-        if self._batched():
-            load = lambda: handle.value.manifest(locator.snapshot_key, batched=True)
-        else:
-            load = lambda: handle.value.manifest(locator.snapshot_key)
+        handle = self._handle(locator.interval, cancel=cancel)
+        load = lambda: handle.value.manifest(locator.snapshot_key)
         return _owned(self.scope, LIMITS.max_manifest_bytes, load, cancel=cancel,
                       dependencies=(handle,))
 
     @_serial
     def resolve_chunk(self, owner_interval, chunk_id, descriptor, *, cancel=None):
-        handle = self._handle(owner_interval, cancel=cancel, validate=False)
-        batched = self._batched()
-        def load():
-            return handle.value.chunk(chunk_id, descriptor, batched=batched)
+        handle = self._handle(owner_interval, cancel=cancel)
+        load = lambda: handle.value.chunk(chunk_id, descriptor)
         with _workspace(self.scope.run_budget, LIMITS.codec_workspace_bytes + 8 * NATIVE_CHUNK_BYTES,
                         'interval-chunk-decode'):
             return _owned(self.scope, NATIVE_CHUNK_BYTES, load, cancel=cancel,
@@ -986,7 +805,7 @@ class IntervalStoreSet:
         # file + the new entry's wire + generation digits); the retained owner
         # for the new catalog is reserved before publication, so a refusal
         # cannot follow an accepted catalog replacement.
-        old_size = file_token(self.catalog_path)[2] if self._catalog is not None else 128
+        old_size = self.catalog_path.stat().st_size if self._catalog is not None else 128
         new_size = old_size + len(canonical(catalog.entries[-1].to_wire(self._schema))) + 64
 
         def still_sealed():
@@ -1133,7 +952,7 @@ class _SavedIdsIndex:
         with self.stores._lock:
             if idx not in self.stores._handles:
                 self._release_temp_handles(self.pre_open, only_if_full=True)
-            return self.stores._handle(idx, cancel=self.cancel, validate=False).value._db
+            return self.stores._handle(idx, cancel=self.cancel).value._db
 
     def _release_temp_handles(self, pre_open, *, only_if_full=False):
         with self.stores._lock:
@@ -1730,8 +1549,6 @@ class UnlistedCandidate:
         owners = sorted(owners)
         for owner in reversed(owners):      # a later interval brings most earlier ones with it
             self._reference(owner)
-        for owner in owners:
-            self.stores._handle(owner, cancel=cancel, validate=not self.stores._batched())
         return self.stores
 
     def _reference(self, owner):
@@ -1787,7 +1604,7 @@ class UnlistedCandidate:
         token = cancel if cancel is not None else self._cancel
         for owner in range(self.interval):
             self._poll_saved_cancel(cancel)
-            if self.stores._handle(owner, cancel=token, validate=False).value.contains(table, key):
+            if self.stores._handle(owner, cancel=token).value.contains(table, key):
                 self._reference(owner)
                 return owner
         return None
@@ -1896,14 +1713,13 @@ class UnlistedCandidate:
         self._db.close()
         self._state = 'QUIESCED'
         self._close_saved_ids()
-        _sidecars_absent(self.path)
         if self.stores.crash_hook:
             self.stores.crash_hook('candidate_quiesced')
         check_cancel(cancel)
         # Transient finalisation handle and scan are explicitly charged.
         with _workspace(self.scope.run_budget, HANDLE_CHARGE + 8 * LIMITS.max_manifest_bytes,
                         'interval-finalise'):
-            reader = ReadOnlyNative(self.path, scope=self.scope, require_immutable=False)
+            reader = ReadOnlyNative(self.path, scope=self.scope)
             try:
                 logical_seal = _seal_digest(reader, workflow_id=self.workflow_id,
                                             interval=self.interval, parent_seal=parent_seal,
@@ -1930,14 +1746,12 @@ class UnlistedCandidate:
                 final.execute('COMMIT')
             finally:
                 final.close()
-            _sidecars_absent(self.path)
             with self.path.open('r+b') as stream:
                 flush_file(stream)
             if self.stores.crash_hook:
                 self.stores.crash_hook('seal_written')
             # L17: read-only first, then hash carried file_sha256 identity.
             os.chmod(self.path, stat.S_IREAD)
-            file_token(self.path, reject_sidecars=True)
             h = hashlib.sha256()
             with self.path.open('rb') as stream:
                 while True:

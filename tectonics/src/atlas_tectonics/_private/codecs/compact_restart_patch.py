@@ -1014,16 +1014,3 @@ def inspect_compact_preadvance(coverage, mesh, graph, bounds, resources, budget,
     record['current_physical_coverage'] = result
     save()
     return result
-
-
-def postpublication(workflow):
-    """Adopt the compact store's change token so the unchanged live result avoids redundant restore."""
-    from atlas_tectonics._private.codecs.compact_restart_store import is_compact_restart_store
-    store = workflow._store
-    if not is_compact_restart_store(store):
-        return
-    token = store.change_token()
-    # The live result was scientifically admitted before publication. Only a
-    # proven, unchanged storage token can suppress its redundant cold restore.
-    workflow._token = token
-

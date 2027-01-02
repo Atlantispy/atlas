@@ -106,12 +106,6 @@ class SupportSource:
     def _live(self):
         self._owner.value
         self._tick()
-        # PartitionV2.identity checks the physical file and observed sealed
-        # ancestors (or its immutable in-memory owner) before reusing its seal.
-
-    def check_unchanged(self):
-        """Check physical freshness before reusing an authenticated identity."""
-        self._live()
 
     @property
     def scope(self):
@@ -139,7 +133,7 @@ class SupportSource:
         identity = self._partition.support_identity(support_id)
         ref = self._partition.support_by_id(support_id)
         try:
-            result = _SupportRef(ref, self._owner, identity, self.check_unchanged)
+            result = _SupportRef(ref, self._owner, identity, self._live)
         except BaseException:
             # Failed lookup frames retain their paid references until their
             # traceback is released, without replacing the original error.

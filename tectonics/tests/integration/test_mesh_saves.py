@@ -582,7 +582,7 @@ class CompactMeshPairFormattingTests(unittest.TestCase):
             return SimpleNamespace(
                 _owner=owner, scope=scope, resolver=None,
                 info=SimpleNamespace(ref=SimpleNamespace(identity=identity)),
-                check_unchanged=lambda: events.append('check'),
+                check_usable=lambda: events.append('check'),
                 _sealed_read=sealed_read, close=lambda: events.append('close'),
             )
         def spy_rational(self_view, index):

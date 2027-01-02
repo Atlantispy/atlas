@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev870 - 2027-01-02
+
+### Optimisations
+
+- Reuse sealed interval handles and prepared checkpoint identities without testing for later edits. Keep cancellation, writer lifetime, exclusive access and unfinished-write checks. (#138)
+- Reuse the published workflow head and its transaction token without reading back the saved metadata. (#138)
+
+### Bugfixes
+
+- Read exported interval summaries with more than 64 plates, with a 512 KiB input limit. (#138)
+
 ## 0.1.0.dev869 - 2027-01-02
 
 ### Optimisations

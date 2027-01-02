@@ -207,7 +207,7 @@ tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/runtim
 tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/runtime_radial_fixture.py	tectonics/src/atlas_tectonics/_private/integration/heat/runtime_radial_fixture.py
 tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/runtime_regional_source.py	tectonics/src/atlas_tectonics/_private/regional/runtime_regional_source.py
 tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/runtime_spatial_fixture.py	tectonics/src/atlas_tectonics/_private/integration/geometry/runtime_spatial_fixture.py
-tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/sealed_guard_set.py	tectonics/src/atlas_tectonics/_private/integration/sealed_guard_set.py
+tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/sealed_guard_set.py	docs/RETIRED.md
 tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/segment_store.py	tectonics/src/atlas_tectonics/_private/codecs/segment_store.py
 tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/spatial_indexed_patch.py	tectonics/src/atlas_tectonics/_private/integration/geometry/spatial_indexed_patch.py
 tectonics/optimisation/working-snapshot-20261113/atlas_tectonics/_private/spatial_record_recipes.py	tectonics/src/atlas_tectonics/_private/integration/geometry/spatial_record_recipes.py

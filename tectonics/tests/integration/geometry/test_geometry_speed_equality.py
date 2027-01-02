@@ -16,6 +16,7 @@ from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics.integration.geometry import volume_bounds as B
 from atlas_tectonics.integration.geometry import wall_measures as W
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
+from atlas_shared.execution.memo import BoundedLRUMemo, ENTRY_OVERHEAD_BYTES, memo_bytes
 
 
 def _vec(*v):
@@ -466,8 +467,8 @@ class IntervalTables(unittest.TestCase):
 
     def test_lru_partial_eviction_keeps_recent_entries(self):
         cap_box = [None]
-        memo = W.BoundedLRUMemo(lambda: cap_box[0], ('ns1', 'ns2'))
-        entry_bytes = W._ENTRY_OVERHEAD_BYTES + W._memo_bytes('k1') + W._memo_bytes('v1')
+        memo = BoundedLRUMemo(lambda: cap_box[0], ('ns1', 'ns2'))
+        entry_bytes = ENTRY_OVERHEAD_BYTES + memo_bytes('k1') + memo_bytes('v1')
         cap_box[0] = 2 * entry_bytes
         memo.put('ns1', 'k1', 'v1')
         memo.put('ns2', 'k2', 'v2')
@@ -571,12 +572,12 @@ class IntervalTables(unittest.TestCase):
         )
         for case in cases:
             got_seen, want_seen = set(), set()
-            self.assertEqual(W._memo_bytes(case, got_seen), reference(case, want_seen))
+            self.assertEqual(memo_bytes(case, got_seen), reference(case, want_seen))
             self.assertEqual(got_seen, want_seen)
         # Pre-seeded _seen deduplicates containers but still counts scalars at each reference.
         got_seen, want_seen = {id(shared_tuple), id(shared_frac)}, {id(shared_tuple), id(shared_frac)}
         pair = (shared_tuple, shared_frac, [shared_frac])
-        self.assertEqual(W._memo_bytes(pair, got_seen), reference(pair, want_seen))
+        self.assertEqual(memo_bytes(pair, got_seen), reference(pair, want_seen))
         self.assertEqual(got_seen, want_seen)
 
 

@@ -104,7 +104,7 @@ def _pack(held, *, budget, scope, source=None):
             node = partition.support_node(content)
             raw = M._compiled_support_bytes(
                 part_record, node, size,
-                check=row.view.check_unchanged if is_source else None,
+                check=row.view._live if is_source else None,
                 budget=budget,
             )
             if raw is not None:

@@ -349,13 +349,6 @@ def _memo_number(value):
     return [type(value) is Q, str(value)]
 
 
-from atlas_shared.execution.memo import (
-    BoundedLRUMemo,
-    ENTRY_OVERHEAD_BYTES as _ENTRY_OVERHEAD_BYTES,
-    memo_bytes as _memo_bytes,
-)
-
-
 def save_pose_memo(path, since=0):
     """Write a suffix covering surviving poses placed after version ``since`` (older rows may be included).
 

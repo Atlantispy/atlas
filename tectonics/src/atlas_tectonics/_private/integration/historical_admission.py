@@ -255,16 +255,12 @@ def open_original_readonly(*, root=None, historical_inputs=None, limits, compres
 def open_successor_readonly(path, *, expected_sha256, limits, compression, budget, check=None, historical_inputs=None):
     """Independent reader's view of a closed successor copy; grants no admission.
 
-    The whole closed file must equal expected_sha256 BEFORE SQLite sees it and
-    keep that identity through the open, so the reader inspects exactly the
-    authenticated bytes. mode=ro plus query_only: no write, journal or sidecar.
-    Its marker is never admissible, and the historical tree (including the
-    reviewed ORIGINAL) is refused wherever it lives, by its reviewed relative name:
-    use open_original_readonly plus admission.
-    ``check`` is the caller's guard/cancellation boundary during hashing.
+    The reader owns this exclusive copy of the producer checkpoint. The
+    expected digest is carried as provenance. Only external historical
+    database copies are hashed during transfer. This adapter uses mode=ro
+    and query_only, and its marker is never admissible.
     """
     _historical_inputs(historical_inputs)
-    check = (lambda: None) if check is None else check
     path = _ordinary(path)
     store = _open_readonly(path, limits, compression, budget, marker=_SUCCESSOR_READONLY)
     try:
