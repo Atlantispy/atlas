@@ -304,12 +304,10 @@ def _remember(key, value):
     _pose_version += 1                       # one per placement: the last k entries cover the last k placements
 
 
-def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False):
-    digests = None if inverse or not prior else _history_digest(prior)
+def _pose_vector(vector, omega, t0, t1, level, arena, prior=()):
+    digests = None if not prior else _history_digest(prior)
     if digests is None:
         steps = tuple((w, duration, duration) for w, duration in prior)+((omega, t0, t1),)
-        if inverse:
-            steps = tuple((tuple(-q for q in w), a, b) for w, a, b in reversed(steps))
         return _pose_steps(vector, steps, level, arena, Q(0))
     head = (tuple(vector), tuple(map(type, vector)), level)
     with _pose_lock:
@@ -390,7 +388,7 @@ def load_pose_memo(path, *, refresh=True):
 def _pose_steps(vector, steps, level, arena, error):
     for w, a, b in steps:
         # Prior segments are endpoint rotations; only the current segment's
-        # interval is time-dependent, even when applying the inverse product.
+        # interval is time-dependent.
         before = vector
         vector, delta = _rotated_normal(vector, w, a, b, level, arena)
         error += delta

@@ -347,13 +347,6 @@ class DifferentialInterval:
         """
         with budget.reserve(_restore_scratch(record), category='differential-interval-restore'):
             body = {k: v for k, v in record.items() if k != 'interval_id'}
-            segments = body.get('trajectory', {}).get('segments')
-            if (type(segments) is not list or not segments or W._hash(segments) != body.get('trajectory_id') or
-                    W._hash(segments[:-1]) != body.get('prior_trajectory_id') or
-                    body.get('endpoint_network_id') != endpoint_network.network_id or
-                    W._decode(body['end_time_s']) != Q(endpoint_network.time_s) or
-                    W._decode(body['radius_m']) != Q(endpoint_network.sphere.radius_m)):
-                raise V.VolumeError('stored differential endpoint or trajectory prefix differs')
             return _issue(cls, body, budget, endpoint_network)
 
 
