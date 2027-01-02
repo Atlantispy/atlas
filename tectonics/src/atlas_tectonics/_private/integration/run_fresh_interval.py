@@ -34,6 +34,7 @@ recorded with its first-raised exception.
 import argparse
 import json
 import os
+import tempfile
 import subprocess
 import sys
 import time
@@ -52,7 +53,7 @@ if __name__ == '__main__':
 
 
 from atlas_shared.execution import profiling
-from atlas_shared.execution.save_points import canonical, durable_move, relocate_profile, save_root as saved_root
+from atlas_shared.execution.save_points import canonical, durable_move, flush_file, relocate_profile, save_root as saved_root
 from atlas_shared.execution.world_spec import WorldSpecError, is_seeded, validate_world_spec
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
@@ -104,6 +105,9 @@ DIAGNOSTIC = 'DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION'
 # reverse); test_run_fresh_interval checks both against the reader's own definitions.
 ADOPTED_SCHEMA = 'atlas.fresh-interval-adopted.v1'
 ADOPTED_STATUS = 'ADOPTED_AFTER_INDEPENDENT_READER'
+COMMIT_READER_PASS = {'root': 'PASS_ROOT_COMMIT_RECORDS', 'interval': 'PASS_INTERVAL_COMMIT_RECORDS'}
+COMMIT_ADOPTED_STATUS = 'ADOPTED_AFTER_COMMIT_RECORDS'
+VERDICT_PASS_STATUSES = {m: frozenset((READER_PASS[m], COMMIT_READER_PASS[m])) for m in MODES}
 # Item 21. The review approval of a review-only interval moved here from reopen_fresh_restart,
 # which aliases it: adoption_inputs verifies it at adoption and sealed_lineage carries its SHA-256.
 REVIEW_APPROVAL_SCHEMA = 'atlas.fresh-interval-review-approval.v1'
@@ -183,10 +187,17 @@ def write_durable(path, value):
     interval refuses, so no later process can overwrite an earlier assertion.
     """
     raw = canonical(value)
-    with Path(path).open('xb') as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
+    path = Path(path)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f'.{path.name}.', delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(raw)
+            flush_file(stream)
+        durable_move(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return sha256(raw).hexdigest()
 
 

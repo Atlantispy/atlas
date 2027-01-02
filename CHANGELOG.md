@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev882 - 2027-01-02
+
+### Interval restart
+
+- The optional `commit_interval` setting keeps a guarded records reader and publishes its verdict and adoption after successful exit. It defaults to false. The journal retains four steps per interval and records synthetic finalisation and adoption separately. Full proofs still require an independent reader.
+- Durable interval records now use a flushed temporary file and a durable rename on both routes.
+
 ## 0.1.0.dev881 - 2027-01-02
 
 ### Optimisations

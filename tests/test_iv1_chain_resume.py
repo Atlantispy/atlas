@@ -2760,6 +2760,7 @@ class ChainRestartTests(unittest.TestCase):
         tree = ast.parse(src)
         adopt_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'adopt')
         adopt_node.decorator_list = []
+        promote = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_promote_and_adopt')
         s4_store = self.root / 'direct_s4_store'
         s4_store.mkdir()
         cat_file = s4_store / 'interval-catalog.json'
@@ -2775,8 +2776,9 @@ class ChainRestartTests(unittest.TestCase):
             'ADOPTED_STATUS': 'ADOPTED_AFTER_INDEPENDENT_READER',
             'require': lambda ok, msg: (_ for _ in ()).throw(ValueError(msg)) if not ok else None,
             'adopted_path': lambda s, i: s / f'adopted-interval-{i:04d}.json',
-            'adoption_inputs': lambda s, i, v, a: ({'runner_record_sha256': runner_sha}, {'workflow_id': 'w', 'head': {}}, {'entry': entry_val, 'expected_catalog_digest': '0' * 64}),
-            'publish_closed_graph': lambda *a: None,
+            '_UNSET': object(),
+            'adoption_inputs': lambda s, i, v, a: ({'runner_record_sha256': runner_sha, 'status': 'cold'}, {'workflow_id': 'w', 'head': {}}, {'entry': entry_val, 'expected_catalog_digest': '0' * 64}),
+            'publish_closed_graph': lambda *a, **kw: None,
             'emit': lambda *a: None,
             'MONITOR': type('M', (), {'machine_memory': staticmethod(lambda: 1 << 20)})(),
             'RUN': type('R', (), {'file_hash': staticmethod(_sha_file), 'ordinary': staticmethod(lambda p: p)})(),
@@ -2785,7 +2787,8 @@ class ChainRestartTests(unittest.TestCase):
                 'interval_number': staticmethod(lambda m, i: 1),
                 'CATALOG': 'interval-catalog.json',
                 'canonical': staticmethod(lambda v: json.dumps(v, sort_keys=True, separators=(',', ':')).encode('utf-8')),
-                'read_record': staticmethod(lambda p, schema=None: json.loads(p.read_bytes())),
+                'READER_PASS': {'interval': 'cold'},
+                '_hashed_record': staticmethod(lambda p, schema=None: (json.loads(p.read_bytes()), _sha_file(p))),
                 'write_durable': staticmethod(lambda p, v: '0' * 64),
             })(),
         }
@@ -2808,7 +2811,7 @@ class ChainRestartTests(unittest.TestCase):
             sys.modules['atlas_tectonics._private.codecs.interval_store_set'] = fake_is
             sys.modules['atlas_tectonics._private.codecs.content_cache'] = fake_cc
             sys.modules['atlas_tectonics._private.codecs.compact_contracts'] = fake_contracts
-            exec(compile(ast.Module(body=[adopt_node], type_ignores=[]), 'rfr_adopt', 'exec'), ns)
+            exec(compile(ast.Module(body=[adopt_node, promote], type_ignores=[]), 'rfr_adopt', 'exec'), ns)
             prof_obj = type('P', (), {'record': staticmethod(lambda: {'store_directory': str(s4_store)})})()
             for field, bad_v in (
                 ('verdict_sha256', '9' * 64),
@@ -3453,7 +3456,7 @@ class ChainRestartTests(unittest.TestCase):
 
         # complete_adopted_intervals scales cleanly through IV10
         synthetic_11 = [
-            {'step': s, 'exit': 0, 'status': iv1_chain.accepted(s), 'checkpoint': {'path': 'cp', 'sha256': '0' * 64}}
+            {'step': s, 'exit': 0, 'status': next(iter(iv1_chain.accepted_statuses(s))), 'checkpoint': {'path': 'cp', 'sha256': '0' * 64}}
             for s in steps10
         ]
         self.assertEqual(iv1_chain.complete_adopted_intervals(synthetic_11), 11)
@@ -5477,6 +5480,7 @@ class AdoptedScratchRetirement(unittest.TestCase):
         journal_dir = root / 'journal'
         journal_dir.mkdir(parents=True, exist_ok=True)
         c = object.__new__(iv1_chain.Chain)
+        c._issued_commit = None
         c.config = {
             'python': sys.executable,
             'environment': {},

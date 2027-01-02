@@ -356,8 +356,9 @@ prepared_interval_driver.py :422-436), so run B's stage rule refuses it; IV2+ on
 Line references cite pool r4 144c6386 (cand-r5, the final set) and the fresh driver 1245987e (cand-r1 to cand-r5).
 
 TC conditions (TC-DECISIONS-r1.md): no automatic retry and nothing deleted on a stop.
-The journal records each step (command, start/end UTC, exit,
-status, output shas, free RAM and cores at launch); install checks before (r13 K43: not after); pool checks
+The journal records each step's command, exit, status and output hashes. Launches add times and free RAM.
+Optional commit_interval combines guarded reading with post-exit publication. Its synthetic finalise and
+adopt steps retain distinct checkpoints. Install checks before (r13 K43: not after); pool checks
 only between steps; a bounded wait for each launch's start-gate RAM. Standard library only.
 """
 import argparse
@@ -413,6 +414,9 @@ SEALED = {'root': 'SEALED_ROOT_AWAITING_READER', 'interval': 'SEALED_INTERVAL_AW
 REOPENED = {'root': 'PASS_ROOT_REOPENED_PENDING_FINALISE', 'interval': 'PASS_INTERVAL_REOPENED_PENDING_FINALISE'}
 READER_PASS = {'root': 'PASS_ROOT_INDEPENDENT_REOPEN', 'interval': 'PASS_INTERVAL_INDEPENDENT_REOPEN'}
 ADOPTED = 'ADOPTED_AFTER_INDEPENDENT_READER'
+COMMIT_READER_PASS = {'root': 'PASS_ROOT_COMMIT_RECORDS', 'interval': 'PASS_INTERVAL_COMMIT_RECORDS'}
+COMMIT_ADOPTED = 'ADOPTED_AFTER_COMMIT_RECORDS'
+ADOPTED_STATUSES = frozenset((ADOPTED, COMMIT_ADOPTED))
 PHASES = ('producer', 'reader', 'finalise', 'adopt')
 STRICT = 'ATLAS_HEAT_WORKERS_STRICT'                     # pool strict(): unset or '' off, '1' on, anything else fails
 FALLBACK_STAGE = 'heat-worker-fallback'                  # the guard's phase when a pass falls back (driver _stages)
@@ -1257,15 +1261,18 @@ def issue_checks(config, *, expected_grid_sha, require_reviewed=True):
     return {'record_sha256': digest, 'record_status': record.get('status'), 'checked': checked, 'skipped': skipped}
 
 
-def accepted(name):
-    """The status a step's acceptance journals, from its name 'N-mode-kind'; None for any other name."""
+def accepted_statuses(name):
     parsed = _parse_step(name)
     if parsed is None:
-        return None
+        return frozenset()
     _, k, _, phase = parsed
     mode = 'root' if k == 0 else 'interval'
-    table = {'producer': SEALED, 'reader': REOPENED, 'finalise': READER_PASS, 'adopt': {mode: ADOPTED}}
-    return table[phase][mode]
+    if phase == 'producer':
+        return frozenset((SEALED[mode],))
+    if phase == 'adopt':
+        return ADOPTED_STATUSES
+    cold = REOPENED if phase == 'reader' else READER_PASS
+    return frozenset((cold[mode], COMMIT_READER_PASS[mode]))
 
 
 def live_processes():
@@ -1518,7 +1525,7 @@ def judge_capture(path, issue_part):
 
 def passed_in(entry):
     """Journaled as passed: exit 0 and its accepted status (r4 journals included; reuse also needs a checkpoint)."""
-    return type(entry) is dict and entry.get('exit') == 0 and entry.get('status') == accepted(entry.get('step'))
+    return type(entry) is dict and entry.get('exit') == 0 and entry.get('status') in accepted_statuses(entry.get('step'))
 
 
 def adoption_settled(before, now):
@@ -2196,6 +2203,8 @@ class Chain:
         self.run_log = None
         self.producer_profile_words = self.reader_profile_words = ()
         self.package_change = None                     # RP: set by resume_key when the rule applies
+        self._issued_commit = self._saved_commit = None
+        self._admitted_commit = {}
         self.earliest_affected_step = None
         self.checkpoint_cost = None
         self.mixed_restart = None
@@ -2243,6 +2252,7 @@ class Chain:
             self.reusable = {s['step']: s for s in steps}
             self.journal['resume'] = {'from': {'path': resume['path'], 'sha256': digest}, 'reused': [],
                                       'rerun_from': None, 'reason': None}
+            self._bind_commit_restore(imported)
             if release is not None:
                 self.journal['resume']['release'] = release
             if self.continuation is False:
@@ -2398,6 +2408,25 @@ class Chain:
             self.brand(change)
             self.admission_changes = admission_changes
 
+    def _bind_commit_restore(self, imported):
+        # Keep the authoritative source even if this attempt fails before mixed rebind.
+        resume = self.journal['resume']
+        pending = member(self.earlier, 'resume', 'pending_commit_restore')
+        if pending:
+            if not member(self.earlier, 'resume', 'mixed'):
+                raise ChainStop(f'Resume the interrupted mixed restart from {pending["path"]} on its original build')
+            reader = pending['reader']
+        else:
+            committed = member(self.earlier, 'resume', 'mixed', 'committed')
+            if not committed:
+                return
+            last = committed[-1]
+            reader = interval_steps(last['interval'])[1]
+            if last['action'] != 'restore' or last['step'] != reader or passed_in(self.reusable.get(reader)):
+                return
+        resume['pending_commit_restore'] = dict(resume['from'], reader=reader,
+                                                imported=imported is not None or bool(pending and pending['imported']))
+
     def reopen_mixed_restart(self):
         record = member(self.earlier, 'resume', 'mixed')
         if record is None or self.source_intervals is not None:
@@ -2409,7 +2438,10 @@ class Chain:
             and not any(step['step'] in record['groups'] for step in self.earlier['steps'])
         )
         all_parked = False
-        if self.package_change is not None:     # another update: once all is set aside, the home holds this journal's work only
+        if self.package_change is not None:     # another update
+            if 'pending_commit_restore' in self.journal['resume']:
+                raise ChainStop('Resume the interrupted mixed restart on its original build before another update')
+            # Once all is set aside, the home holds this journal's work only
             parked = {row['interval'] for row in record['committed'] if row['action'] == 'park'}
             all_parked = parked.issuperset(row['interval'] for row in record['intervals'])
             if all_parked and 'trailing' not in record and not legacy_unfinished:
@@ -3079,10 +3111,10 @@ class Chain:
                                      or self.continuation is True or late or pair_half)
         ended = (self.config['record_failed_steps'] and type(old) is dict and type(old.get('exit')) is int and   # place 3
                  (self.package_change is None or self.package_change['reader_files_only']) and   # r25 F-4: a fix reruns it
-                 type(old.get('end_utc')) is str and not self.released and not name.endswith('-adopt'))
-        affected_admission = name.rsplit('-', 1)[-1] in self.admission_changes
-        affected_step = (self.earliest_affected_step is not None
-                         and step_number(name) >= step_number(self.earliest_affected_step))
+                 type(old.get('end_utc')) is str and not self.released and not name.endswith('-adopt')
+                 and '--commit-interval' not in (old.get('argv') or ()))
+        unit = name.endswith('-reader') and '--commit-interval' in ((old or {}).get('argv') or ())
+        affected_admission, affected_step = self._affected(name, unit)
         affected = (affected_admission or affected_step) and (mixed is None or deferred)
         if deferred:
             reason = ('shared resource admission changed' if affected_admission else
@@ -3115,16 +3147,39 @@ class Chain:
                     return None
             self.stop_reuse(f'{name}: {why}')
             return None
+        if name.endswith('-producer') and self.package_change is not None and mixed is None:
+            self._reuse_commit_producer(step_interval(name))
+        imported = self.imported_save()
+        pending = mixed and self.journal['resume'].get('pending_commit_restore')
+        completing = pending and pending['reader'] == name
+        if completing and pending['imported'] and imported is None:
+            imported = self.home()
+        if deferred and unit and imported is not None and not completing:
+            resume = self.journal['resume']
+            resume['pending_commit_restore'] = dict(resume['from'], reader=name, imported=True)
+            completing = True
         if deferred:
             mixed.restore(name)
-        imported = self.imported_save()
-        if imported is not None:       # copied, moved, or data_only save: verify every recorded output once on take
-            for path, digest in recorded.items():
-                require(os.path.lexists(path),
-                        f'{name}: imported save output is missing: {path}')
-                real = ordinary_file(path, imported)
-                require(sha_file(real) == digest,
-                        f'{name}: imported save output differs from its journaled digest: {path}')
+        if imported is not None:
+            producer = name.endswith('-producer')
+            if producer:
+                self._admitted_commit.clear()
+            self._admit_imported_outputs(name, recorded, imported)
+            if producer or (unit and mixed is not None):
+                # A producer alone can enter issued-verdict recovery on a retry back home.
+                # Parked outputs become live together when their reader is restored.
+                k = step_interval(name)
+                _, reader, finalise, adopt = interval_steps(k)
+                saved = self.reusable.get(reader) if producer else old
+                if passed_in(saved) and 'commit_pins' in saved:
+                    pins = saved['commit_pins']
+                    for phase, stem, key in ((finalise, 'reader-verdict', 'verdict_sha256'),
+                                             (adopt, 'adopted', 'adopted_sha256')):
+                        if producer and mixed is not None and mixed.deferred(phase):
+                            continue
+                        outputs = {str(self.store/f'{stem}-interval-{k:04d}.json'): pins[key]}
+                        self._admit_imported_outputs(phase, outputs, imported)
+                        self._admitted_commit.update(outputs)
         from_sha = mixed.origin['sha256'] if deferred else self.journal['resume']['from']['sha256']
         entry = copy.deepcopy(old)
         entry.pop('accepted', None)                 # passed() sets it in this journal
@@ -3145,7 +3200,20 @@ class Chain:
         if pair_half:                                             # R-4: K-2 sets its reader's files aside
             self.journal['resume']['pair_producer_kept'] = name
         self.prior(old['exit'] == 0, name, f'{name} exited {old["exit"]}')
+        if completing:
+            del self.journal['resume']['pending_commit_restore']
         return entry
+
+    def _admit_imported_outputs(self, name, recorded, imported):
+        for path, digest in recorded.items():
+            if path in self._admitted_commit:
+                actual = self._admitted_commit[path]
+            else:
+                require(os.path.lexists(path),
+                        f'{name}: imported save output is missing: {path}')
+                actual = sha_file(ordinary_file(path, imported))
+            require(actual == digest,
+                    f'{name}: imported save output differs from its journaled digest: {path}')
 
     def shared_pycache_dir(self):
         """#147: one user-owned shared bytecode cache via numba_cache.default_cache_root('pycache')."""
@@ -3281,10 +3349,11 @@ class Chain:
             parsed = _parse_step(rerun_from)
             if parsed is not None:
                 _, k, _, phase = parsed
-                if (phase == 'finalise'
+                recovering = phase == 'reader' and same_build and rerun_from == self._issued_commit
+                if recovering or (phase == 'finalise'
                         and (same_build or self.package_change['reader_files_only'])):
                     s3_verdict = f'reader-verdict-interval-{k:04d}.json'
-                elif phase == 'adopt' and same_build:
+                if recovering or (phase == 'adopt' and same_build):
                     s4_hold = {'interval-catalog.json', 'interval-catalog.json.lock',
                                f'adopted-interval-{k:04d}.json'}
         rollback_outputs = set()
@@ -3390,6 +3459,7 @@ class Chain:
                     if unit in s3_s4_hold
                     or any(_norm_path(Path(root)/name) in reused for name in files)
                     or bare is not None and not (label == 'attempt' and unit in bare)}           # r19 K-2
+            found = {unit: files for unit, files in found.items() if unit not in hold}
             if label == 'store' and s4_hold is not None and '' in found:
                 kept_catalog_files = {name: size for name, size in found[''].items() if name in s4_hold}
                 other_files = {name: size for name, size in found[''].items() if name not in s4_hold}
@@ -3397,8 +3467,6 @@ class Chain:
                     hold = {**hold, '': kept_catalog_files}
                 found = {**{u: f for u, f in found.items() if u != ''},
                          **({'': other_files} if other_files else {})}
-            else:
-                found = {unit: files for unit, files in found.items() if unit not in hold}
             if hold:
                 keep[label] = hold
             if found:
@@ -3759,6 +3827,13 @@ class Chain:
         self.log_event(level, 'step_finished', stamp=entry['end_utc'], step=entry['step'],
                        detail={'step_exit': code, **streams})
 
+    def _begin_non_reused_step(self, name, added=()):
+        self.pause_point(name)
+        self.first_launch(name)
+        words = tuple(added() if callable(added) else added) + self.measurement_words(name)
+        self.brand_resume()
+        return words
+
     def run(self, name, argv, outputs, launch_peak=None, added=()):
         entry = self.reuse(name, argv, outputs)                  # K43: no profile hash or probe before each launch
         if entry is not None:                                    # R1: only the launch is skipped
@@ -3766,10 +3841,12 @@ class Chain:
             self.log_reused(entry)
             return entry
         require(self.whole is None, f'{name}: a pair is reused whole or launched whole: {self.whole} share one checkpoint')
-        self.pause_point(name)                                               # B-2: at a step boundary
-        self.first_launch(name)
-        added = tuple(added() if callable(added) else added) + self.measurement_words(name)
-        self.brand_resume()                                                  # B-1: before the first launch
+        if '--commit-interval' in argv and self._issued_commit != name and self.earlier is not None:
+            if self._saved_commit == name:
+                self._recover_commit(name, step_interval(name), stage_mode(name.split('-')[1]))
+            if self._issued_commit != name and not self._uses_commit_interval(name.split('-')[1]):
+                return None
+        added = self._begin_non_reused_step(name, added)
         if self.config['capture'] and name == '5-interval-producer':        # C-1: the record judged is this launch's
             require(not os.path.lexists(self.attempt/'run-interval'/CAPTURE_FAILURE),
                     'capture: a failure record exists before step 5')
@@ -3803,7 +3880,10 @@ class Chain:
         self.save()
         self.log_finished(entry, can_record=self.config['record_failed_steps'],
                           stdout=f'{name}.stdout.log', stderr=f'{name}.stderr.log')
-        self.prior(entry['exit'] == 0, name, f'{name} exited {entry["exit"]}')                   # place 1
+        if '--commit-interval' in argv:
+            require(entry['exit'] == 0, f'{name} exited {entry["exit"]}')
+        else:
+            self.prior(entry['exit'] == 0, name, f'{name} exited {entry["exit"]}')                   # place 1
         require(len(entry['outputs']) == len(outputs), f'{name} did not write every expected output')
         return entry
 
@@ -3821,6 +3901,8 @@ class Chain:
     def stage(self, mode, parent=None):
         n = stage_index(mode)
         pkg_mode = stage_mode(mode)
+        if self.config.get('commit_interval') and ('stop_after' in self.config or mode in self.overlap_stages):
+            self._uses_commit_interval(mode)
         receipt_path = self.attempt/folder('run', mode)/'run.json'
         store_names = [self.store/f'{kind}-interval-{n:04d}.json' for kind in ('runner-record', 'sealed-awaiting-reader')]
         _, peak = self.booking(mode)
@@ -3841,6 +3923,8 @@ class Chain:
         self.passed(entry)
         if self.config.get('stop_after') == name:                          # r20: the step limit
             raise StepLimit(name)
+        if self._interval_uses_commit_helper(n, mode):
+            return self.commit_interval_steps(mode, receipt, producer_sha)
         return self.reader_steps(mode, receipt, producer_sha)
 
     def record_check3(self, n, checked):
@@ -3914,6 +3998,121 @@ class Chain:
             entry['check3'] = checked
             self.record_check3(n, checked)
             self.save()
+        return receipt, producer_sha
+
+    def _uses_commit_interval(self, mode):
+        config = self.config
+        if not config.get('commit_interval'):
+            return False
+        for reason, excluded in (
+                ('stop_after', 'stop_after' in config), ('full_core', config.get('full_core')),
+                ('overlap', mode in self.overlap_stages), ('capture', config['capture']),
+                ('record_failed_steps', config['record_failed_steps']), ('continuation', self.continuation is not False),
+                ('open_proofs', config.get('open_proofs')), ('data_only', config.get('data_only')),
+                ('package_change', self.package_change is not None), ('reader profiling', self.reader_profile_words)):
+            if excluded:
+                self.journal['commit_interval'] = {'enabled': False, 'reason': reason}
+                return False
+        return True
+
+    def _affected(self, name, unit):
+        admission = (not self.admission_changes.isdisjoint(PHASES[1:]) if unit else
+                     name.rsplit('-', 1)[-1] in self.admission_changes)
+        step = (self.earliest_affected_step is not None and
+                step_number(name) + (2 if unit else 0) >= step_number(self.earliest_affected_step))
+        return admission, step
+
+    def _reuse_commit_producer(self, k):
+        # Refuse before even a producer-only checkpoint can turn an old verdict into
+        # same-build recovery on the next restart. Mixed rollback owns its parked files.
+        reader = interval_steps(k)[1]
+        old = self.reusable.get(reader)
+        if old is not None and '--commit-interval' not in (old.get('argv') or ()):
+            return
+        if any(self._affected(reader, True)):
+            require(not passed_in(old) and not os.path.lexists(self.store/f'reader-verdict-interval-{k:04d}.json'),
+                    'Settle the promotion on the original build first, then roll back from the interval producer')
+
+    def _interval_uses_commit_helper(self, k, mode):
+        eligible = self._uses_commit_interval(mode)
+        if self.earlier is None:
+            return eligible
+        reader = interval_steps(k)[1]
+        mixed = self.mixed_restart
+        deferred = mixed is not None and mixed.deferred(reader)
+        saved = mixed.original if deferred else self.reusable
+        old = saved.get(reader)
+        unit = '--commit-interval' in ((old or {}).get('argv') or ())
+        same = self.package_change is None or (mixed is not None and mixed.resuming)
+        affected = (mixed is None or deferred) and any(self._affected(reader, unit))
+        if passed_in(old):
+            checked = type(old.get('checkpoint')) is dict or old.get('accepted') is True
+            if not affected and (checked or self.continuation is True or
+                                 (self.released and old is self.earlier['steps'][-1])):
+                require(not unit or not self.config.get('full_core'), 'full-core requires an independent reader')
+                if unit and same and not deferred:
+                    self._saved_commit = reader
+                return unit
+        if same and not (affected or (not unit and (mixed is None or deferred) and any(self._affected(reader, True)))):
+            if self._recover_commit(reader, k, stage_mode(mode)):
+                return True
+        return eligible
+
+    def _recover_commit(self, reader, k, mode):
+        path = self.store/f'reader-verdict-interval-{k:04d}.json'
+        if os.path.lexists(path) and load_json(path).get('status') == COMMIT_READER_PASS[mode]:
+            require(not self.config.get('full_core'), 'full-core requires an independent reader')
+            self._issued_commit = reader
+            return True
+        return False
+
+    def commit_interval_steps(self, mode, receipt, producer_sha):
+        n = stage_index(mode)
+        _, reader, finalise, adopt = interval_steps(n)
+        args, peak = self.booking('reader-'+mode)
+        argv = self.command('reader', mode)+['--producer-receipt-sha256', producer_sha, '--commit-interval']+args
+        verdict_path = self.store/f'reader-verdict-interval-{n:04d}.json'
+        adopted_path = self.store/f'adopted-interval-{n:04d}.json'
+        status = COMMIT_READER_PASS[stage_mode(mode)]
+        entry = self.run(reader, argv, [], peak)
+        if entry is None:  # a reuse miss cannot authorise a fresh helper under an exclusion
+            return self.reader_steps(mode, receipt, producer_sha)
+        if 'reused_from' not in entry:
+            directory = self.attempt/folder('reader', mode)
+            files = (directory/name for name in ('reopen.json', 'reopen.guard.json', 'reopen.guard-control.json'))
+            entry['outputs'] = {str(p): sha_file(p) for p in files if p.is_file()}
+            verdict, verdict_pin = read_json(verdict_path)
+            adopted, adopted_pin = read_json(adopted_path)
+            require(verdict['status'] == status and adopted['status'] == COMMIT_ADOPTED,
+                    f'{mode} interval publication did not pass')
+            entry['commit_pins'] = {'verdict_sha256': verdict_pin, 'adopted_sha256': adopted_pin}
+            entry['width_gate_passed'] = member(verdict, 'width_gate', 'passed')
+            entry['status'] = status
+            self.save()
+        self.passed(entry)
+        pins = entry['commit_pins']
+        width = entry['width_gate_passed']
+        for name, path, pin in ((finalise, verdict_path, pins['verdict_sha256']),
+                                (adopt, adopted_path, pins['adopted_sha256'])):
+            entry = self.reuse(name, argv, [path])
+            if entry is not None:
+                self.journal['steps'].append(entry)
+                self.log_reused(entry)
+            else:
+                self._begin_non_reused_step(name)
+                entry = {'step': name, 'argv': argv, 'execution': 'commit-interval', 'exit': 0,
+                         'outputs': {str(path): pin}}
+                if self.move is not None:
+                    entry['written_at'] = self.move[2]
+                self.journal['steps'].append(entry)
+                if name == finalise:
+                    entry.update(status=status, width_gate_passed=width)
+                else:
+                    receipt = receipt or load_json(self.attempt/folder('run', mode)/'run.json')
+                    self.retire_adopted_interval_scratch(mode, receipt, entry)
+                    entry['status'] = COMMIT_ADOPTED
+                    self.save()
+            self.passed(entry)
         return receipt, producer_sha
 
     def reader_steps(self, mode, receipt, producer_sha, entry=None, pair=None):
@@ -4634,9 +4833,10 @@ def load_config(path, pin):
     """Closed configuration: every member and nested member named, typed and pinned before any step runs."""
     config, digest = read_json(path, pin)
     shape(config, FIELDS | ({'overlap', 'keep_query_leftovers', 'stop_after', 'intervals', 'open_proofs',
-                             'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root', 'cores_sample_seconds',
+                             'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root', 'cores_sample_seconds', 'commit_interval',
                             'pth_substitution', 'diagnostic_captures', 'full_core', 'data_only'} & set(config)),
           'the configuration')                                       # o4, MSS, r20, r21: optional
+    require(type(config.get('commit_interval', False)) is bool, 'commit_interval must be boolean')
     require(config['schema'] == CONFIG_SCHEMA, f'configuration schema is not {CONFIG_SCHEMA}')
     require(type(config.get('save_root', '')) is str and ('save_root' not in config or Path(config['save_root']).is_absolute()),
             'save_root must be an absolute path')
@@ -4923,7 +5123,7 @@ def _retired_queries_after(doc, after_step_num=0):
     out = set()
     for step in doc['steps']:
         if (step['step'].endswith('-adopt') and step_number(step['step']) > after_step_num
-                and step.get('status') == ADOPTED):
+                and (step.get('status') in ADOPTED_STATUSES or step.get('execution') == 'commit-interval')):
             out.update(step.get('retired_queries', ()))
     resume = doc.get('resume') or {}
     rerun = resume.get('rerun_from')
@@ -5279,18 +5479,30 @@ class MixedRestart:
 
     def restore(self, name):
         c = self.chain
-        if self.resuming:
-            if self._recovered_commits is None:
-                self._recovered_commits = {
-                    row['step']: row['checkpoint']
-                    for row in c.journal['resume']['mixed']['committed']
-                    if row.get('step') is not None
-                }
-            if name in self._recovered_commits:
-                c.checkpoint = self._recovered_commits[name]
-                return
         n = step_interval(name)
         disposition = self._dispositions[n]
+        _, reader, finalise, adopt = interval_steps(n)
+        if self._recovered_commits is None:
+            self._recovered_commits = {}
+            if self.resuming:
+                for row in c.journal['resume']['mixed']['committed']:
+                    step = row.get('step')
+                    if step is None:
+                        continue
+                    if row['action'] == 'restore' and step.endswith('-reader'):
+                        for phase in interval_steps(row['interval'])[1:]:
+                            self._recovered_commits[phase] = row['checkpoint']
+                    else:
+                        self._recovered_commits[step] = row['checkpoint']
+        if name in self._recovered_commits:
+            c.checkpoint = self._recovered_commits[name]
+            return
+        if name == reader and 'commit_pins' in self.original[reader]:
+            # Restore the whole publication before the reader becomes reusable.
+            moves = [*self.groups[reader], *self.groups[finalise]]
+            self.transition('restore', disposition=disposition, moves=moves, step=reader)
+            self._recovered_commits.update(dict.fromkeys((reader, finalise, adopt), c.checkpoint))
+            return
         moves = list(self.groups[name])
         phase = name.rsplit('-', 1)[-1]
         if phase == 'adopt':

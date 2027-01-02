@@ -25,8 +25,8 @@ pinned sources and limits (the by-need start gate, 12 GiB RSS / 1 GiB free guard
 ``--finalise`` (store-free, after the guardian exited cleanly) validates the
 reader receipt and writes the reader verdict, which binds the pending view
 digest. ``--adopt`` then promotes the sealed file with adopt_and_promote, using
-only the runner record, the sealed record and that verdict. Nothing else here
-promotes, and no width-gate result blocks the adoption of a correct interval:
+only the runner record, the sealed record and that verdict. ``--commit-interval``
+combines the stages after guarded success. Width never blocks correct adoption:
 the gate decides whether the NEXT interval may run (reviewer and owner).
 """
 import argparse
@@ -189,6 +189,7 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         review=review, interval=interval,
         recorded=recorded,
         _runner_sha256=runner_pin)
+    expected['closed_graph_capture'] = receipt.get('closed_graph_capture')
     expected['run_settings'] = receipt.get('run_settings')      # for finalise's report; absent in older receipts
     return expected
 
@@ -512,12 +513,20 @@ def command(profile, python, *, mode, producer_receipt_sha256, review=False, sta
         _fallback_binding(row, mode, interval, fallback_claim_sha256)
     output = reader_output(row, mode, interval, fallback=fallback)
     RUN.ordinary(output.parent, directory=True)
-    own = Path(__file__).resolve()
     guard = sources.path(row['modules']['private_heat_continuation_guard_r3'])
     python = str(RUN.ordinary(python))
     options = bytecode_options(protect_sources=True)
     return [python, *options, str(guard), '--launch', '--output', str(output/'reopen.json'), '--diagnostic-reader-integrity', '--',
-            python, *options, '-s', '-P', str(own), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
+            *_workload_argv(profile, python, options, mode=mode, producer_receipt_sha256=producer_receipt_sha256,
+                            review=review, start_gate=start_gate, interval=interval, overlap_spec=overlap_spec,
+                            fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, reuse_previous=reuse_previous,
+                            record_failed_prior=record_failed_prior, run_profile=run_profile, full_core=full_core)]
+
+
+def _workload_argv(profile, python, options, *, mode, producer_receipt_sha256, start_gate, interval=None, review=False,
+                   overlap_spec=None, fallback=False, fallback_claim_sha256=None, reuse_previous=None,
+                   record_failed_prior=False, run_profile=frozenset(), full_core=False):
+    return [python, *options, '-s', '-P', str(Path(__file__).resolve()), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
             *profile.save_root_words(), '--mode', mode,
             *(['--producer-receipt-sha256', producer_receipt_sha256] if overlap_spec is None else
               ['--overlap-spec', OR.encode_spec(overlap_spec)]), *(['--review'] if review else []),
@@ -675,6 +684,19 @@ def _recording(sources, asked):
     return []
 
 
+def _reader_verdict(producer, reopen, reopen_receipt_sha256, status, core, review=False):
+    gate = reopen.get('width_gate')
+    return {'schema': F.VERDICT_SCHEMA, 'status': status, 'interval': producer['interval'],
+               'entry': producer['entry'], 'runner_record_sha256': producer['runner_sha256'],
+               'view_digest': reopen['view_digest'], 'accepted_catalog_digest': reopen['accepted_catalog_digest'],
+               'producer_receipt_sha256': producer['receipt_sha256'], 'reopen_receipt_sha256': reopen_receipt_sha256,
+               'reader_pid': reopen['pid'], 'widths': reopen['widths'], 'reader_core': core,
+               'retained_balance': reopen['retained_balance'],
+               **({} if gate is None else {'width_gate': gate}),
+               **({'review_only': True, 'preseal_refused': producer['runner']['preseal_refused'],
+                   'record_identities': reopen['record_identities']} if review else {})}
+
+
 @_protected_reader
 def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, guard_receipt_sha256,
              guard_control_sha256, review=False, interval=None,
@@ -733,15 +755,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
                         'published overlap requires the explicit complete gate pin and receipt binding')
                 OR.validate_finalise(reopen, memory_validator=SG.admit)
         gate = reopen.get('width_gate')
-        verdict = {'schema': F.VERDICT_SCHEMA, 'status': F.READER_PASS[mode], 'interval': producer['interval'],
-                   'entry': producer['entry'], 'runner_record_sha256': producer['runner_sha256'],
-                   'view_digest': reopen['view_digest'], 'accepted_catalog_digest': reopen['accepted_catalog_digest'],
-                   'producer_receipt_sha256': producer_receipt_sha256, 'reopen_receipt_sha256': reopen_receipt_sha256,
-                   'reader_pid': reopen['pid'], 'widths': reopen['widths'], 'reader_core': core,
-                   'retained_balance': reopen['retained_balance'],
-                   **({} if gate is None else {'width_gate': gate}),
-                   **({'review_only': True, 'preseal_refused': producer['runner']['preseal_refused'],
-                       'record_identities': reopen['record_identities']} if review else {})}
+        verdict = _reader_verdict(producer, reopen, reopen_receipt_sha256, F.READER_PASS[mode], core, review)
         verdict_file = F.verdict_path(Path(row['store_directory']), producer['interval'])
         verdict_raw = F.canonical(verdict)
         if os.path.lexists(verdict_file) and RUN.ordinary(verdict_file).read_bytes() == verdict_raw:   # S-3: stopped
@@ -789,9 +803,14 @@ def adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256=N
     runner = F.read_record(F.runner_record_path(store_directory, interval), schema=F.RUNNER_RECORD_SCHEMA,
                            expected_sha256=runner_pin)
     sealed = F.read_record(F.sealed_record_path(store_directory, interval), schema=F.SEALED_SCHEMA)
+    return _validate_adoption(store_directory, interval, verdict_sha256, approval_sha256, verdict, runner, sealed)
+
+
+def _validate_adoption(store_directory, interval, verdict_sha256, approval_sha256, verdict, runner, sealed):
+    runner_pin = verdict['runner_record_sha256']
     entry = sealed.get('entry')
     mode = 'root' if interval == 0 else 'interval'
-    require(verdict.get('status') == F.READER_PASS[mode] and verdict.get('interval') == interval and
+    require(verdict.get('status') in F.VERDICT_PASS_STATUSES[mode] and verdict.get('interval') == interval and
             sealed.get('runner_record_sha256') == runner_pin and verdict.get('entry') == entry and
             'expected_catalog_digest' in sealed and 'accepted_catalog_digest' in verdict and
             sealed['expected_catalog_digest'] == verdict['accepted_catalog_digest'],
@@ -929,7 +948,10 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
     return pins[adoption.name]
 
 
-def publish_closed_graph(row, mode, interval, verdict):
+_UNSET = object()
+
+
+def publish_closed_graph(row, mode, interval, verdict, *, capture_note=_UNSET):
     """After adoption: give the adopted attempt's staged closed-graph frame its final name.
 
     The producer's own durable record is the request: nothing in the adopting process selects it, so an adoption
@@ -945,9 +967,11 @@ def publish_closed_graph(row, mode, interval, verdict):
     output = F.mode_output(row, mode, interval)
     if not any(output.glob('closed-graph-*.staged-*')):
         return None
-    receipt, digest = OR.read_json(RUN.ordinary(output/'run.json'), limit=RO.MAX_RECEIPT)
-    require(digest == verdict.get('producer_receipt_sha256'), 'producer receipt differs from the adopted verdict')
-    note = receipt.get('closed_graph_capture') if type(receipt) is dict else None
+    note = capture_note
+    if note is _UNSET:
+        receipt, digest = OR.read_json(RUN.ordinary(output/'run.json'), limit=RO.MAX_RECEIPT)
+        require(digest == verdict.get('producer_receipt_sha256'), 'producer receipt differs from the adopted verdict')
+        note = receipt.get('closed_graph_capture') if type(receipt) is dict else None
     if type(note) is not dict or note.get('written') is not True:
         return None
     staged, final = note.get('file'), note.get('publishes_as')
@@ -964,17 +988,26 @@ def publish_closed_graph(row, mode, interval, verdict):
 def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None):
     """Promote the sealed interval after its reader PASS, from the durable records only."""
     F.FreshSources(profile)        # puts the profile's roots on sys.path
+    return _promote_and_adopt(profile, mode=mode, verdict_sha256=verdict_sha256,
+                              approval_sha256=approval_sha256, interval=interval)
+
+
+def _promote_and_adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None,
+                       preloaded=None, closed_graph_capture=_UNSET, memory_limits=None):
     row = profile.record()
     store_directory, interval = Path(row['store_directory']), F.interval_number(mode, interval)
     path = adopted_path(store_directory, interval)
     done = path.exists()                  # S-4: the record written, the driver not told
-    verdict, runner, sealed = adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256)
+    verdict, runner, sealed = (adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256)
+                               if preloaded is None else preloaded)
+    status = ADOPTED_STATUS if verdict['status'] == F.READER_PASS[mode] else F.COMMIT_ADOPTED_STATUS
     entry = sealed['entry']
     from atlas_tectonics._private.codecs import interval_store_set as IS
     from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
     from atlas_tectonics._private.codecs.content_cache import create_retained_scope
-    budget = WorkBudget(MONITOR.machine_memory())
+    budget = (WorkBudget(MONITOR.machine_memory()) if memory_limits is None else
+              WorkBudget(memory_limits['logical_budget_bytes'], rss_cap_bytes=memory_limits['rss_bytes']))
     scope = create_retained_scope(budget, process_epoch='fresh-adopt-'+str(os.getpid()))
     catalog = store_directory/F.CATALOG
     try:
@@ -1000,25 +1033,73 @@ def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None)
             if active_error is None:
                 raise
             active_error.add_note('Adoption scope finalisation also failed: '+repr(release_error))
-    value = {'schema': ADOPTED_SCHEMA, 'status': ADOPTED_STATUS, 'interval': interval, 'entry': entry,
-             'catalog_digest': catalog_digest, 'catalog_sha256': RUN.file_hash(catalog),
+    value = {'schema': ADOPTED_SCHEMA, 'status': status, 'interval': interval, 'entry': entry,
+             'catalog_digest': catalog_digest, 'catalog_sha256': catalog_digest,
              'verdict_sha256': verdict_sha256, 'runner_record_sha256': verdict['runner_record_sha256'],
              'adopter_pid': os.getpid(), **({'review_approval_sha256': approval_sha256} if approval_sha256 else {})}
     if done:                              # S-4: equal but for adopter_pid; the same line again
-        earlier = F.read_record(path, schema=ADOPTED_SCHEMA)
+        earlier, pin = F._hashed_record(path, schema=ADOPTED_SCHEMA)
         require(earlier.keys() == value.keys() and all(earlier[k] == value[k] for k in value if k != 'adopter_pid'),
                 'S-4: the adoption record on disk is not this adoption: '+str(path))
-        pin = RUN.file_hash(path)
     else:
         pin = F.write_durable(path, value)
     try:                                  # the adoption above stands whatever happens to the diagnostic frame
-        graph = publish_closed_graph(row, mode, interval, verdict)
+        graph = publish_closed_graph(row, mode, interval, verdict, capture_note=closed_graph_capture)
         if graph is not None:
             emit('INFO', f'closed-graph capture: {graph}')
     except Exception as error:
         emit('WARNING', 'closed-graph capture not published: '+repr(error)[:300])
-    print(json.dumps({'status': ADOPTED_STATUS, 'adopted': str(path), 'sha256': pin}), flush=True)
+    print(json.dumps({'status': status, 'adopted': str(path), 'sha256': pin}), flush=True)
     return 0
+
+
+def _commit_interval(profile, *, mode, interval, producer_receipt_sha256, gate):
+    """A guard failure ends this invocation before any store publication."""
+    sources = F.FreshSources(profile)
+    row = profile.record()
+    producer = _producer_inputs_retry(profile, sources=sources, mode=mode, receipt_sha256=producer_receipt_sha256,
+                                      consumer_pid=os.getpid(), interval=interval)
+    number = producer['interval']
+    path = F.verdict_path(Path(row['store_directory']), number)
+    if os.path.lexists(path):
+        verdict, pin = F._hashed_record(path, schema=F.VERDICT_SCHEMA)
+        require(type(verdict) is dict and verdict.get('schema') == F.VERDICT_SCHEMA
+                and verdict.get('producer_receipt_sha256') == producer_receipt_sha256
+                and verdict.get('runner_record_sha256') == producer['runner_sha256'],
+                'issued reader verdict differs from this producer')
+        _validate_adoption(path.parent, number, pin, None, verdict, producer['runner'], producer['sealed'])
+        limits = SG.run_limits(gate)
+        require(MONITOR.free_memory() >= limits['free_floor_bytes'], 'adoption free memory floor')
+    else:
+        G = sources.module('private_heat_continuation_guard_r3')
+        argv = _workload_argv(profile, sys.executable, bytecode_options(protect_sources=True), mode=mode, interval=interval,
+                              producer_receipt_sha256=producer_receipt_sha256, start_gate=gate)
+        output = reader_output(row, mode, interval)
+        RUN.ordinary(output.parent, directory=True)
+        limits = SG.guard_limits(SG.admit(gate, MONITOR.free_memory()))
+        output.mkdir(exist_ok=False)
+        environment = RUN.launch_environment()
+        for key in os.environ.keys() - environment.keys():
+            del os.environ[key]
+        os.environ.update(environment)
+        destination = G._guarded_destination(row, output/'reopen.json', argv)
+        rc = G.supervise(destination, argv, cwd=output, diagnostic_reader_integrity=True)
+        if rc:
+            return rc
+        reopen, digest = OR.read_json(output/'reopen.json', limit=RO.MAX_RECEIPT)
+        guard, _ = OR.read_json(output/'reopen.guard.json')
+        control, _ = OR.read_json(output/'reopen.guard-control.json')
+        validate_reopen_receipt(reopen, guard_receipt=guard, guard_control=control, producer=producer, mode=mode)
+        differing = RUN.settings_differences(producer['run_settings'], reopen.get('run_settings'))
+        if differing:
+            emit('WARNING', f'run settings differ: {differing}')
+        verdict = _reader_verdict(producer, reopen, digest, F.COMMIT_READER_PASS[mode], 'commit-records')
+        require(MONITOR.free_memory() >= limits['free_floor_bytes'], 'reader free memory floor')
+        require(not (output/'reopen.cancel').exists(), 'reader was cancelled')
+        pin = F.write_durable(path, verdict)
+    return _promote_and_adopt(profile, mode=mode, interval=interval, verdict_sha256=pin,
+                              preloaded=(verdict, producer['runner'], producer['sealed']),
+                              closed_graph_capture=producer['closed_graph_capture'], memory_limits=limits)
 
 
 def main(argv=None):
@@ -1049,7 +1130,7 @@ def main(argv=None):
     parser.add_argument('--record-failed-prior', action='store_true',
                         help='diagnostic trees only: record, not refuse, how an earlier step ended (decision 285)')
     action = parser.add_mutually_exclusive_group()
-    for name in ('--launch', '--workload', '--finalise', '--adopt'):
+    for name in ('--launch', '--workload', '--finalise', '--adopt', '--commit-interval'):
         action.add_argument(name, action='store_true')
     parser.add_argument(SG.ARGUMENT, dest='start_gate', help='the launcher\'s start gate decision (--workload)')
     SG.add_arguments(parser)
@@ -1065,12 +1146,19 @@ def main(argv=None):
     # Decided before anything is read or made; a launch always needs one, a printed command only if asked.
     gate = (SG.decide(SG.stage_key(args.mode, F.interval_number(args.mode, args.interval)),
                       booking=(args.booking_bytes, args.booking_basis) if gate_args else None)
-            if args.launch or gate_args else None)
+            if args.launch or args.commit_interval or gate_args else None)
     profile = F.FreshProfile.read(args.profile, args.profile_sha256, args.save_root)
     run_profile = profiling.profile_selection(args.run_profile)
     if args.launch:
         profiling.profile_tool(run_profile, args.profile_tool)
+    if args.commit_interval:
+        require(is_sha256(args.producer_receipt_sha256) and not (
+            args.full_core or args.review or args.overlap_spec is not None or args.reader_fallback or reusing
+            or args.record_failed_prior), '--commit-interval requires a producer pin and an ordinary records reader')
     with _reader_admission(profile, reuse_previous) as previous:
+        if args.commit_interval:
+            return _commit_interval(profile, mode=args.mode, interval=args.interval,
+                                    producer_receipt_sha256=args.producer_receipt_sha256, gate=gate)
         if args.adopt:
             return adopt(profile, mode=args.mode, verdict_sha256=args.verdict_sha256,
                          approval_sha256=args.review_approval_sha256, interval=args.interval)
