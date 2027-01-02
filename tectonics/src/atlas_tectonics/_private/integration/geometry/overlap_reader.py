@@ -1,11 +1,9 @@
-"""Store-free reader seam for Plan11; integrated callers retain all native checks.
+"""Store-free reader seam for Plan11.
 
-Before the gate the admission uses one producer value, its closed measurement store's
-published record, at the point of use; the caller tests it against the authenticated
-receipt after the gate. Producer preflight
-is deliberately a deferred callable. Neither this module nor the gate module
-opens the catalog, pending view or sealed member. The actual reader continues
-through its unchanged independent comparisons after this context yields.
+Before the gate the admission prepares plans only and uses nothing from the producer.
+Producer preflight is deliberately a deferred callable. Neither this module nor the
+gate module opens the catalog, pending view or sealed member. The reader loads the
+sealed file after this context yields.
 """
 from contextlib import contextmanager
 from hashlib import sha256
@@ -142,7 +140,6 @@ def admitted_before_gate(*, admission, spec, record, save, guard,
                             check=lambda: guard.check(force=True))
         record['gate_wait_seconds'] = clock()-wait_started
         binding = {'gate': value, 'gate_sha256': G.gate_sha256(value)}
-        # The caller tests the earlier measurement-store publication against this receipt.
         guard.phase('authenticate-producer-after-gate')
         producer = producer_inputs(value['producer_receipt_sha256'])
         guard.check(force=True)

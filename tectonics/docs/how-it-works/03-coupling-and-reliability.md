@@ -693,30 +693,17 @@ because a run adds about 100 characters below home. The separate job tools keep 
 own 260-character limit even with Windows' long-path setting on, so their users still
 need shorter folders.
 
-The interval-1 producer can likewise be seeded with run A's initial
-measurements. In a diagnostic tree a seed that fails (another store pin, an
-unreadable receipt, a failed copy) is also a miss: any measurement store and
-its journal files already at the copy target are first renamed together under
-a dated `.aside-` name (never deleted; if one rename fails, all are put back
-and the run refuses), the partial copy is removed, and run B starts unseeded
-and measures everything. `MISS_UNSEEDED` records the requested receipt pin and
-root verdict and adoption digests, or `anchor_missing` if capture fails.
-For a requested seed, the chain accepts this miss only on a diagnostic
-interval 1 with the expected seal, no errors and zero final reservations.
-A disagreement between reuse counts and bytes still stops the chain.
+Interval 1 loads its start from the saved root, so it has no measurements
+to copy. Only an interrupted root reuses measurements. A later interval
+reads its parent's producer receipt for its outcome and memory peaks.
+The parent must have released all reservations. Unless adopted by review,
+it must have sealed successfully with no errors. The parent may have run
+with an earlier profile.
 
-Interval 2 binds the pinned producer receipt to interval 1's runner and seal.
-It requires `production_acceptance` to be false. A diagnostic tree can use
-an earlier profile. The gate checks final reservations and, unless interval 1
-was adopted by review, status and errors. Diagnostic runs configured to
-record prior failures can record these failures and continue. The gate
-does not inspect `reused_initial_cache` or reject `anchor_missing`.
-
-Cancellation or a guard abort still stops the run. Outside a diagnostic
-tree any seed failure stops the run before admission. The
-[seed-miss tests](../../tests/integration/test_seed_miss_r1.py) cover moving
-files aside, recording the miss, refusals and the gate. No interval run
-has exercised a seed miss.
+The producer no longer accepts `--record-failed-prior`. Readers and
+finalisers keep that option for their own inputs. They no longer refuse
+an older interval 2 because its producer used the manual override for
+interval 1. The chain driver never requested that override on producers.
 
 The runtime cleanup after dev44 moves repeated work within those existing
 checks. Moving-face geometry reuses data already decoded or assembled

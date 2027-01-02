@@ -383,14 +383,7 @@ class CurrentGeometry:
     def restore(cls, record, *, budget):
         """Restore immutable CAS geometry, not arbitrary new physical authoring."""
         with budget.reserve(_restore_scratch(record), category='differential-current-restore'):
-            body = {k: v for k, v in record.items() if k != 'geometry_id'}
-            if (body.get('schema') != 'atlas.differential-current-geometry.v1' or
-                    _record_hash(body) != record.get('geometry_id') or
-                    body.get('start_time_s') != body.get('time_s') or body.get('end_time_s') != body.get('time_s') or
-                    W._decode(body['duration_s']) != 0 or
-                    any(any(_load_vec(r['angular_velocity_rad_s'])) for r in body['rays'].values())):
-                raise V.VolumeError('retained current geometry identity or instantaneous semantics differ')
-            return _issue(cls, body, budget)
+            return _issue(cls, {k: v for k, v in record.items() if k != 'geometry_id'}, budget)
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)

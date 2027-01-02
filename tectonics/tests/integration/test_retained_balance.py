@@ -171,24 +171,17 @@ class RetainedBalanceTests(unittest.TestCase):
         store.store_set.pending_entry = NS(interval=1)
         self.assertEqual(report.pending_balance(store, {'parent_balance': saved}), saved)
 
-    def test_saved_parent_totals_need_the_producer_or_adoption_pin(self):
+    def test_saved_parent_totals_come_from_the_verdict(self):
         F = reader.F
         with tempfile.TemporaryDirectory() as tmp:
             verdict = dict(schema=F.VERDICT_SCHEMA, widths={}, retained_balance={'accounted': _values(1)})
-            pin = sha256(F.canonical(verdict)).hexdigest()
-            receipt = dict(reused_initial_cache=dict(verdict_sha256=pin))
             path = F.verdict_path(tmp, 0)
             path.write_bytes(F.canonical(verdict))
-            self.assertEqual(reader._parent_evidence(tmp, receipt, None)[1], verdict['retained_balance'])
-            self.assertIsNone(reader._parent_evidence(tmp, {}, None)[1])
-            verdict['retained_balance']['accounted'] = _values(2)
-            path.write_bytes(F.canonical(verdict))
-            with self.assertRaisesRegex(F.FreshRefused, 'recorded SHA-256'):
-                reader._parent_evidence(tmp, receipt, None)
-            gate = dict(parent_verdict=verdict, parent_adopted=dict(verdict_sha256=pin),
-                        lineage=dict(records=[dict(verdict_sha256=sha256(F.canonical(verdict)).hexdigest())]))
-            with self.assertRaisesRegex(reader.ReaderRefused, 'differs from its adoption'):
-                reader._parent_evidence(tmp, {}, gate)
+            self.assertEqual(reader._parent_evidence(tmp, 1)[1], verdict['retained_balance'])
+            path.write_bytes(F.canonical(dict(schema=F.VERDICT_SCHEMA, widths={})))
+            self.assertIsNone(reader._parent_evidence(tmp, 1)[1])
+            F.verdict_path(tmp, 1).write_bytes(F.canonical(verdict))
+            self.assertEqual(reader._parent_evidence(tmp, 2)[1], verdict['retained_balance'])
 
     def test_adopted_root_and_compact_successor(self):
         # Mass (10,10) both times. Physical heat 20 -> 22, projection +1.

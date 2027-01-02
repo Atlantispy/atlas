@@ -299,11 +299,7 @@ def main():
     p.add_argument('--launch', action='store_true')
     p.add_argument('--booking-bytes', type=int)
     p.add_argument('--booking-basis')
-    p.add_argument('--seed-receipt-sha256')
-    p.add_argument('--seed-store-sha256')
     p.add_argument('--parent-adopted-sha256')
-    p.add_argument('--reuse-previous-run')
-    p.add_argument('--reuse-previous-run-sha256')
     p.add_argument('--resume-measurements')
     p.add_argument('--prior-execution-identity', action='append', default=[])
     p.add_argument('--prior-legacy-family', action='append', default=[])
@@ -421,6 +417,7 @@ def main():
     }}
 
     if args.mode == 'root':
+        receipt['published_root'] = {{'execution_provenance': {{'execution_identity': exec_id}}}}
         db_path = run_dir / 'initial-measurements.sqlite'
         hits = misses = 0
         if args.resume_measurements:
@@ -448,17 +445,8 @@ def main():
             conn.commit()
             conn.close()
             misses = 1
-        db_sha = _sha_bytes(db_path.read_bytes())
         receipt['initial_measurement_store'] = {{
             'filename': 'initial-measurements.sqlite',
-            'bytes': db_path.stat().st_size,
-            'sha256': db_sha,
-            'composition': {{
-                'profile_sha256': args.profile_sha256,
-                'execution_identity': exec_id,
-                'advance_driver_sha256': '0' * 64,
-                'interpreter_seed': {{'seed': 0}},
-            }},
             'hits': hits,
             'misses': misses,
         }}
@@ -524,7 +512,6 @@ def main():
         receipt.update({{
             'heat_workers_strict': True,
             'observed_stages': ['heat-worker-fallback'],
-            'reused_initial_cache': {{'status': 'FULL_REUSE', 'counts_agree_with_bytes': True}},
             'guard_limits': {{'rss_bytes': 1 << 30}},
             'supervisor': {{
                 'receipt': str(guard_path), 'pid': os.getpid(),
@@ -1261,7 +1248,7 @@ class ChainRestartTests(unittest.TestCase):
                 cfg['diagnostic_captures'] = enabled
             config, digest = load()
             chain = iv1_chain.Chain(config, digest, str(self.root / 'switches.json'))
-            self.assertNotIn('--diagnostic-captures', chain.producer_argv('root', None))
+            self.assertNotIn('--diagnostic-captures', chain.producer_argv('root'))
             self.assertNotIn('--diagnostic-captures', chain.command('reader', 'root'))
 
         cfg['diagnostic_captures'] = True
@@ -1946,9 +1933,8 @@ class ChainRestartTests(unittest.TestCase):
         _refresh_delivery_and_config(redone, logic_tag='logic-v4')
         _, code, d9 = restart(Path(s8['journal']), redone, '--earliest-affected-step', '5-interval-producer', *keep)
         self.assertEqual((code, d9['status'], d9['resume']['rerun_from']), (0, 'PASS', '5-interval-producer'), d9.get('stop'))
-        # ... whose interval 1 names the profile of the run that made the root, two runs back, and every build whose saves were kept
+        # Interval 1 names every build whose saves were kept.
         words = next(step for step in d9['steps'] if step['step'] == '5-interval-producer')['added_argv']
-        self.assertEqual(words[words.index('--reuse-previous-run-sha256') + 1], json.loads(j_redone.read_bytes())['profile_sha256'])
         self.assertEqual([words[at + 1] for at, word in enumerate(words) if word == '--prior-execution-identity'],
                          [doc['pre_checks']['execution_identity']['execution_identity'] for doc in (d8, d7)])
         # 4e) A family is kept across an update only when asked, with its reason
@@ -3974,9 +3960,8 @@ class ChainRestartTests(unittest.TestCase):
             c3 = iv1_chain.Chain(l3, s3, cfg_p3_ref['path'], checked_profile=(prof2, sel2))
         for k in range(3):
             mode = iv1_chain.stage_name(k)
-            seed = ('1' * 64, '2' * 64) if k == 1 else None
             parent = '3' * 64 if k >= 2 else None
-            self.assertEqual(c2.producer_argv(mode, seed, parent), c3.producer_argv(mode, seed, parent))
+            self.assertEqual(c2.producer_argv(mode, parent), c3.producer_argv(mode, parent))
             self.assertEqual(c2.command('reader', mode), c3.command('reader', mode))
             self.assertEqual(c2.booking(mode), c3.booking(mode))
             self.assertEqual(c2.booking(f'reader-{mode}'), c3.booking(f'reader-{mode}'))
@@ -3991,8 +3976,7 @@ class ChainRestartTests(unittest.TestCase):
         j_p3 = json.loads(Path(out_p3['journal']).read_bytes())
 
         sha_flags = {'--producer-receipt-sha256', '--reopen-receipt-sha256', '--guard-receipt-sha256',
-                     '--guard-control-sha256', '--verdict-sha256', '--seed-receipt-sha256',
-                     '--seed-store-sha256', '--parent-adopted-sha256'}
+                     '--guard-control-sha256', '--verdict-sha256', '--parent-adopted-sha256'}
 
         def norm_argv(argv, pkg_dir, prof_path, prof_sha):
             words = iv1_chain.profile_words(list(argv), str(prof_path), prof_sha)
@@ -5653,11 +5637,11 @@ class JournalEventsArchive(unittest.TestCase):
                                         'reused': [], 'rerun_from': None, 'reason': None}
             c_exit.launched = True
 
-            def fake_stage(mode, seed=None, parent=None):
+            def fake_stage(mode, parent=None):
                 k = iv1_chain.stage_index(mode)
                 self._populate_interval(c_exit, k, overlap=(k == 1), reused=(k == 0))
                 if k == 0:
-                    return {'published_root': {}, 'initial_measurement_store': {'sha256': 'd' * 64, 'filename': 'm'}}, 'e' * 64
+                    return {}, 'e' * 64
                 c_exit.store.mkdir(parents=True, exist_ok=True)
                 (c_exit.store / f'adopted-interval-{k:04d}.json').write_bytes(b'{}')
                 c_exit.journal['steps'][-1]['outputs'][str(c_exit.store / f'adopted-interval-{k:04d}.json')] = 'f' * 64
@@ -5914,7 +5898,7 @@ class JournalEventsArchive(unittest.TestCase):
             ev_path = c.journal_dir / iv1_chain.JOURNAL_EVENTS_NAME
             j_path = c.journal_dir / 'CHAIN-JOURNAL.json'
 
-            def fake_stage(mode, seed=None, parent=None):
+            def fake_stage(mode, parent=None):
                 for k in range(3):
                     self._populate_interval(c, k)
                 self.assertTrue(ev_path.is_file())

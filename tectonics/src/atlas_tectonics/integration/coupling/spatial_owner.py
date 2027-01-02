@@ -788,14 +788,8 @@ class PreparedSpatialOwner:
         return admit_migrated_spatial_owner(**arguments)
 
     @classmethod
-    def from_saved(cls, funding, collar, definition, initial_record, initial_arrays, *, budget):
-        """Rebuild a prepared owner from its bound root, without any flow replay.
-
-        The workflow verifies its immutable root/blob identities. This method
-        independently checks the live source/material plan, the saved initial
-        source allocation and the actual field arrays. It does not recalculate
-        an accepted trajectory, material flux, heat solve or native source.
-        """
+    def from_saved(cls, funding, collar, definition, *, budget):
+        """Rebuild the owner from its saved definition. The workflow restores its head state."""
         self = object.__new__(cls)
         self._closed, self._guard, self._initial = False, None, None
         self._finite, self._owns_finite = None, False
@@ -806,7 +800,7 @@ class PreparedSpatialOwner:
         self._heat_label = definition.get('heat_method')
         self._funding, self._collar, self._budget = funding, collar, budget
         try:
-            with budget.reserve(65536+3*_width(definition)+2*_width(initial_record),
+            with budget.reserve(65536+3*_width(definition),
                                 category='spatial-owner-restore'):
                 f = funding.descriptor()
                 if 'finite_stocks' in definition:
@@ -828,7 +822,6 @@ class PreparedSpatialOwner:
                                        category='spatial-owner-definition')
                 guard.__enter__()
                 self._guard = guard
-                self._initial = self.restore(initial_record, initial_arrays)
             return self
         except BaseException:
             self.close(); raise

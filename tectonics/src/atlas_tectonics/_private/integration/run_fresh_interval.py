@@ -16,18 +16,14 @@ IntervalStoreSet.adopt_and_promote. Nothing is adopted or promoted here.
 - Mode ``interval`` (run B):
   - open the accepted catalog, which must hold exactly run A's root, adopted
     from run A's records after the reader's PASS, and begin interval-0001;
-  - re-derive the admission, reopen the stored workflow by ID via
-    CollarWorkflow.open using the admitted inputs, and record its reopened
-    ROOT_IDENTITY fields in ``root_reproduced``;
+  - restore the owner and interval's starting state through CollarWorkflow.open;
   - advance exactly one interval through heat/fresh_joined_control, with
     the batched columnar completed-query store (WP17);
   - with the workflow still open: the successor checks and bounded_preseal,
     then the durable runner record, then the seal of interval-0001.
 - Mode ``interval`` with ``interval`` N >= 2 (item 21): run B one interval further. The
-  sealed-lineage gate checks interval N-1's records from the explicit adopted(N-1)
-  pin before the catalog opens, and the opened catalog must hold exactly that head; then
-  fresh_interval_driver.advance_successor_interval advances once and interval N is sealed
-  the same way. Interval 1 keeps every path, label and record unchanged.
+  sealed lineage names interval N-1's head. The catalogue must be at that interval
+  before fresh_interval_driver.advance_successor_interval advances it once.
 
 The guard, gates, retained scope, storage points and successor checks are
 run_prepared_restart's. The launcher takes the head and both identities from
@@ -43,7 +39,7 @@ import sys
 import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -55,11 +51,11 @@ if __name__ == '__main__':
 
 
 from atlas_shared.execution import profiling
-from atlas_shared.execution.run_logging import emit
 from atlas_shared.execution.save_points import canonical, durable_move, relocate_profile, save_root as saved_root
 from atlas_shared.execution.world_spec import WorldSpecError, is_seeded, validate_world_spec
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
+from atlas_tectonics._private.integration.geometry import reader_overlap_gate as OG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
 from atlas_tectonics.integration.resources import is_sha256, require_sha256
@@ -105,28 +101,11 @@ ROOT_REOPEN_DEFERRED = 'Step 9(a): the independent fresh-process reader reopens 
 REVIEW_STATUS = 'FAILED_PRESEAL_SEALED_FOR_REVIEW'
 REVIEW_ADOPTION = ('never automatic: the reader PASS on this file, a written diagnosis showing a checker '
                    'defect and a recorded approval naming the file SHA-256 and the verdict are all required')
-# Item 7 sealing contract: every run records
-# its closed initial measurement store (the driver's cache) after its admission closed. Run B
-# may start from run A's store, explicitly and only after run A's reader passed and the root
-# was adopted: the runner copies exactly the store run A's own receipt names, by SHA-256,
-# before its admission. A hit re-checks each stored field's consistency with its request
-# (integration_dual_geometry.cached_initial_component); CollarWorkflow.open reopens the
-# stored workflow by ID using that admission. The independent reader always admits with a fresh
-# store and refuses any seed. Outside a diagnostic tree every seed refusal stops before the
-# admission. In a diagnostic tree it is a miss: run B starts unseeded and measures everything
-# (MISS_UNSEEDED, with run A's anchors when readable), and files already at the copy
-# target are moved aside under a dated name, never deleted (REUSE-MISS-SEED-ROUTE-PLAN-r1, S-1).
+# An interrupted root can resume its own measurement store.
 MEASUREMENT_STORE = 'initial-measurements.sqlite'
-MEASUREMENT_RECORD = 'initial-measurements.json'
 MEASUREMENT_SIDECARS = ('-wal', '-journal', '-shm')
 MEASUREMENT_COUNTS = ('unique_chunks', 'snapshots', 'encoded_payload_bytes', 'database_bytes', 'operations')
-SEED_SCHEMA = 'atlas.fresh-interval-reused-initial-cache.v1'
-SEED_FIELDS = frozenset(('receipt_sha256', 'store_sha256'))
-SEED_ACROSS = 'across_change'          # D-3: the earlier profile, by path and SHA-256
-COMPOSITION = frozenset(('profile_sha256', 'execution_identity', 'advance_driver_sha256', 'interpreter_seed'))
 DIAGNOSTIC = 'DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION'
-# Never read: seeds are explicit arguments only. The runner and the reader refuse it if set.
-SEED_ENVIRONMENT = 'ATLAS_INITIAL_MEASUREMENT_SEED'
 # reopen_fresh_restart's adoption record, restated here (the reader imports this module, not the
 # reverse); test_run_fresh_interval checks both against the reader's own definitions.
 ADOPTED_SCHEMA = 'atlas.fresh-interval-adopted.v1'
@@ -217,26 +196,23 @@ def write_durable(path, value):
     return sha256(raw).hexdigest()
 
 
-def read_record(path, *, schema, expected_sha256=None):
-    """A durable record of one schema, optionally pinned by SHA-256."""
-    value, raw = _read_record(path, schema)
+def read_record(path, *, schema=None, expected_sha256=None):
+    """A durable record, optionally pinned by SHA-256."""
+    value, raw = _read_record(path)
     require(expected_sha256 is None or sha256(raw).hexdigest() == expected_sha256,
             'durable record differs from its recorded SHA-256: '+str(path))
     return value
 
 
-def _read_record(path, schema):
+def _read_record(path, schema=None):
     """``read_record``'s value and the bytes it was read from."""
     raw = RUN.ordinary(path).read_bytes()
-    value = RUN._json(raw)
-    require(type(value) is dict and value.get('schema') == schema,
-            schema+' record required: '+str(path))
-    return value, raw
+    return RUN._json(raw), raw
 
 
-def _hashed_record(path, schema):
+def _hashed_record(path, schema=None):
     """A record and its SHA-256."""
-    value, raw = _read_record(path, schema)
+    value, raw = _read_record(path)
     return value, sha256(raw).hexdigest()
 
 
@@ -438,23 +414,6 @@ def preseal_or_review(preseal, *, seal_for_review, check):
                                      + cause['message']) from error
 
 
-def require_promoted_root(store, store_directory):
-    runner, _, _ = _promoted_root(store, store_directory)
-    return runner
-
-
-def _promoted_root(store, store_directory):
-    """Run B's precondition: the accepted catalog holds exactly run A's adopted root.
-
-    The chain is run A's runner record -> its sealed record -> the reader's PASS
-    verdict on that entry -> the accepted catalog entry.
-    """
-    runner, runner_sha = _hashed_record(runner_record_path(store_directory, 0), RUNNER_RECORD_SCHEMA)
-    read_record(sealed_record_path(store_directory, 0), schema=SEALED_SCHEMA)
-    verdict = read_record(verdict_path(store_directory, 0), schema=VERDICT_SCHEMA)
-    return runner, runner_sha, verdict
-
-
 def review_approval(store_directory, interval, approval_sha256, *, entry, verdict_sha256):
     """The conditions for adopting a review-only interval, all required.
 
@@ -465,7 +424,9 @@ def review_approval(store_directory, interval, approval_sha256, *, entry, verdic
     """
     path = approval_path(store_directory, interval)
     approval, raw = _read_record(path, REVIEW_APPROVAL_SCHEMA)
-    # Human-written external approval keeps its canonical-encoding check.
+    # Human-written external approval keeps its schema and canonical-encoding checks.
+    require(type(approval) is dict and approval.get('schema') == REVIEW_APPROVAL_SCHEMA,
+            REVIEW_APPROVAL_SCHEMA+' record required: '+str(path))
     require(canonical(approval) == raw, 'canonical '+REVIEW_APPROVAL_SCHEMA+' record required: '+str(path))
     require(approval_sha256 is None or sha256(raw).hexdigest() == approval_sha256,
             'durable record differs from its recorded SHA-256: '+str(path))
@@ -480,8 +441,6 @@ def review_approval(store_directory, interval, approval_sha256, *, entry, verdic
 
 
 WIDTH_GATE_V1, WIDTH_GATE_V2 = 'atlas.exact-width-gate.v1', 'atlas.exact-width-gate.v2'
-SEED_REUSED = ('FULL_REUSE', 'MISSES_MEASURED')
-SEED_MISS = 'MISS_UNSEEDED'
 
 
 def width_gate_passed(gate, k):
@@ -492,35 +451,9 @@ def width_gate_passed(gate, k):
         gate.get('next_interval') == k+1)
 
 
-def interval_one_route(profile):
-    """Where interval 2's gate finds interval 1's producer receipt: this profile's interval-1 output."""
-    return {'output': mode_output(profile.record(), 'interval'), 'profile_sha256': profile.sha256,
-            'diagnostic': diagnostic_tree(FreshSources(profile))}            # D-3: may it take an across capture
-
-
 def diagnostic_tree(sources):
     """Whether this tree's profile is a diagnostic one (rulings 4a, 27: proof and real trees are not)."""
     return sources.profile.record()['qualification_status'] == DIAGNOSTIC
-
-
-def _pin_sha(value):
-    return value.get('sha256') if type(value) is dict else None
-
-
-def _prior(ok, message, recorded, found):
-    """Decision 289: a test of how an earlier producer ended. Refused as before unless the run records."""
-    if not ok:
-        require(recorded is not None, message)
-        recorded.append('%s: %s' % (message, found))
-
-
-def _recording(sources, asked):
-    """The list recorded tests go to, or None. Only a diagnostic tree records (RFR's _recording)."""
-    if not asked:
-        return None
-    require(diagnostic_tree(sources),
-            '--record-failed-prior is for diagnostic trees only')
-    return []
 
 
 def _diagnostic_captures_requested(sources, asked, row):
@@ -531,86 +464,37 @@ def _diagnostic_captures_requested(sources, asked, row):
     return True if (diagnostic_tree(sources) and bool(row.get('diagnostic_captures', False))) else None
 
 
-def _errors_text(errors):
-    if type(errors) is not list:
-        return repr(errors)
-    return '; '.join('%s: %s' % (e.get('type'), e.get('message')) if type(e) is dict else repr(e) for e in errors)
-
-
-def root_anchor(chain, interval_one, recorded=None):
-    """Bind interval 1's producer receipt to the adopted lineage for interval 2.
-
-    The verdict pins run.json, which must identify the interval, runner and seal,
-    name the expected profile (an earlier profile is allowed on a diagnostic tree)
-    and carry production_acceptance=False. Every gate needs the receipt through adoption.
-    Check for zero reservations and, unless adopted by review, sealed status and no errors.
-    Diagnostic recording can retain these prior failures without rejecting the receipt.
-    The interval 1 chain driver handles seed outcomes. This gate does not inspect
-    reused_initial_cache or require seed anchors.
-    The reader and finalisation steps also use this binding.
-    """
-
-    from atlas_tectonics._private.integration.geometry.overlap_reader import read_json
-
-    first = chain[1]
-    path = RUN.ordinary(Path(interval_one['output'])/'run.json')
-    pin = RUN._sha(first['verdict'].get('producer_receipt_sha256'))
-    receipt, digest = read_json(path, limit=MAX_RECEIPT)
-    require(digest == pin, 'saved Interval 1 producer receipt differs from its adopted verdict')
-    require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and receipt.get('mode') == 'interval' and
-            receipt.get('interval') == 1 and
-            (receipt.get('profile_sha256') == interval_one['profile_sha256'] or interval_one['diagnostic']) and
-            _pin_sha(receipt.get('runner_record')) == first['link']['runner_sha256'] and
-            _pin_sha(receipt.get('sealed_awaiting_reader')) == first['link']['sealed_sha256'] and
-            receipt.get('production_acceptance') is False,
-            "interval 1's producer receipt does not bind interval 1 of this lineage")
-    _prior(receipt.get('final_reserved_bytes') == 0, "interval 1's producer receipt does not bind interval 1 of this lineage",
-           recorded, 'final_reserved_bytes %r' % (receipt.get('final_reserved_bytes'),))
-    errors = receipt.get('errors')
-    if 'review_approval_sha256' in first['adopted']:
-        pass
-    else:
-        _prior(receipt.get('status') == SEALED_STATUS['interval'], 'interval 1 is neither a completed nor an approved review producer with a valid seed capture',
-               recorded, 'status %r' % (receipt.get('status'),))
-        _prior(errors == [], 'interval 1 is neither a completed nor an approved review producer with a valid seed capture', recorded, 'errors '+_errors_text(errors))
-    binding = {'path': str(path), 'sha256': pin, 'profile_sha256': RUN._sha(receipt.get('profile_sha256'))}
-    return binding, receipt
-
-
-def _adopted_link(directory, k, pin):
-    """Interval k's four records, and the link that names them by hash."""
+def _adopted_link(directory, k, pin, *, read_verdict=True):
+    """Interval k's adoption link. Reads the verdict only when the caller consumes it."""
     adopted, adopted_sha = _hashed_record(adopted_path(directory, k), ADOPTED_SCHEMA)
     require(pin is None or adopted_sha == pin,
             'durable record differs from its recorded SHA-256: '+str(adopted_path(directory, k)))
-    runner, runner_sha = _hashed_record(runner_record_path(directory, k), RUNNER_RECORD_SCHEMA)
-    sealed, sealed_sha = _hashed_record(sealed_record_path(directory, k), SEALED_SCHEMA)
-    verdict, verdict_sha = _hashed_record(verdict_path(directory, k), VERDICT_SCHEMA)
-    link = {'interval': k, 'runner_sha256': runner_sha, 'sealed_sha256': sealed_sha,
-            'verdict_sha256': verdict_sha, 'adopted_sha256': adopted_sha}
+    runner = read_record(runner_record_path(directory, k), schema=RUNNER_RECORD_SCHEMA)
+    sealed_sha = RUN.file_hash(sealed_record_path(directory, k))
+    verdict = read_record(verdict_path(directory, k), schema=VERDICT_SCHEMA) if read_verdict else None
+    link = {'interval': k, 'runner_sha256': adopted['runner_record_sha256'], 'sealed_sha256': sealed_sha,
+            'verdict_sha256': adopted['verdict_sha256'], 'adopted_sha256': adopted_sha}
     if 'review_approval_sha256' in adopted:
         link['review_approval_sha256'] = adopted['review_approval_sha256']
-    return {'runner': runner, 'sealed': sealed, 'verdict': verdict, 'adopted': adopted, 'link': link}
+    return {'runner': runner, 'verdict': verdict, 'adopted': adopted, 'link': link}
 
 
-def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval_one=None, recorded=None):
+def sealed_lineage(store_directory, interval, parent_adopted_sha256):
     """Item 21's gate for interval N >= 2, on records only, before the catalog opens.
 
-    Interval N-1's adoption is read by its explicit pin, with its runner record, its sealed record and the reader's
-    verdict; a review adoption carries its approval SHA-256 from adopted(N-1) (verified at adoption). Each earlier
-    interval passed the same gate when it was the parent, so only the root's runner record is read again, however long
-    the run is. The lineage record links the root and N-1; runner(N-1) holds the root's link, and a record from before
-    dev718 every link between them too.
-    At N = 2, the adoption pin identifies interval 1. The root records are read separately.
-    root_anchor binds the interval 1 receipt to its own runner and seal. It does not check
-    root records against seed data. Return the lineage record and its parents.
+    Interval N-1's adoption is read by its explicit pin (admitted once in main()), carrying
+    runner_record_sha256 and verdict_sha256 from the adoption without rehashing them; a review
+    adoption carries its approval SHA-256 from adopted(N-1) (verified at adoption). Each earlier
+    interval passed the same gate when it was the parent, so only the root's runner record is
+    read again, however long the run is. At N = 2, the root link reads adopted(0) and runner(0)
+    without parsing the unused root verdict.
     """
     directory = Path(store_directory)
-    parent = _adopted_link(directory, interval-1, RUN._sha(parent_adopted_sha256))
-    runner, adopted, parent_producer = parent['runner'], parent['adopted'], None
+    parent = _adopted_link(directory, interval-1, parent_adopted_sha256)
+    runner, adopted = parent['runner'], parent['adopted']
     if interval == 2:
-        first = _adopted_link(directory, 0, runner.get('parent_adopted_sha256'))
+        first = _adopted_link(directory, 0, runner.get('parent_adopted_sha256'), read_verdict=False)
         root, root_link = first['runner'], first['link']
-        parent_producer = root_anchor([first, parent], interval_one, recorded)
     else:
         root = read_record(runner_record_path(directory, 0), schema=RUNNER_RECORD_SCHEMA)
         root_link = runner['lineage']['records'][0]
@@ -618,39 +502,21 @@ def sealed_lineage(store_directory, interval, parent_adopted_sha256, *, interval
                'root_key': root['root']['root_key'], 'head_key': runner['advanced_endpoint']['head'],
                'catalog_digest': adopted['catalog_digest'], 'catalog_sha256': adopted['catalog_sha256'],
                'records': [root_link, parent['link']]}
-    return {'lineage': lineage, 'root_runner': root, 'parent_runner': runner, 'parent_sealed': parent['sealed'],
-            'parent_verdict': parent['verdict'], 'parent_adopted': adopted,
-            'parent_adopted_sha256': parent_adopted_sha256, 'parent_producer': parent_producer}
+    return {'lineage': lineage, 'root_runner': root, 'parent_verdict': parent['verdict'],
+            'parent_adopted': adopted, 'parent_adopted_sha256': parent_adopted_sha256}
 
 
-def measured_successor_workers(profile, lineage, number, selector, recorded=None, *,
+def measured_successor_workers(profile, lineage, number, selector, *,
                                logical_budget_bytes, rss_cap_bytes=None):
-    """Bind N>=2 worker selection to the adopted parent's exact producer receipt."""
-    parent_producer = lineage.get('parent_producer')
-    if parent_producer is None:
-        path = mode_output(profile.record(), 'interval', number-1)/'run.json'
-        pin = RUN._sha(lineage['parent_verdict'].get('producer_receipt_sha256'))
-        receipt = RUN.pinned_json(path, pin, MAX_RECEIPT, verify_pin=False)
-        link = lineage['lineage']['records'][-1]
-        require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and
-                receipt.get('mode') == 'interval' and receipt.get('interval') == number-1 and
-                receipt.get('profile_sha256') == profile.sha256 and
-                _pin_sha(receipt.get('runner_record')) == link['runner_sha256'] and
-                _pin_sha(receipt.get('sealed_awaiting_reader')) == link['sealed_sha256'] and
-                receipt.get('production_acceptance') is False,
-                'parent worker receipt does not bind the adopted parent and current profile')
-        _prior(receipt.get('final_reserved_bytes') == 0, 'parent worker receipt does not bind the adopted parent and current profile',
-               recorded, 'final_reserved_bytes %r' % (receipt.get('final_reserved_bytes'),))
-        if 'review_approval_sha256' in lineage['parent_adopted']:
-            pass
-        else:
-            _prior(receipt.get('status') == SEALED_STATUS['interval'], 'parent worker receipt is neither complete nor an explicitly approved review producer',
-                   recorded, 'status %r' % (receipt.get('status'),))
-            _prior(receipt.get('errors') == [], 'parent worker receipt is neither complete nor an explicitly approved review producer',
-                   recorded, 'errors '+_errors_text(receipt.get('errors')))
-    else:
-        parent_binding, receipt = parent_producer
-        path, pin = parent_binding['path'], parent_binding['sha256']
+    """Worker counts from the adopted parent's measured peaks. Refuses a parent recorded as failed."""
+    path = mode_output(profile.record(), 'interval', number-1)/'run.json'
+    pin = lineage['parent_verdict'].get('producer_receipt_sha256')    # carried into this run's record
+    receipt = OG._retry_sharing(
+        lambda: RUN.pinned_json(path, pin, MAX_RECEIPT, verify_pin=False), 'parent worker receipt')
+    require(receipt.get('final_reserved_bytes') == 0 and (
+                'review_approval_sha256' in lineage['parent_adopted'] or
+                receipt.get('status') == SEALED_STATUS['interval'] and receipt.get('errors') == []),
+            f'interval {number-1} was adopted, but its run was recorded as failed')
     resources = receipt.get('resources', {})
     worker_phase = (resources.get('sampled_peak_by_phase') or {}).get('actual-differential-geometry') or {}
     parent = {'real_peak_bytes': resources.get('sampled_peak_bytes', {}).get('parent_rss'),
@@ -663,71 +529,19 @@ def measured_successor_workers(profile, lineage, number, selector, recorded=None
     return result
 
 
-def require_lineage_head(store, lineage):
-    """After the catalog opens: it holds exactly the lineage's adopted interval N-1. Returns run A's runner record."""
-    accepted, sealed = store.store_set.head, lineage['parent_sealed']
-    require(store.store_set.catalog_digest == lineage['parent_adopted']['catalog_digest'] and accepted is not None and
-            accepted.interval == lineage['lineage']['interval'] and accepted.to_wire() == sealed['entry'] and
-            accepted.head.to_wire() == lineage['parent_runner']['head'] and
-            store.workflow_id == lineage['root_runner']['workflow_id'],
-            'interval N requires the accepted catalog to hold exactly the adopted interval N-1 of its lineage')
-    return lineage['root_runner']
-
-
-def measurement_composition(profile, *, execution_identity, interpreter_seed):
-    """What a reusable initial measurement store is bound to (review condition 2).
-
-    The profile pin, the execution identity, the driver's SHA-256 and the
-    interpreter seed. Every run records it with its closed store; a seeded run B refuses
-    unless run A's equals its own, field by field.
-    """
-    row = profile.record()
-    return {'profile_sha256': profile.sha256, 'execution_identity': execution_identity,
-            'advance_driver_sha256': row['advance_driver']['sha256'],
-            'interpreter_seed': dict(interpreter_seed)}
-
-
 def _sidecars(path):
     return [Path(str(path)+suffix).name for suffix in MEASUREMENT_SIDECARS if Path(str(path)+suffix).exists()]
 
 
-def closed_measurement_store(artifacts, check=lambda: None):
-    """One run's closed initial measurement store: file name, bytes and SHA-256; no sidecar may remain."""
-    path = Path(artifacts)/MEASUREMENT_STORE
-    size = RUN.ordinary(path).stat().st_size
-    return {'filename': MEASUREMENT_STORE, 'bytes': size, 'sha256': RUN.file_hash(path, check)}
-
-
-def observe_measurements(observed, closed=None):
-    """The driver's ``measurements`` hook: counts only; nothing of the admission is kept.
-
-    Each exterior cell carrying ``initial_accuracy`` is one cached_initial_component call
-    (enclose_initial_partition), so one store lookup: a hit, or a miss that measured and put
-    exactly one new snapshot (the store has no delete). The bounds record is parsed once per
-    producer, transiently and unbooked (a few MB).
-    """
+def observe_measurements(record, save):
+    """Record the root's measurement counts after its store closes."""
     def observe(statistics, bounds):
         cells = bounds.record()['cells']
-        observed.update(statistics={name: statistics[name] for name in MEASUREMENT_COUNTS},
-                        initial_component_queries=sum('initial_accuracy' in cell for cell in cells))
-        if closed is not None:
-            closed()
+        record['initial_measurement_store'] = {
+            'filename': MEASUREMENT_STORE, 'statistics': {name: statistics[name] for name in MEASUREMENT_COUNTS},
+            'initial_component_queries': sum('initial_accuracy' in cell for cell in cells)}
+        save()
     return observe
-
-
-def measurement_record(artifacts, *, binding, observed, check=lambda: None):
-    """Recorded only after the admission closed (review condition 1): the closed store, its binding, its counts.
-
-    ``binding`` is measurement_composition's, recorded as the store's ``composition``.
-    """
-    return dict(closed_measurement_store(artifacts, check), composition=binding, **observed)
-
-
-def _copy_pinned(source, target, pin, check):
-    """Exclusive byte copy of the receipt-selected closed store; performs no SQLite byte-hash comparison."""
-    found = _sidecars(source)
-    require(not found, 'the seed store has a journal or WAL: '+', '.join(found))
-    return _copy_store_file(source, target, check)
 
 
 def _copy_store_file(source, target, check, block_size=COPY_BLOCK):
@@ -747,11 +561,8 @@ def _copy_store_file(source, target, check, block_size=COPY_BLOCK):
     return size
 
 
-def _resume_measurements(requested, output, profile_sha, check, budget):
+def _resume_measurements(requested, output, check, budget):
     """Consume the chain's released selection. Publish the database only after its sidecars are complete."""
-    issued = os.environ.get('ATLAS_CHAIN_ROOT_MEASUREMENTS')
-    require(issued is not None and json.loads(issued) == [profile_sha, str(requested)],
-            'the current chain did not select this measurement source')
     source, target = requested/MEASUREMENT_STORE, output/MEASUREMENT_STORE
     pending = target.with_suffix('.copying')
     block_size = min(COPY_BLOCK, budget.available_bytes // 2)
@@ -767,141 +578,6 @@ def _resume_measurements(requested, output, profile_sha, check, budget):
         durable_move(pending, target)
     return {'from': str(requested), 'copied': True, 'bytes': size,
             'copy_seconds': round(time.perf_counter()-began, 3)}    # #91: a copy of a save, not a save's write
-
-
-def seed_initial_measurements(seed, *, profile_sha256, root_runner, store_directory, root_output, artifacts,
-                              binding, check=lambda: None, recorded=None, _promoted=None):
-    """Item 7: copy run A's closed, pinned measurement store before this producer's admission.
-
-    ``root_runner`` is require_promoted_root's: run A's root has its reader PASS for exactly
-    its sealed entry, and the accepted catalog holds it. This also requires run A's adoption
-    record after exactly that verdict, the receipt that reader passed (by SHA-256) holding a
-    clean sealed root of this profile, the store that receipt names (by SHA-256) and an equal
-    composition (``binding``, this run's measurement_composition). The copy is exclusive and
-    fsynced, and both files are re-digested after it.
-    Returns the reuse record; reuse_outcome adds the counts after the admission.
-    """
-    earlier = seed.get(SEED_ACROSS)                                     # D-3: across a recorded change
-    expected_profile = profile_sha256 if earlier is None else earlier['sha256']
-    receipt_sha256, pin = RUN._sha(seed['receipt_sha256']), RUN._sha(seed['store_sha256'])
-    root_sha, verdict, adopted = _root_capture(store_directory, root_runner, _promoted)
-    require((_promoted is not None or verdict['status'] == READER_PASS['root'] and
-             verdict['runner_record_sha256'] == root_sha) and verdict['interval'] == 0 and
-            verdict.get('producer_receipt_sha256') == receipt_sha256,
-            'the seed receipt is not the run A receipt its reader passed')
-    receipt_path = Path(root_output)/'run.json'
-    receipt = RUN.pinned_json(receipt_path, receipt_sha256, MAX_RECEIPT, verify_pin=False)
-    require(type(receipt) is dict and receipt.get('schema') == RESULT_SCHEMA and receipt.get('mode') == 'root' and
-            receipt.get('profile_sha256') == expected_profile and receipt.get('pid') == root_runner['producer_pid'] and
-            receipt.get('workflow_id') == root_runner['workflow_id'],
-            'the seed receipt is not run A clean sealed root of this profile')
-    _prior(receipt.get('status') == SEALED_STATUS['root'], 'the seed receipt is not run A clean sealed root of this profile', recorded, 'status %r' % (receipt.get('status'),))
-    _prior(receipt.get('errors') == [], 'the seed receipt is not run A clean sealed root of this profile', recorded, 'errors '+_errors_text(receipt.get('errors')))
-    stored = receipt.get('initial_measurement_store')
-    theirs = stored.get('composition')
-    differing = sorted(name for name in set(binding) | set(theirs)
-                       if name not in theirs or name not in binding or theirs[name] != binding[name])
-    across = None
-    if earlier is None:
-        require(not differing, 'run A measurement composition differs from this run: '+', '.join(differing))
-    else:
-        across = _across_change(theirs, binding, earlier['sha256'])
-    source, target = Path(root_output)/MEASUREMENT_STORE, Path(artifacts)/MEASUREMENT_STORE
-    started = time.monotonic()
-    size = _copy_pinned(source, target, pin, check)
-    return {'schema': SEED_SCHEMA, 'status': 'COPIED_BEFORE_ADMISSION', 'source': str(source), 'target': str(target),
-            'pinned_sha256': pin, 'bytes': size, 'copy_seconds': time.monotonic()-started,
-            **_anchor(receipt_path, receipt_sha256, verdict, adopted),
-            'composition_equal': across is None or not across['differences'],
-            **({} if across is None else {SEED_ACROSS: across}),
-            'seed_snapshots': stored['statistics']['snapshots'],
-            'seed_initial_component_queries': stored.get('initial_component_queries')}
-
-
-def _root_capture(store_directory, root_runner, _promoted=None):
-    """Run A's root runner SHA-256, reader verdict and adoption record: none of them depends on the seed."""
-    if _promoted is None:
-        root_sha = sha256(canonical(root_runner)).hexdigest()
-        verdict = read_record(verdict_path(store_directory, 0), schema=VERDICT_SCHEMA)
-    else:
-        root_sha, verdict = _promoted
-    return root_sha, verdict, read_record(Path(store_directory)/record_name('adopted', 0), schema=ADOPTED_SCHEMA)
-
-
-def _anchor(receipt_path, receipt_sha256, verdict, adopted):
-    """Record the requested receipt pin and the root verdict and adoption digests for provenance."""
-    return {'receipt': {'path': str(receipt_path), 'sha256': receipt_sha256},
-            'verdict_sha256': sha256(canonical(verdict)).hexdigest(),
-            'adopted_sha256': sha256(canonical(adopted)).hexdigest()}
-
-
-def _move_aside(target):
-    """S-1: the copy target and its side files, renamed together under one dated name; nothing is deleted.
-    A rename that fails puts back the ones done and refuses (review C-1: never a store beside a stale WAL)."""
-    found = [path for path in (Path(target), *(Path(str(target)+s) for s in MEASUREMENT_SIDECARS)) if path.exists()]
-    stamp, count = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()), 0
-    aside = lambda path: path.with_name(path.name+'.aside-'+stamp+('' if count == 0 else f'-{count}'))
-    while any(aside(path).exists() for path in found):
-        count += 1
-    done = []
-    try:
-        for path in found:
-            os.replace(path, aside(path))
-            done.append(path)
-    except OSError as error:
-        for path in reversed(done):
-            os.replace(aside(path), path)
-        require(False, 'the seed target could not be moved aside: '+str(error))
-    return [{'from': str(path), 'to': str(aside(path))} for path in found]
-
-
-def _seed_failure(seed, error, diagnostic, target, *, receipt_path, store_directory, root_runner, _promoted=None):
-    """The record of a failed seed. A cancel or guard abort (CancelledError), or any failure outside a diagnostic
-    tree, is the refusal it always was. A diagnostic failure is S1's miss: our partial copy goes (the target was
-    moved aside before the call, so a file there now is ours) and run B starts unseeded, anchored when run A's
-    records can be read."""
-    if isinstance(error, CancelledError) or not diagnostic:
-        return {'schema': SEED_SCHEMA, 'status': 'REFUSED_BEFORE_ADMISSION', 'requested': seed, 'refusal': _error(error)}
-    Path(target).unlink(missing_ok=True)
-    record = {'schema': SEED_SCHEMA, 'status': SEED_MISS, 'requested': seed, 'miss': _error(error)}
-    try:
-        _, verdict, adopted = _root_capture(store_directory, root_runner, _promoted)
-        record.update(_anchor(receipt_path, RUN._sha(seed['receipt_sha256']), verdict, adopted))
-    except Exception as anchor_error:  # noqa: BLE001 - record missing anchors on the receipt
-        if isinstance(anchor_error, CancelledError):
-            raise
-        record['anchor_missing'] = _error(anchor_error)
-    return record
-
-
-def _across_change(theirs, binding, earlier_sha256):
-    """D-3: run A's composition against this run's across a recorded change, member by member."""
-    unknown = sorted((set(theirs) ^ COMPOSITION) | (set(binding) ^ COMPOSITION))
-    require(not unknown, 'run A measurement composition has members this run does not know: '+', '.join(unknown))
-    require(theirs['interpreter_seed'] == binding['interpreter_seed'],
-            'run A measurement composition differs from this run: interpreter_seed')
-    require(theirs['profile_sha256'] == earlier_sha256, "run A measurement composition is not the earlier profile's")
-    differences = [name for name in ('profile_sha256', 'execution_identity', 'advance_driver_sha256')
-                   if theirs[name] != binding[name]]
-    return {'earlier_profile_sha256': earlier_sha256, 'differences': differences}
-
-
-def reuse_outcome(reused, measured):
-    """A seeded admission's hits and misses (review condition 5); full reuse means unchanged bytes.
-
-    Misses are the new snapshots (each miss measured and put exactly one, and the store has
-    no delete); hits are the other lookups. A miss is a milestone, not a failure: exactness
-    rests on each hit's consistency check and the independent reader.
-    """
-    queries = measured['initial_component_queries']
-    misses = measured['statistics']['snapshots'] - reused['seed_snapshots']
-    hits = queries - misses
-    full = measured['sha256'] == reused['pinned_sha256']
-    agree = misses >= 0 and hits >= 0 and (misses == 0) == full
-    return dict(reused, status=('FULL_REUSE' if full else 'MISSES_MEASURED') if agree else 'COUNTS_DISAGREE_WITH_BYTES',
-                initial_component_queries=queries, hits=hits, misses=misses, after_sha256=measured['sha256'],
-                full_reuse=full, counts_agree_with_bytes=agree,
-                chunk_reads=measured['statistics']['operations'].get('payload_reads'))
 
 
 QueryStages = RUN.QueryStages
@@ -922,33 +598,22 @@ def _focused_capture(artifacts):
             os.environ[variable] = previous
 
 
-def _store_configuration(store):
-    require(asdict(store.limits) == RUN.COMPACT_STORE_LIMITS and asdict(store.compression) == RUN.COMPACT_COMPRESSION,
-            'compact runtime storage configuration differs from reviewed bounds')
-
-
-def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_before_advance=False, seed=None,
+def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_before_advance=False,
                        start_gate=None, query_stages=None, interval=None, parent_adopted_sha256=None,
-                       recorded=None, require_heat_pool=False, diagnostic_captures=False, resume_measurements=None,
+                       require_heat_pool=False, diagnostic_captures=False, resume_measurements=None,
                        earlier_saves=None, s8_footprints=None):
     """Run A or run B under the selected pinned sources and the live external guard.
 
     ``stop_before_advance`` (run B only, the smoke): stop after the adopted workflow is
     reopened by ID via CollarWorkflow.open using the admitted inputs and its root fields are
-    recorded in ``root_reproduced``; interval 1 is never begun. ``seed`` (run B only, item 7): run A's
-    receipt and measurement-store SHA-256s; see seed_initial_measurements. ``start_gate``: the launcher's
-    start_gate decision (encoded), admitted again here against this process's free memory.
+    recorded in ``root_reproduced``. The launcher's start gate admits this
+    process against its available memory.
     ``interval`` and ``parent_adopted_sha256`` (item 21): run B of interval N >= 2 from exactly that
     adopted(N-1) file; see sealed_lineage. Neither is derived here.
     """
     require(type(profile) is FreshProfile and type(sources) is FreshSources and sources.profile is profile and
             mode in MODES, 'actual pinned sources and a route (1) mode required')
     number = interval_number(mode, interval)
-    parent_adopted_sha256 = parent_pin(number, parent_adopted_sha256)
-    require(SEED_ENVIRONMENT not in os.environ or diagnostic_tree(sources),
-            'measurement seeds are explicit arguments only: '+SEED_ENVIRONMENT+' is refused')
-    if SEED_ENVIRONMENT in os.environ:   # a diagnostic tree reports it and carries on: it is never read
-        emit('WARNING', SEED_ENVIRONMENT+' is set and ignored: measurement seeds are explicit arguments only')
     row = profile.record()
     captures = _diagnostic_captures_requested(sources, diagnostic_captures, row)
     bound = {name: sources.module(name) for name in (DRIVER, *FRESH_MODULES)}
@@ -978,23 +643,13 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
     record.update(guard_limits=selected_limits, start_gate=admitted,
                   memory_at_start=dict(available_bytes=admitted['available_bytes']), identities=identities,
                   completed_query_limits=dict(limits), production_acceptance=False)
-    binding = measurement_composition(profile, execution_identity=execution, interpreter_seed=record['interpreter_seed'])
-    observed = {}
-    _publish = bound['private_heat_continuation_guard_r3']._write   # the package's atomic JSON write (temporary, os.replace)
-
-    def publish_store():    # once, when the admission has closed its store (N6)
-        record['initial_measurement_store'] = measurement_record(output, binding=binding, observed=observed,
-                                                                 check=check)
-        save()
-        _publish(output/MEASUREMENT_RECORD, record['initial_measurement_store'])  # whole file, then renamed in
-    measurements = observe_measurements(observed, closed=publish_store)
     RUN.ordinary(store_directory.parent, directory=True)
     with profiling.diagnostic_captures(captures), RUN.retained_run(budget, record) as scope:
         if resume_measurements is not None:
             require(mode == 'root' and diagnostic_tree(sources) and not record.get('open_proofs'),
                     'interrupted measurements require a diagnostic root without open proofs')
             record['resumed_measurements'] = _resume_measurements(
-                resume_measurements, output, profile.sha256, check, budget)
+                resume_measurements, output, check, budget)
         if mode == 'root':
             if store_directory.exists():
                 # A protected pre-root restart may leave the persistent publisher lock.
@@ -1010,7 +665,6 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                 record['workflow_id'] = workflow_id
                 with CRS.CompactRestartStore.create_migration(catalog, workflow_id=workflow_id, scope=scope,
                         query_quota_bytes=limits['max_store_bytes'], **identities) as store:
-                    _store_configuration(store)
                     yield store
 
             def finish_root(_workflow, store, root):
@@ -1024,7 +678,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
             with _focused_capture(output):
                 record['sealed'] = FRESH.create_root(m, open_store=open_store, budget=budget, artifacts=output,
                                                      phase=guard.phase, finish_root=finish_root, s8_footprints=s8_footprints,
-                                                     measurements=measurements)
+                                                     measurements=observe_measurements(record, save))
             record.update(same_process_cold_reopen=False, same_process_cold_reopen_reason=ROOT_REOPEN_DEFERRED)
             save()
         else:
@@ -1034,60 +688,23 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
             lineage = None
             if number >= 2:
                 guard.phase('sealed-lineage-gate')
-                lineage = sealed_lineage(store_directory, number, parent_adopted_sha256,
-                                         interval_one=interval_one_route(profile) if number == 2 else None,
-                                         recorded=recorded)
+                lineage = sealed_lineage(store_directory, number, parent_adopted_sha256)
                 record['lineage'] = lineage['lineage']
-                if lineage['parent_producer'] is not None:
-                    record['parent_producer'] = lineage['parent_producer'][0]
                 lineage['worker_selection'] = measured_successor_workers(
-                    profile, lineage, number, bound['interface_worker_selection'], recorded=recorded,
+                    profile, lineage, number, bound['interface_worker_selection'],
                     logical_budget_bytes=selected_limits['logical_budget_bytes'],
                     rss_cap_bytes=selected_limits['rss_bytes'])
-                lineage.pop('parent_producer')
                 record['interface_worker_selection'] = lineage['worker_selection']
                 save()
             with CRS.CompactRestartStore.open_catalog(catalog, scope=scope) as store:
-                _store_configuration(store)
-                promoted = None
                 if lineage is None:
-                    root_runner, root_sha, verdict = _promoted_root(store, store_directory)
-                    promoted = root_sha, verdict
+                    root_runner, root_sha = _hashed_record(runner_record_path(store_directory, 0), RUNNER_RECORD_SCHEMA)
                 else:
-                    root_runner = require_lineage_head(store, lineage)
-                    root_sha = lineage['lineage']['records'][0]['runner_sha256']
-                reused = None
+                    # Promotion can precede the adoption record on an interrupted retry.
+                    require(store.store_set.head.interval == number-1,
+                            'interval N is already promoted: finish its interrupted adoption first')
+                    root_runner, root_sha = lineage['root_runner'], lineage['lineage']['records'][0]['runner_sha256']
                 expected_root = root_runner['root']
-                if lineage is not None and 'transport_method' not in expected_root:
-                    # Resolve a historical owner once without changing the pinned runner receipt.
-                    expected_root = dict(expected_root, transport_method=FRESH._saved_method(store, expected_root))
-                if lineage is None:
-                    expected_root = FRESH._root_options(store, expected_root)
-                skip_seed = (expected_root.get('s8-layer-v1', False) if lineage is None
-                             else expected_root['transport_method'] is not None)
-                if seed is not None and not skip_seed:
-                    guard.phase('seed-initial-measurements')
-                    diagnostic = diagnostic_tree(sources)
-                    if diagnostic and (moved := _move_aside(output/MEASUREMENT_STORE)):
-                        record['moved_aside'] = moved
-                        save()
-                        emit('INFO', 'seed target moved aside: '+', '.join(m['from']+' -> '+m['to'] for m in moved))
-                    try:
-                        reused = seed_initial_measurements(seed, profile_sha256=profile.sha256,
-                            root_runner=root_runner, store_directory=store_directory,
-                            root_output=mode_output(row, 'root'), artifacts=output, binding=binding, check=check,
-                            recorded=recorded, _promoted=promoted)
-                    except Exception as error:  # noqa: BLE001 - recorded; a diagnostic one is a miss (S1)
-                        record['reused_initial_cache'] = _seed_failure(seed, error, diagnostic, output/MEASUREMENT_STORE,
-                            receipt_path=mode_output(row, 'root')/'run.json', store_directory=store_directory,
-                            root_runner=root_runner, _promoted=promoted)
-                        save()
-                        if record['reused_initial_cache']['status'] != SEED_MISS:
-                            raise
-                        emit('WARNING', 'seed miss: '+str(error)+'; starting unseeded (recompute)')
-                    else:
-                        record['reused_initial_cache'] = reused
-                        save()
                 if stop_before_advance:
                     # The smoke: run B's chain, catalog and admission, then the adopted workflow
                     # reopened by ID via CollarWorkflow.open using the admitted inputs and recorded.
@@ -1095,8 +712,7 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                     guard.phase('reopen-adopted-root-stop-before-advance')
                     with _focused_capture(output):
                         record['root_reproduced'] = FRESH.reopen_root(m, store=store,
-                            expected_root=expected_root, budget=budget, artifacts=output, phase=guard.phase,
-                            measurements=measurements)
+                            expected_root=expected_root, budget=budget, artifacts=output, phase=guard.phase)
                     record.update(stop_before_advance=True, compact_operations=store.statistics())
                 else:
                     record['sealed'] = _advance(record=record, save=save, guard=guard, store=store, m=m, FRESH=FRESH,
@@ -1105,11 +721,9 @@ def run_fresh_interval(profile, *, sources, guard, record, save, mode, stop_befo
                         budget=budget, output=output, catalog=catalog, query_directory=query_directory,
                         store_directory=store_directory, check=check, query_stages=query_stages,
                         number=number, lineage=lineage, query_store=(EndpointCheckpoints, declared,
-                        query_arguments, limits), measurements=measurements,
+                        query_arguments, limits),
                         **({'require_heat_pool': True} if require_heat_pool else {}))
                     record['compact_operations'] = store.statistics()
-                if reused is not None:
-                    record['reused_initial_cache'] = reuse_outcome(reused, record['initial_measurement_store'])
                 save()
         profiling.checkpoint('sealed-awaiting-reader' if not stop_before_advance else 'stopped-before-advance')
     record['store_directory_after_close'] = RUN._tree(store_directory)
@@ -1128,7 +742,7 @@ def qualification_root():
 
 def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected_root, root_runner_sha256,
              identities, budget, output, catalog, query_directory, store_directory, check, query_store,
-             measurements=None, query_stages=None, number=1, lineage=None,
+             query_stages=None, number=1, lineage=None,
              require_heat_pool=False):
     """Run B's interval: begin interval ``number``, advance once, then the post-advance protocol with the workflow open.
 
@@ -1232,14 +846,14 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
         if lineage is None:
             sealed = FRESH.advance_first_interval(m, store=store, expected_root=expected_root, budget=budget,
                 artifacts=output, phase=guard.phase, guard=guard, record=record, save=save,
-                query_checkpoints=query_checkpoints, finish=finish, measurements=measurements,
+                query_checkpoints=query_checkpoints, finish=finish,
                 end_geometry_provider_factory=end_provider_factory, output_proofs=WG.collect_proofs,
                 **({'require_heat_pool': True} if require_heat_pool else {}))
         else:
             sealed = FRESH.advance_successor_interval(m, store=store, expected_root=expected_root,
                 lineage=lineage['lineage'], budget=budget, artifacts=output, phase=guard.phase, guard=guard,
                 record=record, save=save, query_checkpoints=query_checkpoints, finish=finish,
-                measurements=measurements, worker_selection=lineage['worker_selection'],
+                worker_selection=lineage['worker_selection'],
                 output_proofs=WG.collect_proofs)
         # Only this process's entries: the loaded, older histories can no longer be a prefix.
         wall_measures.save_pose_memo(memo_path, held)    # not in a finally: a failed advance saves nothing
@@ -1475,18 +1089,6 @@ def final_status(errors, mode, record=None):
     return STOPPED_STATUS if record is not None and record.get('stop_before_advance') else SEALED_STATUS[mode]
 
 
-def _seed(seed, mode):
-    """An explicit measurement seed: run B only, exactly its two SHA-256 pins; across a recorded change also the
-    earlier profile by path and SHA-256 (D-3)."""
-    if seed is None:
-        return None
-    out = {name: RUN._sha(seed[name]) for name in sorted(SEED_FIELDS)}
-    if SEED_ACROSS in seed:
-        earlier = seed[SEED_ACROSS]
-        out[SEED_ACROSS] = {'path': earlier['path'], 'sha256': RUN._sha(earlier['sha256'])}
-    return out
-
-
 def prior_saves(identities, families, *, sources, mode, open_proofs):
     """The named earlier build whose saves a diagnostic interval run may read, as store arguments, or None.
 
@@ -1510,25 +1112,23 @@ def prior_saves(identities, families, *, sources, mode, open_proofs):
     return {'prior_execution_identities': identities, 'prior_legacy_families': families}
 
 
-def _require_heat_pool_route(enabled, *, number, seed, stop_before_advance):
+def _require_heat_pool_route(enabled, *, number, stop_before_advance):
     require(type(enabled) is bool, 'require-heat-pool flag must be boolean')
     if enabled:
-        require(number == 1 and seed is not None and SEED_ACROSS in seed and not stop_before_advance,
-                '--require-heat-pool needs a strict diagnostic first interval with a prior-profile seed')
+        require(number == 1 and not stop_before_advance,
+                '--require-heat-pool needs a first interval that is not the smoke')
 
 
 @protect_profile
-def command(profile, python, *, mode, stop_before_advance=False, seed=None, start_gate=None,
-            interval=None, parent_adopted_sha256=None, record_failed_prior=False,
+def command(profile, python, *, mode, stop_before_advance=False, start_gate=None,
+            interval=None, parent_adopted_sha256=None,
             open_proofs=False, run_profile=frozenset(), require_heat_pool=False,
             diagnostic_captures=False, _sources=None, resume_measurements=None,
             prior_execution_identities=(), prior_legacy_families=()):
     """Inspectable guarded command only; never launches or reads a store. ``start_gate`` goes last."""
     number = interval_number(mode, interval)
-    pin = parent_pin(number, parent_adopted_sha256)
-    seed = _seed(seed, mode)
     sources = FreshSources(profile) if _sources is None else _sources
-    _require_heat_pool_route(require_heat_pool, number=number, seed=seed, stop_before_advance=stop_before_advance)
+    _require_heat_pool_route(require_heat_pool, number=number, stop_before_advance=stop_before_advance)
     if require_heat_pool:
         require(diagnostic_tree(sources), '--require-heat-pool needs a diagnostic first interval')
     if diagnostic_captures:
@@ -1546,14 +1146,9 @@ def command(profile, python, *, mode, stop_before_advance=False, seed=None, star
             '--workload',
             '--profile', str(profile.path), '--profile-sha256', profile.sha256, *profile.save_root_words(), '--mode', mode,
             *profiling.profile_words(run_profile),
-            *(['--seed-receipt-sha256', seed['receipt_sha256'], '--seed-store-sha256', seed['store_sha256']]
-              if seed else []),
-            *(['--reuse-previous-run', seed[SEED_ACROSS]['path'], '--reuse-previous-run-sha256',
-               seed[SEED_ACROSS]['sha256']] if seed and SEED_ACROSS in seed else []),
             *(['--stop-before-advance'] if stop_before_advance else []),
             *(['--require-heat-pool'] if require_heat_pool else []),
-            *(['--interval', str(number), '--parent-adopted-sha256', pin] if number >= 2 else []),
-            *(['--record-failed-prior'] if record_failed_prior else []),
+            *(['--interval', str(number), '--parent-adopted-sha256', parent_adopted_sha256] if number >= 2 else []),
             *(['--open-proofs'] if open_proofs else []),
             *(['--resume-measurements', str(resume_measurements)] if resume_measurements is not None else []),
             *(['--diagnostic-captures'] if diagnostic_captures else []),
@@ -1581,7 +1176,7 @@ def _error(error):
 
 def _heat_faces(folder, sources):
     """U-2 (designs/step5-save-as-it-goes-r1.md s3): the heat pool of this process saves its faces in ``folder`` and a
-    later run of the same call takes them. Diagnostic trees only, as _recording: a proof or real run has no such
+    later run of the same call takes them. Diagnostic trees only: a proof or real run has no such
     manifest. Returns the folder, or None (the variable is then unset, whatever was given)."""
     variable = 'ATLAS_HEAT_FACES_DIR'
     os.environ.pop(variable, None)
@@ -1592,27 +1187,21 @@ def _heat_faces(folder, sources):
 
 
 @protect_profile
-def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate=None,
-              interval=None, parent_adopted_sha256=None, record_failed_prior=False,
+def _workload(profile, *, mode, stop_before_advance=False, start_gate=None,
+              interval=None, parent_adopted_sha256=None,
               open_proofs=False, run_profile=frozenset(), require_heat_pool=False,
               diagnostic_captures=False, resume_measurements=None,
               prior_execution_identities=(), prior_legacy_families=()):
     if open_proofs:    # proof mode, on before anything is opened, never off
         from atlas_tectonics._private.codecs import compact_contracts
         compact_contracts.open_proofs = True
-    seed = _seed(seed, mode)
     number = interval_number(mode, interval)
-    parent_adopted_sha256 = parent_pin(number, parent_adopted_sha256)
     sources = FreshSources(profile)
-    _require_heat_pool_route(require_heat_pool, number=number, seed=seed, stop_before_advance=stop_before_advance)
+    _require_heat_pool_route(require_heat_pool, number=number, stop_before_advance=stop_before_advance)
     if diagnostic_captures:
         require(diagnostic_tree(sources), '--diagnostic-captures is for diagnostic trees only')
     earlier_saves = prior_saves(prior_execution_identities, prior_legacy_families, sources=sources, mode=mode,
                                 open_proofs=open_proofs)
-    recorded = _recording(sources, record_failed_prior)
-    if seed is not None and SEED_ACROSS in seed:                # D-3: diagnostic trees only; the earlier profile by its pin
-        FreshProfile.read(Path(seed[SEED_ACROSS]['path']), seed[SEED_ACROSS]['sha256'], profile.save_root,
-                          profile.moved_from)   # #126
     row = profile.record()
     output = mode_output(row, mode, interval)/'run.json'
     home = Path(row['output_directory']).parent
@@ -1621,7 +1210,7 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
     _heat_faces(home/'completed-heat', sources)
     record: dict = {'schema': RESULT_SCHEMA, 'status': 'STARTED', 'pid': os.getpid(), 'mode': mode,
                     'profile_sha256': profile.sha256, 'errors': [], 'production_acceptance': False,
-                    'stop_before_advance': stop_before_advance, 'initial_measurement_seed': seed,
+                    'stop_before_advance': stop_before_advance,
                     'open_proofs': open_proofs, 'run_mode': 'debug' if run_profile else 'release',
                     **({'profile_tree': 'profile-tree.raw'} if 'tree' in run_profile else {})}
     guard = budget = None
@@ -1641,10 +1230,10 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
                             samples_path=output.with_suffix('.check3-samples.jsonl'), measured_scope='run_fresh_interval',
                             metadata={'profile_sha256': profile.sha256, 'mode': mode}):
             budget = run_fresh_interval(profile, sources=sources, guard=guard, record=record, save=save, mode=mode,
-                                        stop_before_advance=stop_before_advance, seed=seed,
+                                        stop_before_advance=stop_before_advance,
                                         start_gate=start_gate, query_stages=query_stages,
                                         interval=interval, parent_adopted_sha256=parent_adopted_sha256,
-                                        recorded=recorded, require_heat_pool=require_heat_pool,
+                                        require_heat_pool=require_heat_pool,
                                         diagnostic_captures=diagnostic_captures, resume_measurements=resume_measurements,
                                         earlier_saves=earlier_saves)
         record['status'] = 'VERIFYING_FINALISATION'
@@ -1654,8 +1243,6 @@ def _workload(profile, *, mode, stop_before_advance=False, seed=None, start_gate
         RUN._settle_workload_resources(record, budget, guard)
         RUN._close_workload_guard(record, guard, format_error=_error)
         query_stages.finish()
-        if recorded:
-            record['recorded'] = recorded
         record['status'] = final_status(record['errors'], mode, record)
         save()
     return 0 if not record['errors'] else 1
@@ -1672,18 +1259,12 @@ def main(argv=None):
     parser.add_argument('--stop-before-advance', action='store_true', help='run B only: the smoke, never interval 1')
     parser.add_argument('--require-heat-pool', action='store_true',
                         help='defer a matched ordinary interval if fewer than two heat workers are configured')
-    parser.add_argument('--seed-receipt-sha256', help='run B only, with --seed-store-sha256: run A receipt (item 7)')
     parser.add_argument('--resume-measurements', type=Path,
                         help='diagnostic root only: released measurement source selected by the chain')
-    parser.add_argument('--seed-store-sha256', help='run B only: the measurement store SHA-256 run A recorded')
-    parser.add_argument('--reuse-previous-run', help='run B with a seed, diagnostic only: the earlier profile (D-3)')
-    parser.add_argument('--reuse-previous-run-sha256', help='with --reuse-previous-run: its SHA-256')
     parser.add_argument('--interval', type=int, help='run B only, item 21: the interval N >= 2 to seal')
     parser.add_argument('--parent-adopted-sha256', help='with --interval N >= 2: the adopted(N-1) file SHA-256')
     parser.add_argument('--open-proofs', action='store_true',
                         help='proof mode: the open of an adopted head proves what it loads (decision 542)')
-    parser.add_argument('--record-failed-prior', action='store_true',
-                        help='diagnostic trees only: record how an earlier producer ended (decision 289)')
     parser.add_argument('--prior-execution-identity', action='append',
                         help='diagnostic interval runs only, with --prior-legacy-family: the recorded execution '
                              'identity of a named earlier build whose saves may be read')
@@ -1700,36 +1281,29 @@ def main(argv=None):
     run_profile = profiling.profile_selection(args.run_profile)
     if not args.workload:
         profiling.profile_tool(run_profile, args.profile_tool)
-    require((args.seed_receipt_sha256 is None) == (args.seed_store_sha256 is None),
-            'a measurement seed needs both its receipt and store SHA-256')
-    seed = (None if args.seed_receipt_sha256 is None else
-            {'receipt_sha256': args.seed_receipt_sha256, 'store_sha256': args.seed_store_sha256})
-    require((args.reuse_previous_run is None) == (args.reuse_previous_run_sha256 is None) and
-            (args.reuse_previous_run is None or seed is not None),
-            'the earlier profile needs its path, its SHA-256 and a measurement seed (D-3)')
-    if args.reuse_previous_run is not None:
-        seed[SEED_ACROSS] = {'path': args.reuse_previous_run, 'sha256': args.reuse_previous_run_sha256}
     gate_args = args.booking_bytes is not None or args.booking_basis is not None
     SG.require(not (gate_args and args.workload), 'the start gate is decided by whoever launches, not the child')
+    number = interval_number(args.mode, args.interval)
+    parent_adopted_sha256 = parent_pin(number, args.parent_adopted_sha256)
     # Decided before anything is read or made; a launch always needs one, a printed command only if asked.
-    gate = (SG.decide(SG.stage_key(args.mode, interval_number(args.mode, args.interval)),
+    gate = (SG.decide(SG.stage_key(args.mode, number),
                       booking=(args.booking_bytes, args.booking_basis) if gate_args else None)
             if args.launch or gate_args else None)
     profile = FreshProfile.read(args.profile, args.profile_sha256, args.save_root)
     with admitted((profile.record()['store_directory'],)):
         if args.workload:
             return _workload(profile, mode=args.mode, stop_before_advance=args.stop_before_advance,
-                             seed=seed, start_gate=args.start_gate, interval=args.interval,
-                             parent_adopted_sha256=args.parent_adopted_sha256,
-                             record_failed_prior=args.record_failed_prior, open_proofs=args.open_proofs,
+                             start_gate=args.start_gate, interval=args.interval,
+                             parent_adopted_sha256=parent_adopted_sha256,
+                             open_proofs=args.open_proofs,
                              run_profile=run_profile, require_heat_pool=args.require_heat_pool,
                              diagnostic_captures=args.diagnostic_captures, resume_measurements=args.resume_measurements,
                        prior_execution_identities=args.prior_execution_identity,
                        prior_legacy_families=args.prior_legacy_family)
         argv = command(profile, sys.executable, mode=args.mode,
-                       stop_before_advance=args.stop_before_advance, seed=seed, start_gate=gate, interval=args.interval,
-                       parent_adopted_sha256=args.parent_adopted_sha256,
-                       record_failed_prior=args.record_failed_prior, open_proofs=args.open_proofs,
+                       stop_before_advance=args.stop_before_advance, start_gate=gate, interval=args.interval,
+                       parent_adopted_sha256=parent_adopted_sha256,
+                       open_proofs=args.open_proofs,
                        run_profile=run_profile, require_heat_pool=args.require_heat_pool,
                        diagnostic_captures=args.diagnostic_captures, resume_measurements=args.resume_measurements,
                        prior_execution_identities=args.prior_execution_identity,

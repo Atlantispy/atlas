@@ -448,15 +448,27 @@ class FixtureRoutes(unittest.TestCase):
         from atlas_tectonics.integration.coupling.spatial_ale import GCLInfeasible
         prepared = PP.load_preparation(Path(RF.__file__))
         self.assertEqual(prepared.__name__, 'prepare_saved_plans')
-        receipt = {'resources': {'sampled_peak_bytes': {'parent_rss': 2000},
+        receipt = {'status': F.SEALED_STATUS['interval'], 'errors': [], 'final_reserved_bytes': 0,
+                   'resources': {'sampled_peak_bytes': {'parent_rss': 2000},
                                  'sampled_peak_by_phase': {'advance-exactly-one-fresh-interval': {'parent_rss': 200},
                                                            'actual-differential-geometry': {'parent_rss': 1500}}},
                    'logical_budget_final': {'peak_reserved_bytes': 4096}}
-        lineage = {'parent_producer': ({'path': 'run.json', 'sha256': 'a'*64}, receipt)}
+        lineage = {'parent_verdict': {'producer_receipt_sha256': 'a'*64}, 'parent_adopted': {}}
         selector = SimpleNamespace(PARENT_SELECTION_SCHEMA='s',
                                    select_composed=lambda **kw: {'parent': kw['parent']})
-        selected = F.measured_successor_workers(None, lineage, 2, selector, logical_budget_bytes=8192)
-        self.assertEqual(selected['parent']['phase_parent_peak_bytes'], 1500)
+        profile = SimpleNamespace(record=lambda: {})
+        workers = lambda: F.measured_successor_workers(profile, lineage, 2, selector, logical_budget_bytes=8192)
+        with mock.patch.object(F, 'mode_output', return_value=Path('.')), \
+                mock.patch.object(F.RUN, 'pinned_json', return_value=receipt):
+            self.assertEqual(workers()['parent']['phase_parent_peak_bytes'], 1500)
+            receipt['errors'] = [{'type': 'E'}]
+            with self.assertRaises(F.FreshRefused):
+                workers()
+            lineage['parent_adopted'] = {'review_approval_sha256': 'a'*64}
+            workers()
+            receipt['final_reserved_bytes'] = 1
+            with self.assertRaises(F.FreshRefused):
+                workers()
         infeasible = GCLInfeasible(['c1', 'c2'], Q(1, 3), Q(1, 2), Q(1, 6))
         payload = RPR._workload_error(infeasible)
         self.assertEqual(json.loads(json.dumps(payload)), {

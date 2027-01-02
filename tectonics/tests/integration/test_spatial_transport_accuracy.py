@@ -2113,12 +2113,12 @@ class Stage2Wiring(unittest.TestCase):
         from atlas_tectonics._private.integration import fresh_interval_driver as FID
         from atlas_tectonics._private.integration.geometry import runtime_spatial_fixture as RSF
         from atlas_tectonics._private.integration.heat.heat_interval_spec import POLICY
-        # Part 1: intercept admission in create_root, reopen_root, and advance_first_interval.
+        # Only creation selects the transport method. Subsequent calls restore it.
         seen_calls = []
 
         @contextmanager
         def fake_admission(*args, **kwargs):
-            seen_calls.append(kwargs.get('transport_method'))
+            seen_calls.append((kwargs.get('transport_method'), kwargs.get('start_state', True)))
             raise StopIteration('intercepted')
 
         dummy_m = SimpleNamespace(
@@ -2135,30 +2135,17 @@ class Stage2Wiring(unittest.TestCase):
              mock.patch.object(FID, 'samples_saved', return_value=nullcontext()), \
              mock.patch('atlas_tectonics._private.codecs.compact_restart_patch.require_capture_route'), \
              mock.patch('atlas_shared.machine.resources_monitor.launch_load', return_value=0):
-            legacy = SimpleNamespace(metadata=lambda key: {'exterior_owner': None})
-            saved = SimpleNamespace(metadata=lambda key: {'exterior_owner': {
-                'schema': 'atlas.spatial-exterior-owner.v1', 'method': 'conservative-plm'}})
             advance = dict(guard=dummy_guard, record={}, save=lambda: None, query_checkpoints=None, finish=None)
             for fn, extra in (
                 (FID.create_root, dict(open_store=None, finish_root=None)),
-                (FID.reopen_root, dict(store=legacy, expected_root={'root_key': 'root'})),
-                (FID.advance_first_interval, dict(store=legacy, expected_root={'root_key': 'root'}, **advance)),
-            ):
-                for kw in ({}, {'transport_method': 'conservative-plm'}):
-                    with self.assertRaises(StopIteration):
-                        fn(dummy_m, budget=None, artifacts=Path('.'), phase=lambda *_: None, **extra, **kw)
-            for fn, extra in (
-                (FID.reopen_root, dict(store=saved, expected_root={'root_key': 'root'})),
-                (FID.advance_first_interval, dict(store=None, expected_root={'transport_method': 'conservative-plm-gl3'},
-                                                  **advance)),
-                (FID.advance_successor_interval, dict(store=legacy, expected_root={'root_key': 'root'},
-                                                      lineage=None, **advance)),
+                (FID.create_root, dict(open_store=None, finish_root=None, transport_method='conservative-plm')),
+                (FID.reopen_root, dict(store=None, expected_root={})),
+                (FID.advance_first_interval, dict(store=None, expected_root={}, **advance)),
+                (FID.advance_successor_interval, dict(store=None, expected_root={}, lineage=None, **advance)),
             ):
                 with self.assertRaises(StopIteration):
                     fn(dummy_m, budget=None, artifacts=Path('.'), phase=lambda *_: None, **extra)
-        self.assertEqual(seen_calls, ['implicit-upwind', 'conservative-plm'] * 3 + [
-            'conservative-plm', 'conservative-plm-gl3', 'implicit-upwind',
-        ])
+        self.assertEqual(seen_calls, [('implicit-upwind', True), ('conservative-plm', True)] + [(None, False)] * 3)
 
         # Part 2: drive REAL fresh_interval_driver.admission wrapper with stand-ins down to initial_spatial_owner.
         owner_calls = []

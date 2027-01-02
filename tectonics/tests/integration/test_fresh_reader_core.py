@@ -17,7 +17,7 @@ from atlas_shared.execution.budgets import WorkBudget
 from atlas_shared.execution.save_points import relocate_profile
 from atlas_tectonics._private.codecs import compact_contracts, compact_restart_store, interval_store_set
 from atlas_tectonics._private.integration import reopen_fresh_restart as reader, width_gate
-from atlas_tectonics._private.integration.heat import heat_interval_spec as spec
+from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner
 from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
 
 F = reader.F
@@ -170,61 +170,29 @@ class FreshReaderTests(unittest.TestCase):
         self.assertFalse(reader.records_only('interval', dict(producer, review=True), row, False))
         self.assertFalse(reader.records_only('interval', dict(producer, runner={}), row, False))
 
-    def test_successor_compares_ids_and_six_groups(self):
-        values = {'x': np.ones(1)}
-        snap = NS(_fields=[('x', (1,), values['x'].tobytes())], result_id='n', descriptor=lambda: {'time_s': 1})
-        state = NS(result_id='c', native_state=snap, fields=snap, arrays=lambda: values)
-        head = dict(exterior_advance=dict(joined_heat_id='h'), state=dict(fields=dict(time_s=1)), funding_id='f',
-                    differential_geometry=dict(interval_id='i', start_time_s=['0x0','0x1'], end_time_s=['0x1','0x1']),
-                    differential_partition=dict(partition_id='p'))
-        workflow = NS(_head=head, state=state, exterior_state=NS(state_id='e', time_s=1, _snapshot=snap),
-                      source_audit=snap, differential_interval=NS(interval_id='i'),
-                      differential_partition=NS(partition_id='p'), _funding=NS(funding_id='f'))
-        store = NS(metadata=lambda _: dict(funding_id='f', state=dict(fields=dict(time_s=0))))
-        groups = {k: spec.snapshots(snap) for k in ('native', 'collar', 'exterior', 'source_audit')}
-        groups.update(full_collar=spec.arrays(values), spatial_audit=spec.arrays(values))
-        endpoint = dict(collar_result_id='c', native_result_id='n', exterior_state_id='e',
-                        source_audit_id='n', joined_heat_id='h', array_records=groups)
-        producer = dict(parent_key='root', interval=1, completed_endpoint=endpoint)
-        def read():
-            return reader._successor(workflow, store, producer, D=spec, W=None)
-        with patch.object(reader.RO, 'spatial_audit_arrays', return_value=values):
-            self.assertEqual(read()['endpoint']['collar_result_id'], 'c')
-            with patch.dict(endpoint, exterior_state_id='wrong'), self.assertRaisesRegex(reader.ReaderRefused, 'identities'):
-                read()
-            for key, rows in groups.items():
-                with self.subTest(group=key), patch.dict(rows[0], sha256='0'*64), self.assertRaisesRegex(
-                        reader.ReaderRefused, 'array groups'):
-                    read()
-
     def test_full_receipt_cannot_record_past_a_failed_proof(self):
         with _scope() as scope:
             before = reader.RO.retained_accounting(scope)
         retained = dict(before_close=before, after_close=reader.RO.retained_accounting(scope))
-        identities = {name: dict(sha256='1'*64, nbytes=1) for name in (
-            'state', 'partition', 'mesh', 'exchange', 'graph', 'transport', 'heat', 'certification', 'differential')}
         for mode, review in (('root', False), ('interval', False), ('interval', True)):
             checks = dict.fromkeys(reader.REVIEW_CHECKS if review else reader.CHECKS[mode], True)
-            producer = dict(review=review, runner=dict(record_identities=identities, widths={}))
+            producer = dict(review=review, runner=dict(widths={}))
             receipt = dict(reader_core='full', independent_checks=checks, status=reader.WORKLOAD_STATUS[mode],
                            retained_balance={'status': 'not_applicable'},
-                           errors=[], final_reserved_bytes=0, record_identities=identities, retained_scope=retained)
+                           errors=[], final_reserved_bytes=0, retained_scope=retained)
             def validate(**changes):
                 reader.validate_reopen_receipt(dict(receipt, **changes), guard_receipt={}, guard_control={},
                     profile=_profile(), producer=producer, mode=mode, recorded=[], full_core=True)
             validate()
-            for change in (dict(reader_core='records'), dict(independent_checks=dict(checks, store_unchanged=False)),
+            for change in (dict(reader_core='records'),
                            dict(status='FAILED', errors=[dict(type='ProofFailure', message='failed')])):
                 with self.assertRaises(reader.ReaderRefused):
                     validate(**change)
             del receipt['reader_core']
             with self.assertRaises(reader.ReaderRefused):
                 validate()
-            del checks['store_unchanged']
-            with self.assertRaises(reader.ReaderRefused):
-                validate(reader_core='full')
 
-    def _read_pending_root(self, record, method=None):
+    def _read_pending_root(self, record):
         with tempfile.TemporaryDirectory() as tmp, compact_contracts.proofs(False):
             directory = Path(tmp)/'store'
             directory.mkdir()
@@ -233,30 +201,28 @@ class FreshReaderTests(unittest.TestCase):
             key = CollarWorkflow._key('root', _WORKFLOW)
             with _scope() as scope, compact_restart_store.CompactRestartStore.create_migration(
                     directory/F.CATALOG, scope=scope, **runner) as store:
-                store.put(key, {'x': np.ones(1)}, {})
+                store.put(key, {'x': np.ones(1)}, {'exterior_owner': {}})
                 sealed = store.seal_pending(key, record_head=lambda ref: runner.update(head=ref))
             producer = dict(runner=runner, sealed=sealed, entry=sealed['entry'], interval=0, review=False,
-                            receipt_sha256='a'*64, root=dict(preparation_ids={}))
-            if method is not None:
-                producer['root']['transport_method'] = method
+                            receipt_sha256='a'*64)
             def refuse(*_):
                 self.assertTrue(compact_contracts.proving())
                 self.assertIsNotNone(width_gate.current_proofs())
                 raise reader.ReaderRefused('fixture proof failed')
             case = dict(collar=None, owner=None, funding=None)
-            admission = NS(case=case, owner=None, initial_parallel=None)
+            admission = NS(case=case)
 
             def admit(*args, **kwargs):
-                self.assertEqual(kwargs['transport_method'], method or 'implicit-upwind')
+                self.assertIs(kwargs['start_state'], False)
                 return nullcontext(admission)
 
-            driver = NS(admission=admit, preparation_ids=lambda *_: {},
-                        published_root=lambda *_: {'inspect': {}})
+            driver = NS(admission=admit)
             sources = object.__new__(F.FreshSources)
             sources.profile = profile
             sources.module = lambda name: compact_restart_store if name == 'compact_restart_store' else driver
             guard = NS(output=Path(tmp)/'out.json', phase=lambda _: None, check=lambda **kw: None)
             with (patch.object(CollarWorkflow, '_issued', side_effect=refuse),
+                  patch.object(PreparedSpatialOwner, 'from_saved', return_value=NS(close=lambda: None)),
                   patch.object(F, 'composition', return_value=NS(Workflow=CollarWorkflow)),
                   patch.object(reader.RUN, '_guard_boundary'), patch.object(reader.SG, 'child_admit', return_value={'gate_bytes': 1})):
                 budget = reader.reopen_fresh_interval(profile, sources=sources, guard=guard, record=record,
@@ -272,9 +238,9 @@ class FreshReaderTests(unittest.TestCase):
 
     def test_full_root_emits_an_accepted_receipt(self):
         record = {}
-        with (patch.object(CollarWorkflow, 'open', return_value=nullcontext(NS(_head={}))),
+        with (patch.object(CollarWorkflow, 'open', return_value=nullcontext(NS(_head={}, inspect=lambda: {}))),
               patch.object(reader, 'root_record_identities', return_value={})):
-            profile, producer, budget = self._read_pending_root(record, 'conservative-plm')
+            profile, producer, budget = self._read_pending_root(record)
         self.assertEqual(record['reader_core'], 'full')
         self.assertEqual(record['retained_balance'], {'status': 'not_applicable'})
         record.update(status=reader.WORKLOAD_STATUS['root'], errors=[], final_reserved_bytes=budget.reserved_bytes, pid=1)

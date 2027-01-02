@@ -152,7 +152,6 @@ class DebugRun(unittest.TestCase):
                                                                   'output_directory': str(output/'store')})
         patches = (mock.patch.object(IA, 'admitted', lambda paths: contextlib.nullcontext()),
                    mock.patch.object(R, 'FreshSources', lambda profile: sources),
-                   mock.patch.object(R, '_recording', lambda sources, asked: None),
                    mock.patch.object(R, 'mode_output', lambda row, mode, interval: output),
                    mock.patch.object(R, '_heat_faces', lambda folder, sources: None),
                    mock.patch.object(R, 'QueryStages', lambda record: SimpleNamespace(observe=lambda: None,

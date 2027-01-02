@@ -475,36 +475,18 @@ class CollarWorkflow:
         return self
 
     @classmethod
-    def open(cls, store, workflow_id, collar, owner, funding, *, budget, exterior_owner=None):
-        """Use rebuilt plans/funding identities; never replay an accepted interval."""
+    def open(cls, store, workflow_id, collar, owner, funding, *, budget, head_key=None):
+        """Open the head named by a sealed lineage, or walk from the root without a key."""
+        from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner
         root = store.metadata(cls._key('root', workflow_id))
-        owns_exterior = False
+        exterior_owner = PreparedSpatialOwner.from_saved(funding, collar, root['exterior_owner'], budget=budget)
         try:
-            from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner
-            saved_owner = root.get('exterior_owner')
-            if (exterior_owner is None and type(saved_owner) is dict and
-                    saved_owner.get('schema') == 'atlas.spatial-exterior-owner.v1'):
-                # Reconstruct the admitted operator from its saved immutable
-                # definition and initial actual fields. No initial flow solve,
-                # ALE integration, source seeding or accepted heat is repeated.
-                payload = _COMPACT_PARTITION.workflow_arrays(store, root['key'], budget=budget)
-                if payload is None:
-                    raise RegionalOwnerRefused('saved spatial admission arrays are missing')
-                blobs = {k: v for k, v in payload.items() if k.startswith('spatial-record:')}
-                fields = {k.removeprefix('exterior-fv:'): v for k, v in payload.items() if k.startswith('exterior-fv:')}
-                with cls._spatial_restore_records(root['exterior_state'], None, blobs, budget, store=store) as (saved, _):
-                    exterior_owner = PreparedSpatialOwner.from_saved(funding, collar, saved_owner, saved, fields,
-                                                                     budget=budget)
-                owns_exterior = True
-                del payload, blobs, fields
-            # Decision 578: in both modes, today's refusal of an indexed initial state on a store with a scope.
             self = cls._issued(store, collar, owner, funding, root, budget, exterior_owner)
-            self._owns_exterior_owner = owns_exterior
-            self._refresh()
+            self._owns_exterior_owner = True
+            self._refresh(head_key)
             return self
         except BaseException:
-            if owns_exterior:
-                exterior_owner.close()
+            exterior_owner.close()
             raise
 
     @classmethod
@@ -512,17 +494,20 @@ class CollarWorkflow:
         from atlas_tectonics._private.integration.workflow_transfer import open_migrated_root
         return open_migrated_root(cls, store, workflow_id, base, budget=budget)
 
-    def _refresh(self):
+    def _refresh(self, head_key=None):
         token = self._store.change_token()
         if token == self._token:
             return
-        # Records are linked by digest and never rewritten: walk on from the head already held, if any.
-        previous = json.loads(self._root) if self._head is None else self._head
-        while (current := self._store.metadata(self._key('successor', previous['key']))) is not None:
-            previous = current
-        if previous is self._head:
-            self._token = token
-            return
+        if head_key is not None:
+            previous = self._store.metadata(head_key)
+        else:
+            # Records are linked by digest and never rewritten: walk on from the head already held, if any.
+            previous = json.loads(self._root) if self._head is None else self._head
+            while (current := self._store.metadata(self._key('successor', previous['key']))) is not None:
+                previous = current
+            if previous is self._head:
+                self._token = token
+                return
         if previous['kind'] == 'migrated-root':
             from atlas_tectonics._private.integration.workflow_transfer import restore_migrated_root
             restore_migrated_root(self, previous, token)

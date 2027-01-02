@@ -2475,8 +2475,7 @@ runs. The waiting and running batches may book no more bytes than three unfinish
 batches per worker. Beyond that number of batches, a full budget makes the launch wait.
 When the parent receives a result without an admitted successor, it stops the worker
 before adopting the result. Unknown or over-baseline worker RSS requires recycling.
-Seeded readers and restart use their existing admission policy. Successor intervals
-skip initial measurements, so this reuse has zero IV2 saving.
+Every interval after the root skips initial measurements.
 
 ### Look ahead across supports to keep endpoint workers busy
 
@@ -2570,9 +2569,8 @@ legacy reconstruction still requires the strict worker evidence below.
 
 Fresh intervals and migrated restarts share the [interval advance](../../src/atlas_tectonics/_private/integration/runtime_joined_control.py). The [fresh control](../../src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py#L6) also handles fresh successors launched by the prepared driver. It selects the END provider where applicable, compact mesh handling, recorded rereads and scoped transport. The [prepared control](../../src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py#L6) binds the migrated route. These controls pass their choices explicitly. The restart report identifies the selected interfaces.
 
-When advancing from an adopted interval, the [successor driver](../../src/atlas_tectonics/_private/integration/fresh_interval_driver.py#L515)
-releases its initial exterior snapshot once it has reopened the current state and read the root identity.
-The first interval still uses the initial state. The [pressure trace](../../src/atlas_tectonics/integration/geometry/differential_trace.py#L1209)
+The [successor driver](../../src/atlas_tectonics/_private/integration/fresh_interval_driver.py#L461)
+restores only its own starting state. For interval 1 that is the root. The [pressure trace](../../src/atlas_tectonics/integration/geometry/differential_trace.py#L1209)
 keeps the same encoded moment records that determine its identity. Force proposals read the
 partition and geometry identifiers directly. The boundary lift and final audit still read the full records.
 
@@ -2997,9 +2995,9 @@ volume) and exact coplanar polygon containment for directed-moment face
 centres. `v1` remains the default in `spatial_owner.py`. Stage 2 live wiring adds an
 opt-in `conservative-plm` path from `CollarWorkflow.advance_spatial` through
 `PreparedSpatialOwner.transport` (forwarding `differential_partition`) and
-through `runtime_spatial_fixture.initial_spatial_owner` and the
-`fresh_interval_driver.py` library entry points (`admission`, `create_root`,
-`reopen_root`, `advance_first_interval`). It reads packed `CompactMesh`
+through `runtime_spatial_fixture.initial_spatial_owner` at root creation.
+In `fresh_interval_driver.py`, only `admission` and `create_root` forward `transport_method`.
+Subsequent processes use the saved owner's method. The transport reads packed `CompactMesh`
 (`c.*`/`f.*`) columns directly without `iter_legacy_json()`, passes
 `start_mesh_id` through without representation flags, shares one pre-booked
 `ReceiptSpan.spans` union scan across `surface_fields` and `receipt_fields`
@@ -3085,12 +3083,8 @@ material quadrature take larger second-order corrections while still satisfying
 their own bounds and the dual-measure audit. Without component masses, the
 original single-pass volumetric heat limiter applies unchanged.
 
-The saved owner identifies the method. A new root receipt carries that
-choice through admission and reopening. For older receipts the producer
-uses the stored definition. The independent reader admits before opening
-the store. It uses the producer receipt or the launcher's overlap request.
-Older launcher receipts without a method came from implicit runs, so the
-reader selects implicit upwind for those receipts. Existing `conservative-plm` owners retain
+The saved owner identifies the method on every reopen, including an
+overlapping reader. Existing `conservative-plm` owners retain
 midpoint geometry, half displacement and end-only rounding. The ordinary
 launcher still creates `implicit-upwind` roots.
 
@@ -3651,14 +3645,12 @@ diagnostics still use the records-only reader for a root or an interval
 with producer widths. Review, overlap and missing interval widths still
 select the full reader. Both readers need a sealed pending interval.
 
-The full reader rebuilds admission and opens the workflow with proofs
-enabled. On successors it compares the five endpoint identities and the
-collar, native, exterior, source audit, full collar and spatial audit
-array records against the pinned producer. Finalisation requires an
-explicit `reader_core` of `full` and all applicable checks to pass. The
-compact identity comparison remains separate. A review-only interval
-records its compact identities for diagnosis and still requires review
-approval for adoption. A reader pass alone cannot establish accuracy.
+The full reader prepares plans and funding, restores the saved owner and
+opens the pending head with proofs enabled. It records identities and widths
+without comparing them with the producer's records. Finalisation of a full
+read requires `reader_core: full`, a pass status and no errors. A review-only
+interval records its compact identities for diagnosis and still requires
+review approval for adoption. A reader pass alone cannot establish accuracy.
 
 ### Read the retained balance of adopted intervals
 
@@ -3671,11 +3663,9 @@ as exact hexadecimal numerator and denominator pairs. The root owner
 and geometry determine applicability. Other domains record
 `not_applicable`. Missing inputs in an applicable fold stop the read.
 
-Interval 1 takes the root verdict pinned by its producer’s seed record.
-Later intervals use the previous verdict bound to the pinned adoption.
-An unseeded start or a legacy parent without totals requires reading only
-the previous inventory alongside the new endpoint. A digest mismatch
-refuses reuse and stops the reader. A nonzero accounted residual stops
+Interval 1 uses the totals in the root's verdict. Later intervals use the
+previous verdict. A verdict without totals requires reading the previous
+inventory alongside the new endpoint. A nonzero accounted residual stops
 before adoption and remains in the reader receipt. Physical residuals,
 the stored material L1 comparisons and unresolved R0 remain diagnostic.
 

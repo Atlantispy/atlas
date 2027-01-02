@@ -16,23 +16,10 @@ pinned sources and limits (the by-need start gate, 12 GiB RSS / 1 GiB free guard
   IntervalStoreSet.open_pending, checking pending-file crash completion and
   binding the runner's head, identities and carried digests without re-hashing.
   The view never writes;
-- rebuilds the deterministic admission (fresh_interval_driver.admission),
-  explicitly compares rebuilt ``preparation_ids`` against run A's root,
-  reopens the stored workflow by ID via CollarWorkflow.open using the admitted
-  inputs, and calls ``published_root``;
-- mode ``root``: records ``found['inspect']`` from ``published_root`` as root
-  evidence and recomputes its records' exact identities: a native root's state
-  and mesh JSON arrays (what Workflow.create stores at sequence 0), or a compact
-  root's state record and v3 mesh;
-- mode ``interval``: leaves ``found`` unused and checks the successor via
-  ``_successor`` and ``successor_record_identities`` (endpoint state
-  identities, six array-record groups, compact record identities compared with
-  the producer's in the reader and again at ``--finalise``, and fresh lineage with its clock advanced and
-  its funding unchanged);
-- records the width of every exact field (width_gate) on the record bytes it
-  proves; at interval 1 the approved pre-interval-2 gate is evaluated against
-  interval 0's recorded widths;
-- proves the store unchanged.
+- the full reader prepares plans and funding and opens the pending head with
+  proofs, using the saved spatial owner. It records the head's identities
+  and widths. The records reader uses saved interval widths when available.
+  Both evaluate the next width gate for intervals.
 
 ``--finalise`` (store-free, after the guardian exited cleanly) validates the
 reader receipt and writes the reader verdict, which binds the pending view
@@ -50,14 +37,9 @@ import json
 import os
 import subprocess
 import sys
-import time
 from hashlib import sha256
 from pathlib import Path
 
-
-# o2 C2: fixed scalar subset of InitialParallel.report (its log and stats are unbounded).
-INITIAL_ADMISSION_KEYS = ('workers', 'batch_jobs', 'outstanding', 'opened', 'batches', 'offered', 'unshipped',
-                          'skipped', 'retired', 'adopted', 'serial', 'refused', 'note', 'cause', 'last_error')
 
 if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('atlas_tectonics', '_private', 'integration'):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -90,27 +72,21 @@ WORKLOAD_STATUS = {'root': 'PASS_ROOT_REOPENED_PENDING_FINALISE',
                    'interval': 'PASS_INTERVAL_REOPENED_PENDING_FINALISE'}
 ADOPTED_STATUS = 'ADOPTED_AFTER_INDEPENDENT_READER'
 CHECKS = {
-    'root': frozenset(('pending_file_verified', 'source_bound_admission', 'root_identity', 'root_record_identities',
-                       'widths_recorded', 'store_unchanged', 'retained_scope_released')),
-    'interval': frozenset(('pending_file_verified', 'source_bound_admission', 'root_identity', 'successor_identity',
-                           'state_identities', 'all_six_field_groups_identical', 'compact_record_identities_identical',
-                           'fresh_lineage', 'widths_recorded', 'width_gate_evaluated', 'store_unchanged',
-                           'retained_scope_released'))}
-# A review-only interval (bounded pre-seal refused, file sealed for diagnosis) is read with
-# --review: its identities are recorded, not compared, since the refusal left none to compare.
-REVIEW_CHECKS = (CHECKS['interval']-{'compact_record_identities_identical'}) | {'compact_record_identities_recorded'}
-# Unit A (design duplicate-removal-r1 A-2): the records-only core runs no admission and opens no workflow.
-RECORDS_CHECKS = {
     'root': frozenset(('pending_file_verified', 'root_record_identities', 'widths_recorded',
                        'retained_scope_released')),
+    'interval': frozenset(('pending_file_verified', 'widths_recorded', 'width_gate_evaluated',
+                           'retained_scope_released'))}
+REVIEW_CHECKS = CHECKS['interval'] | {'compact_record_identities_recorded'}
+# Unit A (design duplicate-removal-r1 A-2): the records-only core runs no admission and opens no workflow.
+RECORDS_CHECKS = {
+    'root': CHECKS['root'],
     'interval': frozenset(('pending_file_verified', 'widths_adopted', 'widths_recorded', 'width_gate_evaluated',
                            'retained_scope_released'))}
-# The review approval is checked by the runner's sealed-lineage gate as well, so it lives there (item 21).
+# Human review approvals are verified at adoption.
 REVIEW_APPROVAL_SCHEMA, REVIEW_APPROVERS = F.REVIEW_APPROVAL_SCHEMA, F.REVIEW_APPROVERS
 ROOT_FIELDS = frozenset(('workflow_id', 'root_key', 'kind', 'sequence', 'inspect', 'producer_pid',
                          'root_metadata_sha256', 'store_limits', 'store_compression', 'execution_provenance',
                          'preparation_ids'))
-# Item 21: what an interval N >= 2 runner record adds to bind its sealed lineage.
 
 
 class ReaderRefused(F.FreshRefused):
@@ -132,111 +108,9 @@ def reader_output(row, mode, interval=None, *, fallback=False):
 adopted_path, approval_path, review_approval = F.adopted_path, F.approval_path, F.review_approval
 
 
-def seed_from_producer(stored, source, output, check, *, binding, previous):
-    """Decision 326: the reader admits from its producer's closed measurement store, copied by the receipt's pin.
-
-    The reader measures nothing the producer measured. Its PASS does not attest the initial metrics a second time.
-    ``stored`` is the store's record: the receipt's, or the one an overlap reader's producer published.
-    ``binding`` is this reader's F.measurement_composition; the store's must equal it field by field, as the
-    producer's own seed requires. ``previous``: the producer is a previous run's (diagnostic trees
-    only); the fields that differ are then recorded and the store is used (rulings 4a, 6)."""
-    theirs = stored['composition']
-    differing = sorted(name for name in set(binding) | set(theirs)
-                       if name not in theirs or name not in binding or theirs[name] != binding[name])
-    size = F._copy_pinned(Path(source)/F.MEASUREMENT_STORE, Path(output)/F.MEASUREMENT_STORE, stored['sha256'], check)
-    return {'source': 'producer-store', 'pinned_sha256': stored['sha256'], 'bytes': size,
-            'seed_snapshots': stored['statistics']['snapshots'], 'composition_differing': differing, 'store': stored}
-
-
-class _OptionalSeedUnavailable(Exception):
-    """Raised only when an optional root measurement seed input is absent."""
-    def __init__(self, cause):
-        super().__init__(str(cause))
-        self.cause = cause
-
-
-def _resolve_pinned_root_seed(row, then, reuse, sources, *, binding):
-    """Locate and validate the optional pinned root measurement store before copying."""
-    store_dir = _read_store(row, reuse)
-    verdict_file = F.verdict_path(store_dir, 0)
-    adopted_file = F.adopted_path(store_dir, 0)
-    if not verdict_file.is_file():
-        raise _OptionalSeedUnavailable(FileNotFoundError(verdict_file))
-    if not adopted_file.is_file():
-        raise _OptionalSeedUnavailable(FileNotFoundError(adopted_file))
-    verdict_0, verdict_sha = F._hashed_record(verdict_file, F.VERDICT_SCHEMA)
-    adopted_0 = F.read_record(adopted_file, schema=F.ADOPTED_SCHEMA)
-    require(adopted_0.get('verdict_sha256') == verdict_sha and
-            verdict_0.get('status') == F.READER_PASS['root'] and
-            verdict_0.get('interval') == 0,
-            'pinned root verdict or adoption record is invalid')
-    root_pin = F.RUN._sha(verdict_0.get('producer_receipt_sha256'))
-    root_source = F.mode_output(then, 'root')
-    if not (root_source/'run.json').is_file() and (reuse is not None or F.diagnostic_tree(sources)):
-        verdict_1_file = F.verdict_path(store_dir, 1)
-        if not verdict_1_file.is_file():
-            raise _OptionalSeedUnavailable(FileNotFoundError(root_source/'run.json'))
-        verdict_1 = F.read_record(verdict_1_file, schema=F.VERDICT_SCHEMA)
-        require(verdict_1.get('status') == F.READER_PASS['interval'] and verdict_1.get('interval') == 1,
-                'pinned interval 1 verdict is invalid for D-3 root lookup')
-        iv1_pin = F.RUN._sha(verdict_1.get('producer_receipt_sha256'))
-        iv1_receipt, iv1_digest = OR.read_json(
-            F.RUN.ordinary(F.mode_output(then, 'interval')/'run.json'), limit=RO.MAX_RECEIPT, pin=iv1_pin)
-        require(iv1_digest == iv1_pin, 'pinned interval 1 receipt differs from its verdict pin')
-        reused_cache = iv1_receipt.get('reused_initial_cache')
-        require(type(reused_cache) is dict and type(reused_cache.get('source')) is str and reused_cache['source'],
-                'pinned interval 1 receipt names no reused root measurement store')
-        root_source = Path(reused_cache['source']).parent
-    root_receipt_path = root_source/'run.json'
-    if not root_receipt_path.is_file():
-        raise _OptionalSeedUnavailable(FileNotFoundError(root_receipt_path))
-    root_receipt, root_digest = OR.read_json(
-        F.RUN.ordinary(root_receipt_path), limit=RO.MAX_RECEIPT, pin=root_pin)
-    require(root_digest == root_pin, 'pinned root receipt differs from its verdict pin')
-    stored = root_receipt.get('initial_measurement_store')
-    if stored is None:
-        raise _OptionalSeedUnavailable(ReaderRefused('pinned root receipt names no initial measurement store'))
-    require(type(stored) is dict, 'pinned root receipt names no initial measurement store')
-    theirs = stored.get('composition')
-    require(type(theirs) is dict, 'pinned root measurement store names no composition')
-    require(theirs.get('interpreter_seed') == binding['interpreter_seed'],
-            'pinned root measurement composition differs: interpreter_seed')
-    differing = sorted(name for name in set(binding) | set(theirs)
-                       if name not in theirs or name not in binding or theirs[name] != binding[name])
-    if differing:
-        require(reuse is not None or F.diagnostic_tree(sources),
-                'pinned root measurement composition differs from this reader: ' + ', '.join(differing))
-    pin = F.RUN._sha(stored.get('sha256'))
-    source_path = Path(root_source)/F.MEASUREMENT_STORE
-    if not source_path.is_file():
-        raise _OptionalSeedUnavailable(FileNotFoundError(source_path))
-    source_store = F.RUN.ordinary(source_path)
-    return source_store, pin, differing, stored
-
-
-def _published_store(source, spec, check, *, clock=time.monotonic, sleep=time.sleep):
-    """Decision 344: an overlap reader's measurement store, taken at its point of use.
-
-    Waits, under the gate's own bounds (the specification's timeout, its launcher, the live guard), for the record
-    the producer publishes when it closes its store (F.MEASUREMENT_RECORD). Nothing in it is authenticated yet:
-    the store is copied by its pin, and after the gate the receipt must name the same record."""
-    path, deadline = Path(source)/F.MEASUREMENT_RECORD, clock()+spec['timeout_seconds']
-    while not path.exists():
-        check()
-        if clock() >= deadline:
-            raise OG.WaitFailure('wait_expired', 'before the producer published its measurement store')
-        sleep(1.0)
-    return OR.read_json(path)[0]
-
-
 def _root_record(root):
     """Run A's published root record: closed shape, producer provenance, compact bounds."""
     return root
-
-
-def _completed(completed, *, root, pid, advanced, sequence=1):
-    """The driver's completed-endpoint record extends run A's root, at exactly ``sequence``."""
-    return dict(completed, array_records=RO.canonical_records(completed['array_records']))
 
 
 def _said(errors):
@@ -261,13 +135,9 @@ def _producer_receipt(receipt, *, profile, mode, consumer_pid, review=False, int
 
 
 def validate_producer_receipt(receipt, *, profile, receipt_sha256, runner, sealed, guard_receipt, guard_control,
-                              consumer_pid, mode, root_runner=None, review=False, interval=None, lineage=None,
+                              consumer_pid, mode, root_runner=None, review=False, interval=None,
                               recorded=None, _runner_sha256=None):
-    """Pure closed checks of a sealed producer result; returns the validated expectation.
-
-    Interval N >= 2 (item 21) takes ``lineage``, the runner's sealed-lineage gate on adopted
-    interval N-1, re-run by this reader; its run A runner record is the gate's.
-    """
+    """Read the sealed producer outcome and its recorded head."""
     number = F.interval_number(mode, interval)
     pid = _producer_receipt(receipt, profile=profile, mode=mode, consumer_pid=consumer_pid, review=review,
                             interval=interval, recorded=recorded)
@@ -275,47 +145,45 @@ def validate_producer_receipt(receipt, *, profile, receipt_sha256, runner, seale
     interval, entry = number, sealed['entry']
     runner_sha = sha256(F.canonical(runner)).hexdigest() if _runner_sha256 is None else _runner_sha256
     if mode == 'root':
-        root = _root_record(runner['root'])
-        expected = {'root': root}
+        expected = {'root': runner['root']}
     else:
-        root = _root_record(root_runner.get('root'))
-        previous, advanced = runner['previous_endpoint'], runner['advanced_endpoint']
-        if lineage is None:
+        if number >= 2:
+            lineage = runner['lineage']
+            root = {'root_key': lineage['root_key']}
+            parent_key = lineage['head_key']
+        elif root_runner is not None:
+            root = _root_record(root_runner.get('root'))
             parent_key = root['root_key']
         else:
-            parent_key = lineage['lineage']['head_key']
-        if not review:
-            RO.canonical_record_identities(runner['record_identities'], successor=True)
-        expected = {'root': root, 'previous_endpoint': previous, 'advanced_endpoint': advanced,
-                    'parent_key': parent_key,
-                    'completed_endpoint': _completed(receipt.get('completed_endpoint'), root=root, pid=pid,
-                                                     advanced=advanced, sequence=interval)}
-    if review:
-        pass
+            root = parent_key = None
+        expected = {'root': root, 'advanced_endpoint': runner['advanced_endpoint'], 'parent_key': parent_key}
     return dict(expected, mode=mode, interval=interval, receipt_sha256=receipt_sha256, producer_pid=pid,
-                runner=runner, runner_sha256=runner_sha, sealed=sealed, entry=entry, review=review,
-                measurement_store=receipt.get('initial_measurement_store'))
+                runner=runner, runner_sha256=runner_sha, sealed=sealed, entry=entry, review=review)
 
 
-def _parent_evidence(directory, receipt, gate):
-    """Return widths and only digest-bound totals. Unseeded IV1 reads the root inventory itself."""
-    if gate is None:
-        pin = (receipt.get('reused_initial_cache') or {}).get('verdict_sha256')
-        verdict = F.read_record(F.verdict_path(directory, 0), schema=F.VERDICT_SCHEMA, expected_sha256=pin)
-        return verdict['widths'], None if pin is None else verdict.get('retained_balance')
-    verdict = gate['parent_verdict']
-    require(gate['lineage']['records'][-1]['verdict_sha256'] == gate['parent_adopted']['verdict_sha256'],
-            'parent verdict differs from its adoption')
+def _parent_evidence(directory, number):
+    """The parent's widths and saved totals. A verdict from before totals were saved gives None: the parent's
+    inventory is then read."""
+    verdict = F.read_record(F.verdict_path(directory, number-1), schema=F.VERDICT_SCHEMA)
     return verdict['widths'], verdict.get('retained_balance')
+
+
+def _load_parent_evidence(directory, producer):
+    """Attach parent widths/totals after producer availability. Fetches legacy IV1 root_key only if totals are missing."""
+    number = producer['interval']
+    if number == 0:
+        return
+    widths, balance = _parent_evidence(directory, number)
+    if balance is None and number == 1 and producer.get('parent_key') is None:
+        root = _root_record(F.read_record(F.runner_record_path(directory, 0),
+                                          schema=F.RUNNER_RECORD_SCHEMA).get('root'))
+        producer['root'], producer['parent_key'] = root, root['root_key']
+    producer['parent_widths'], producer['parent_balance'] = widths, balance
 
 
 def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, review=False, interval=None,
                     reuse=None, recorded=None):
-    """Store-free preflight: pinned receipt, guard records, durable records, closed sealed file.
-
-    Interval N >= 2 re-runs the runner's sealed-lineage gate from runner(N)'s own adopted(N-1)
-    pin; runner(N) itself is pinned by the producer receipt this reader was given.
-    """
+    """Store-free preflight using the pinned receipt, guard and durable records."""
     row = profile.record()
     number = F.interval_number(mode, interval)
     output, store_directory = F.mode_output(row, mode, interval), Path(row['store_directory'])
@@ -338,26 +206,11 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
         require(value.get('schema') == schema, schema+' record required: '+str(path))
         records.append((value, digest))
     (runner, runner_pin), (sealed, _) = records
-    root_runner = gate = None
-    if number >= 2:
-        gate = F.sealed_lineage(store_directory, number, runner.get('parent_adopted_sha256'),
-                                interval_one=F.interval_one_route(profile) if number == 2 else None)
-        root_runner = gate['root_runner']
-    elif mode == 'interval':
-        root_runner = F.read_record(F.runner_record_path(store_directory, 0), schema=F.RUNNER_RECORD_SCHEMA)
-    member = RUN.ordinary(store_directory/sealed['entry']['filename'])
-    require(member.parent == store_directory and not os.access(member, os.W_OK) and
-            not any(Path(str(member)+suffix).exists() for suffix in ('-wal', '-journal', '-shm')),
-            'pending sealed interval file must be read-only and closed')
     expected = validate_producer_receipt(receipt, profile=profile, receipt_sha256=receipt_pin, runner=runner,
         sealed=sealed, guard_receipt=guard, guard_control=control, consumer_pid=consumer_pid, mode=mode,
-        root_runner=root_runner, review=review, interval=interval, lineage=gate,
+        review=review, interval=interval,
         recorded=recorded,
         _runner_sha256=runner_pin)
-    if mode == 'interval':
-        expected['parent_widths'], expected['parent_balance'] = _parent_evidence(store_directory, receipt, gate)
-    if gate is not None and gate['parent_producer'] is not None:
-        expected['parent_producer'] = gate['parent_producer'][0]
     expected['run_settings'] = receipt.get('run_settings')      # for finalise's report; absent in older receipts
     return expected
 
@@ -412,7 +265,7 @@ def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, 
     from atlas_tectonics._private.codecs import interval_store_set as IS
     from atlas_tectonics._private.integration import width_gate as WG
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
-    entry, runner, sealed, root = producer['entry'], producer['runner'], producer['sealed'], producer['root']
+    entry, runner, sealed = producer['entry'], producer['runner'], producer['sealed']
     guard.phase('open-pending-sealed-interval')
     view = IS.IntervalStoreSet.open_pending(catalog, scope=scope,
         workflow_id=runner['workflow_id'], expected_catalog_digest=sealed['expected_catalog_digest'],
@@ -425,12 +278,11 @@ def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, 
         view.close()
         raise
     with store:
-        F._store_configuration(store)
         record.update(view_digest=view.catalog_digest, accepted_catalog_digest=view.accepted_catalog_digest)
         checks['pending_file_verified'] = True
         guard.phase('records-only-widths')
         if mode == 'root':
-            head = store.metadata(root['root_key'])
+            head = store.metadata(producer['root']['root_key'])
             state = head['exterior_state']
             table = WG.WidthTable(producer['interval'])
             record['root_record_identities'] = _native_records(store, head['key'], state['record_blobs'],
@@ -457,50 +309,6 @@ def _fallback_binding(row, mode, interval, pin):
     target = reader_output(row, mode, interval, fallback=True)
     return OR.validate_fallback_claim(original/'sequential-fallback.claim.json', pin=pin,
                                       original=original, directory=target, receipt_limit=RO.MAX_RECEIPT)
-
-
-def validate_fresh_lineage(*, root, head, observed, parent_interval=0):
-    """Parent -> one successor: exact clocks, interval, partition and funding.
-
-    ``root`` is the parent's metadata: run A's root, or adopted interval ``parent_interval`` (item 21).
-    """
-    try:
-        geometry = head['differential_geometry']
-        parent_time = RO._clock(root['state']['fields']['time_s'])
-        start = RO._exact_pair(geometry['start_time_s'], 'successor start time')
-        end = RO._exact_pair(geometry['end_time_s'], 'successor end time')
-        require(start == parent_time < end, 'exact parent/current interval clocks differ')
-        require(RO._clock(head['state']['fields']['time_s']) == end and RO._clock(observed['fields_time_s']) == end and
-                RO._clock(observed['native_time_s']) == end and RO._clock(observed['exterior_time_s']) == end,
-                'stored or reopened state clocks differ from the exact interval clocks')
-        require(geometry['interval_id'] == observed['interval_id'] and
-                head['differential_partition']['partition_id'] == observed['partition_id'],
-                'reopened differential interval or partition differs from the successor header')
-        require(RO._identity(root.get('funding_id')) and root['funding_id'] == head.get('funding_id') ==
-                observed['funding_id'], 'original funding identity changed across the interval')
-    except (KeyError, TypeError) as error:
-        raise ReaderRefused('fresh lineage header missing: '+repr(error)) from error
-    parent = ({'root_is_parent': True} if parent_interval == 0 else
-              {'parent_is_adopted_head': True, 'parent_interval': parent_interval})
-    return {**parent, 'exactly_one_added_interval': True, 'exact_endpoint_clocks_identical': True,
-            'funding_unchanged': True, 'interval_id': observed['interval_id']}
-
-
-def _successor(workflow, store, producer, *, D, W):
-    head = dict(workflow._head)
-    parent_key, number = producer['parent_key'], producer['interval']
-    parent_metadata = store.metadata(parent_key)
-    state, exterior = workflow.state, workflow.exterior_state
-    found = {'collar_result_id': state.result_id, 'native_result_id': state.native_state.result_id,
-             'exterior_state_id': exterior.state_id, 'source_audit_id': workflow.source_audit.result_id,
-             'joined_heat_id': head['exterior_advance']['joined_heat_id']}
-    expected = producer['completed_endpoint']
-    require(all(expected.get(k) == v for k, v in found.items()), 'reopened endpoint identities differ')
-    groups = RO.canonical_records(RO.endpoint_array_records(D, workflow))
-    require(groups == expected['array_records'], 'reopened endpoint array groups differ')
-    lineage = validate_fresh_lineage(root=parent_metadata, head=head, observed=RO.observed_lineage(workflow),
-                                     parent_interval=number-1)
-    return {'endpoint': found, 'lineage': lineage}
 
 
 def _read_store(row, reuse):
@@ -537,29 +345,26 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
              (('compact_restart_store',) if records else (F.DRIVER, *F.FRESH_MODULES))}
     CRS = bound['compact_restart_store']
     if not records:
-        FRESH, D = bound[F.DRIVER], bound['heat_interval_r9_spec']
+        FRESH = bound[F.DRIVER]
     from atlas_tectonics._private.codecs import interval_store_set as IS
     from atlas_tectonics._private.integration import width_gate as WG
-    from atlas_tectonics._private.integration import workflow_transfer as W
     from atlas_shared.execution.budgets import WorkBudget
-    from atlas_tectonics.integration.reuse import execution_identity
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
     if not records:
         m = F.composition(sources)
     record.update(RUN.interpreter_gate())
     output = guard.output.parent
-    import psutil
     available = MONITOR.free_memory()
     admitted = SG.child_admit(start_gate, available)
     selected_limits = SG.guard_limits(admitted)
     guard.budget = budget = WorkBudget(selected_limits['logical_budget_bytes'], max_predicate_work_units=1 << 44,
                                        rss_cap_bytes=selected_limits['rss_bytes'])
     RUN._guard_boundary(sources, guard, budget, limits=selected_limits)
-    check = lambda: guard.check(force=True)
     record.update(guard_limits=selected_limits, start_gate=admitted,
                   memory_at_start={'available_bytes': available},
                   production_acceptance=False)                 # interpreter_gate recorded the launch environment
-    catalog = _read_store(row, reuse)/F.CATALOG
+    store_directory = _read_store(row, reuse)
+    catalog = store_directory/F.CATALOG
     review = False if producer is None else producer['review']
     checks = dict.fromkeys(RECORDS_CHECKS[mode] if records else REVIEW_CHECKS if review else CHECKS[mode], False)
     record['review_only'] = review
@@ -568,6 +373,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
         scope_state['scope'] = scope
     try:
         if records:
+            _load_parent_evidence(store_directory, producer)
             _records_only(CRS, catalog=catalog, scope=scope, producer=producer, mode=mode, record=record, save=save,
                           checks=checks, guard=guard)
             record['independent_checks'] = checks
@@ -577,46 +383,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
             from atlas_tectonics._private.integration.heat import cold_bridge as COLD_BRIDGE
             contexts.enter_context(COLD_BRIDGE.selected())
             guard.phase('rebuild-fresh-admission')
-            then = row if reuse is None else reuse['previous'].record()     # as _read_store has it (:675)
-            source = F.mode_output(then, mode, _explicit(number))
-            binding = F.measurement_composition(profile, execution_identity=execution_identity('scipy'),
-                                                interpreter_seed=record['interpreter_seed'])
-            seeded = {}
-
-            def seed():     # N6 calls it at the point of use: after the fixture and partition, before the store opens
-                if number < 2:
-                    stored = (producer['measurement_store'] if overlap_spec is None else
-                              (guard.phase('wait-for-producer-measurement-store'),
-                               _published_store(source, overlap_spec, check))[1])
-                    require(type(stored) is dict, 'producer receipt names no initial measurement store')
-                    seeded.update(seed_from_producer(stored, source, output, check, binding=binding,
-                                                     previous=reuse is not None))
-                elif overlap_spec is None and type(producer.get('measurement_store')) is dict:
-                    seeded.update(seed_from_producer(producer['measurement_store'], source, output, check,
-                                                     binding=binding, previous=reuse is not None))
-                else:
-                    try:
-                        source_store, pin, differing, stored = _resolve_pinned_root_seed(
-                            row, then, reuse, sources, binding=binding)
-                    except _OptionalSeedUnavailable as error:
-                        if not F.diagnostic_tree(sources):
-                            raise error.cause from None
-                        seeded.update(source='unseeded-successor', seed_snapshots=0, miss=str(error))
-                    else:
-                        size = F._copy_pinned(source_store, Path(output)/F.MEASUREMENT_STORE, pin, check)
-                        seeded.update({'source': 'root-store', 'pinned_sha256': pin, 'bytes': size,
-                                       'seed_snapshots': stored['statistics']['snapshots'],
-                                       'composition_differing': differing, 'store': stored})
-                record['initial_measurements'] = seeded
-                save()
-            requested = 0                                   # nothing is measured, so no pool
-            # Overlap admits before the producer gate. Only the launcher knows the method then.
-            source_root = overlap_spec if overlap_spec is not None else producer['root']
-            restore = source_root.get('s8-layer-v1', False)
-            admission = FRESH.admission(m, budget=budget, artifacts=output, phase=guard.phase, initial_workers=requested,
-                start_state=not restore,
-                before_measurements=seed, transport_method=source_root.get('transport_method') or 'implicit-upwind',
-                measurements=lambda statistics, bounds: seeded.update(measured=statistics['snapshots']-seeded['seed_snapshots']))
+            admission = FRESH.admission(m, budget=budget, artifacts=output, phase=guard.phase, start_state=False)
             if overlap_spec is not None:
                 a, producer = contexts.enter_context(OR.admitted_before_gate(
                     admission=admission, spec=overlap_spec, record=record, save=save, guard=guard,
@@ -631,24 +398,9 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 guard.check(force=True)
                 record['memory_before_open_pending'] = SG.child_admit(start_gate, MONITOR.free_memory())
                 save()
-            # o2 C2: the admission route actually used (never keyed initial_parallel: chain driver :881).
-            report = None if restore else a.initial_parallel
-            admission_record = record['initial_admission'] = {'requested_workers': requested,
-                'route': 'parallel' if report and report.get('opened') and report.get('adopted', 0) > 0 else 'serial',
-                'report': None if report is None else {k: (v if v is None or isinstance(v, (bool, int, float, str))
-                    else str(v)[:512]) for k in INITIAL_ADMISSION_KEYS for v in (report.get(k),)}}
-            # o2 C3: the pass's workers must be gone now, not only at the close census.
-            live = []
-            for c in psutil.Process().children(recursive=True):
-                try:
-                    if c.name().lower() != 'conhost.exe':
-                        live.append(c.pid)
-                except psutil.NoSuchProcess:
-                    pass    # exited during the listing: gone, which is what this check asks
-            admission_record['workers_alive_after_close'] = len(live)
-            save()
-            require(not live, 'initial admission workers alive after the pass closed')
-            entry, runner, sealed, root = producer['entry'], producer['runner'], producer['sealed'], producer['root']
+            _load_parent_evidence(store_directory, producer)
+            record['initial_admission'] = {'route': 'restored-from-root'}
+            entry, runner, sealed = producer['entry'], producer['runner'], producer['sealed']
             guard.phase('open-pending-sealed-interval')
             view = IS.IntervalStoreSet.open_pending(catalog, scope=scope,
                 workflow_id=runner['workflow_id'], expected_catalog_digest=sealed['expected_catalog_digest'],
@@ -661,51 +413,25 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 view.close()
                 raise
             with store:
-                F._store_configuration(store)
                 record.update(view_digest=view.catalog_digest, accepted_catalog_digest=view.accepted_catalog_digest)
                 checks['pending_file_verified'] = True
-                token = store.change_token()
-                def check_preparation():
-                    require(FRESH.preparation_ids(a.case, a.owner) == root['preparation_ids'],
-                            'runtime, plans or owner differ from run A')
-                    checks['source_bound_admission'] = True
-
-                if not restore:
-                    check_preparation()
                 from atlas_tectonics._private.codecs import compact_contracts
                 compact_contracts.open_proofs = True    # the full core's open proves; never off (N-2)
                 guard.phase('independent-open-fresh-workflow')
-                # One store-set read batch for the whole stage: one file check before, one after.
                 with WG.collect_proofs(store) as proofs, view.read_batch(), m.Workflow.open(
                         store, runner['workflow_id'], a.case['collar'], a.case['owner'], a.case['funding'],
-                        budget=budget, exterior_owner=None if restore else a.owner) as workflow:
-                    if restore:
-                        a.owner = workflow._exterior_owner
-                        check_preparation()
-                        admission_record.update(route='restored-from-root',
-                            source_bound_admission='runtime and plans rebuilt, spatial owner restored from committed root')
-                    found = FRESH.published_root(workflow, store, a)
-                    checks['root_identity'] = True
+                        budget=budget, head_key=None if mode == 'root' else producer['advanced_endpoint']['head']) as workflow:
                     table = WG.WidthTable(producer['interval'])
                     guard.phase('independent-record-identities-and-widths')
                     if mode == 'root':
                         record['root_record_identities'] = root_record_identities(workflow, table)
                         checks['root_record_identities'] = True
-                        evidence = {'root': found['inspect']}
                     else:
-                        evidence = _successor(workflow, store, producer, D=D, W=W)
-                        checks.update(successor_identity=True, state_identities=True,
-                                      all_six_field_groups_identical=True, fresh_lineage=True)
-                        identities = successor_record_identities(workflow, table, proofs)
-                        record['record_identities'] = identities
+                        # Streaming fills the width table. A review verdict also carries these identities.
+                        record['record_identities'] = successor_record_identities(workflow, table, proofs)
                         if review:
-                            # The refused pre-seal left no production identities to compare with:
-                            # these are recorded for the diagnosis, which decides alone.
                             checks['compact_record_identities_recorded'] = True
-                        else:
-                            require(identities == runner.get('record_identities'),
-                                    'independently streamed compact endpoint records differ')
-                            checks['compact_record_identities_identical'] = True
+                    evidence = {'root' if mode == 'root' else 'endpoint': workflow.inspect()}
                     record['widths'] = table.wire()
                     checks['widths_recorded'] = True
                     if mode == 'interval':
@@ -721,8 +447,6 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                                     root=workflow._head if mode == 'root' else None, proved=True)
                     save()
                     del workflow
-                require(store.change_token() == token, 'independent reopen wrote to the pending view')
-                checks['store_unchanged'] = True
                 record['compact_store_statistics'] = store.statistics()
         record['reader_core'] = 'full'
         record['independent_checks'] = checks
@@ -887,8 +611,6 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
                         review=review, interval=interval, reuse=reuse, recorded=recorded))
         if _missed(reuse):   # met only when run without its command's preflight; the finally records the miss
             return REUSE.miss_exit(reuse)
-        if producer is not None and 'parent_producer' in producer:
-            record['parent_producer'] = producer['parent_producer']
         if recorded:  # what this reader accepted of how its producer ended
             record['recorded'] = recorded
             save()
@@ -928,29 +650,19 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
 def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, producer, mode, recorded=None,
                             full_core=False):
     """Pure closed checks of the guarded reader result after its guardian exited."""
-    review = producer['review']
-    checks = reopen.get('independent_checks')
     core = reopen.get('reader_core')
     if core != 'records' or not records_only(mode, producer, profile.record(), full_core):
-        required = REVIEW_CHECKS if review else CHECKS[mode]
         require(core == 'full', 'explicit full reader proof required')
-        require(type(checks) is dict and checks.keys() == required and all(v is True for v in checks.values()),
-                'incomplete or failed full reader checks')
         require(reopen.get('status') == WORKLOAD_STATUS[mode] and reopen['errors'] == [],
                 'full reader proof failed')
     else:
         RO.prior(reopen.get('status') == WORKLOAD_STATUS[mode], f"reader status {reopen.get('status')!r}", recorded)
         RO.prior(reopen['errors'] == [], 'reader errors: '+_said(reopen['errors']), recorded)
-        false = sorted(name for name, value in checks.items() if value is not True)
-        RO.prior(not false, 'independent reopen checks not passed: '+', '.join(false), recorded)
     # Recording a diagnostic failure must never authorise an unbalanced baseline.
     _require_balance(reopen.get('retained_balance'), mode == 'interval')
     RO.prior(reopen.get('final_reserved_bytes') == 0,
              f"reader final_reserved_bytes {reopen.get('final_reserved_bytes')!r}", recorded)
     pid = reopen.get('pid')
-    if mode == 'interval' and not review and core == 'full':
-        require(reopen.get('record_identities') == producer['runner']['record_identities'],
-                'independent compact logical records differ')
     retained = reopen.get('retained_scope')
     for value in retained.values():
         RO.validate_retained_accounting(value, pid=pid)

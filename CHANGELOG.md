@@ -3,6 +3,19 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev847 - 2027-01-01
+
+### Optimisations
+
+- Interval 1 and full readers restore the saved grid and materials. Each process restores only its starting state. Later producers and full readers open the head named by the lineage directly (#138).
+- Remove cross-process copying of initial measurements, its options and repeated comparisons of saved records. An interrupted root can still resume its own measurements (#138).
+
+### Tools
+
+- Successor producers now check the previous run outcome once when choosing workers. The producer no longer accepts `--record-failed-prior`. Readers and finalisers keep the option for their own inputs. An earlier parent profile alone no longer blocks a later producer.
+- A reader or finaliser opening an old interval 2 made with the manual producer override no longer repeats the interval 1 refusal.
+- Use the chain driver and package from the same release. Eligible finished intervals with older journal commands remain reusable.
+
 ## 0.1.0.dev846 - 2027-01-01
 
 - Reuse compiled JSON scans, owner hashes, radial material data and transport storage widths across repeated work (#138). Keep cancellation ahead of compilation and preserve migration and projection checks.

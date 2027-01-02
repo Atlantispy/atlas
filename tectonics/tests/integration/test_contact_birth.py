@@ -59,10 +59,11 @@ class EarthWorld(unittest.TestCase):
             record, arrays, identity = saved(state.record()), state.arrays(), state.state_id
             owner_id = definition.pop('owner_id')
             record.pop('state_id', None)
-            with PreparedSpatialOwner.from_saved(self.case['funding'], self.case['collar'], saved(definition), record,
-                                                 arrays, budget=self.budget) as again:
-                self.assertEqual((again.owner_id, again.initial_state.state_id), (owner_id, identity))
-                history = saved(again.initial_state.record())[KEY]
+            with PreparedSpatialOwner.from_saved(self.case['funding'], self.case['collar'], saved(definition),
+                                                 budget=self.budget) as again:
+                state = again.restore(record, arrays)
+                self.assertEqual((again.owner_id, state.state_id), (owner_id, identity))
+                history = saved(state.record())[KEY]
         # The boundary between the two plates at 1573 K has no layer. The other two share plate 0.
         self.assertEqual(history['retired'], {})
         (group_id, group), = history['active'].items()

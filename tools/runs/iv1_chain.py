@@ -340,7 +340,7 @@ atlas_runtime.py fresh, reader atlas_tectonics/_private/integration/reopen_fresh
   2 root reader     <reader route> --mode root --launch
   3 root finalise   <reader route> --mode root --finalise
   4 root adopt      <reader route> --mode root --adopt
-  5-8               the same for --mode interval (run B, seeded by run A)
+  5-8               the same for --mode interval (run B)
 
 r2 keeps every r1 rule and binds no build: package, interpreter, .pth, delivery, entries, routes and
 the optional layout tool are all pinned in the config. New in r2: any reparse point is refused
@@ -417,7 +417,7 @@ JOURNAL_EVENTS_NAME = 'CHAIN-JOURNAL.events.jsonl'
 CHAIN_VALIDITY = {'production_acceptance': False, 'scientific_acceptance': False, 'experimental': True}
 EARLIER_SCHEMAS = ('atlas.iv1-chain-journal.r4', 'atlas.iv1-chain-journal.r5', 'atlas.iv1-chain-journal.r6',
                    JOURNAL_SCHEMA)   # r4 has no checkpoints, so nothing is reused
-PLACEHOLDER = '0'*64                     # run B's seed in its pre-launch call before run A exists (_seed checks form)
+PLACEHOLDER = '0'*64                     # adopted(N-1) pin in calls made before launch
 DRY_STATUS = 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION'                 # run_fresh_interval.py:1549
 WORKERS_SITE = 'atlas_tectonics/_private/integration/fresh_interval_driver.py'  # width configuration site
 SELECTED_FIRST = 'import sys; sys.path[:0] = sys.argv[1:]\n'    # a probe's words: selected_pythonpath_roots
@@ -426,7 +426,6 @@ LIMITS_PROBE = (SELECTED_FIRST + 'import json\nfrom atlas_tectonics._private.int
 OWNED = ('adopted-', 'reader-verdict-')  # leftovers of these names are never moved: a person decides
 SAVE_TRIES, SAVE_WAIT_SECONDS = 150, .2     # 30 s: any open handle on the journal refuses the replace (WinError 5)
 REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
-SEED_REUSED, SEED_MISS = ('FULL_REUSE', 'MISSES_MEASURED'), 'MISS_UNSEEDED'  # run_fresh_interval.py:483-484
 SEALED = {'root': 'SEALED_ROOT_AWAITING_READER', 'interval': 'SEALED_INTERVAL_AWAITING_READER'}
 REOPENED = {'root': 'PASS_ROOT_REOPENED_PENDING_FINALISE', 'interval': 'PASS_INTERVAL_REOPENED_PENDING_FINALISE'}
 READER_PASS = {'root': 'PASS_ROOT_INDEPENDENT_REOPEN', 'interval': 'PASS_INTERVAL_INDEPENDENT_REOPEN'}
@@ -949,6 +948,15 @@ def spec_aside(argv):
     if at < len(words):
         words[at] = None
     return words
+
+
+def seed_aside(argv):
+    """Ignore the measurement pair in a pre-dev847 step 5 command."""
+    if type(argv) is list and '--seed-receipt-sha256' in argv:
+        at = argv.index('--seed-receipt-sha256')
+        if argv[at+2:at+3] == ['--seed-store-sha256']:
+            return argv[:at]+argv[at+4:]
+    return argv
 
 
 def is_sha(value):
@@ -1964,7 +1972,7 @@ def check_pool(receipt, bound):
             'route_counts': routes, 'largest_call_all_workers_computed': largest_all}
 
 
-def check_receipt(path, status, *, pin, prior, seeded=False, diagnostic=False):
+def check_receipt(path, status, *, pin, prior):
     """prior(ok, what): place 2, the status tests (decision 285); production_acceptance stays a refusal."""
     receipt, digest = read_json(path, pin=pin)
     status_ok = receipt.get('status') == status
@@ -1972,13 +1980,6 @@ def check_receipt(path, status, *, pin, prior, seeded=False, diagnostic=False):
     prior(status_ok, f'{path} status {receipt.get("status")} is not {status}')
     prior(clean_ok, f'{path} records errors or retained reservations')
     require(receipt.get('production_acceptance') is False, f'{path} production_acceptance is not False')
-    if seeded:
-        reused = receipt.get('reused_initial_cache')
-        reused_ok = (type(reused) is dict and reused.get('status') in SEED_REUSED and
-                     reused.get('counts_agree_with_bytes') is True)
-        miss_ok = (diagnostic and type(reused) is dict and reused.get('status') == SEED_MISS and
-                   status_ok and clean_ok)
-        require(reused_ok or miss_ok, 'run B did not reuse run A measurements cleanly')
     return receipt, digest
 
 
@@ -2147,8 +2148,6 @@ class Chain:
         workspace = Path(profile['workspace'])
         self.attempt = Path(profile['output_directory'])
         self.store = Path(profile['store_directory'])
-        self.transport_method = 'implicit-upwind'  # run A creates a new root with this default
-        self.s8_root = False
         self.queries = workspace/profile['completed_query_directory']
         self.journal_dir = Path(config['journal_directory']).absolute()
         self.env = {}                                   # built after the pre-checks, inside the journaled try
@@ -2938,8 +2937,6 @@ class Chain:
                                                   **({'from': str(source)} if why is None else {'reason': why})}
         if why:
             return ()
-        # Forward the issued selection to the guarded child without reading the chain journal again.
-        self.env['ATLAS_CHAIN_ROOT_MEASUREMENTS'] = json.dumps([self.profile_sha, str(source)])
         return ('--resume-measurements', str(source))
 
     def earlier_save_words(self, mode):
@@ -2973,22 +2970,6 @@ class Chain:
             return ()
         return (*(word for build in dict.fromkeys(builds) for word in ('--prior-execution-identity', build)),
                 '--prior-legacy-family', 'query', '--prior-legacy-family', 'enclosure')
-
-    def seed_words(self, mode, seed):
-        """D-3 (decision 726): step 5 across a package change other than reader files only keeps its seed and names
-        the earlier profile, which P-2 has verified against the earlier journal. Journaled as added_argv."""
-        change = self.package_change
-        if mode != 'interval' or seed is None or (change is not None and change['reader_files_only']):
-            return ()
-        root = next(step for step in self.journal['steps'] if step['step'] == '1-root-producer')
-        if 'reused_from' not in root:
-            return ()
-        node = self._resolve_producer_node(root['step'], root, root['reused_from'])     # maybe several updates back
-        if _node_identity(node) == self._current_identity():
-            return ()
-        argv = node['steps'][root['step']]['argv']
-        return ('--reuse-previous-run', argv[argv.index('--profile') + 1],
-                '--reuse-previous-run-sha256', node['profile_sha256'])
 
     def reuse(self, name, argv, outputs):
         """The earlier entry when every R1 condition holds for this step, else None (and nothing later is reused)."""
@@ -3142,6 +3123,8 @@ class Chain:
         """R1's command test; under RP (P-3) equal once the profile words are set aside, J1's being the earlier profile's.
         o4: an overlap reader's --overlap-spec value (this launcher's process and nonce) is set aside too."""
         then, now = spec_aside(then), spec_aside(now)
+        if name == '5-interval-producer':
+            then = seed_aside(then)
         own = self.bytecode_words()
         if type(now) is list and now[1:1 + len(own)] == own:
             stripped_then = self._strip_own_bytecode(then, origin)
@@ -3628,11 +3611,11 @@ class Chain:
         for mode in modes:
             k = stage_index(mode)
             if k >= 2:
-                launch = self.producer_argv(mode, None, PLACEHOLDER)    # D-8
+                launch = self.producer_argv(mode, PLACEHOLDER)    # D-8
             elif name == f'{k*4+1}-{mode}-producer':
                 launch = argv
             else:
-                launch = self.producer_argv(mode, None if k == 0 else (PLACEHOLDER, PLACEHOLDER))
+                launch = self.producer_argv(mode)
             dry = [word for word in launch if word != '--launch']
             done = run_child(dry, env=self.env, cwd=self.journal_dir, capture_output=True, text=True, timeout=600)
             lines = done.stdout.strip().splitlines()
@@ -3650,9 +3633,9 @@ class Chain:
         require_reviewed = not (diagnostic_profile(self.profile) and self.package_change is not None and
                                 not self.config['capture'])
         return issue_checks(self.config, require_reviewed=require_reviewed)
-    def producer_argv(self, mode, seed, parent=None):
+    def producer_argv(self, mode, parent=None):
         args, _ = self.booking(mode)
-        extra = [] if seed is None else ['--seed-receipt-sha256', seed[0], '--seed-store-sha256', seed[1]]
+        extra = []
         if parent is not None:                                    # r21: interval N >= 2, adopted(N-1) pin
             extra = extra+['--parent-adopted-sha256', parent]
         if self.config.get('open_proofs', False):                 # r21: proof-mode arm, producers only (D-9)
@@ -3848,7 +3831,7 @@ class Chain:
         require(len(entry['outputs']) == len(outputs), f'{name} did not write every expected output')
         return entry
 
-    def stage(self, mode, seed=None, parent=None):
+    def stage(self, mode, parent=None):
         n = stage_index(mode)
         pkg_mode = stage_mode(mode)
         receipt_path = self.attempt/folder('run', mode)/'run.json'
@@ -3857,24 +3840,23 @@ class Chain:
         expected_outputs = [receipt_path, *store_names]
         if pkg_mode == 'interval':
             expected_outputs.extend(check3_artifacts(receipt_path).values())
-        name, argv = f'{n*4+1}-{mode}-producer', self.producer_argv(mode, seed, parent)
+        name, argv = f'{n*4+1}-{mode}-producer', self.producer_argv(mode, parent)
         if mode in self.overlap_stages:                                   # o4
             entry = self.reuse(name, argv, expected_outputs)              # a pair is reused whole or launched whole
             if entry is None:
-                return self.overlap_stage(mode, seed, expected_outputs)
+                return self.overlap_stage(mode, expected_outputs)
             self.journal['steps'].append(entry)
             self.log_reused(entry)
         else:
             entry = self.run(name, argv, expected_outputs, peak,
-                             lambda: (*self.seed_words(mode, seed), *self.earlier_save_words(mode),
-                                      *self.producer_profile_words))   # D-3
-        receipt, producer_sha = self.producer_checks(mode, entry, seed)
+                             lambda: (*self.earlier_save_words(mode), *self.producer_profile_words))
+        receipt, producer_sha = self.producer_checks(mode, entry)
         self.passed(entry)
         if self.config.get('stop_after') == name:                          # r20: the step limit
             raise StepLimit(name)
         return self.reader_steps(mode, receipt, producer_sha)
 
-    def producer_checks(self, mode, entry, seed):
+    def producer_checks(self, mode, entry):
         """o4: stage()'s checks after the producer, moved unchanged but for the checkpoint (the caller's)."""
         n = stage_index(mode)
         pkg_mode = stage_mode(mode)
@@ -3885,8 +3867,7 @@ class Chain:
         step = entry['step']
         receipt, producer_sha = check_receipt(
             receipt_path, SEALED[pkg_mode], pin=entry['outputs'][str(receipt_path)],
-            prior=lambda ok, what: self.prior(ok, step, what), seeded=seed is not None,
-            diagnostic=diagnostic_profile(self.profile))
+            prior=lambda ok, what: self.prior(ok, step, what))
         entry['status'] = receipt['status']
         check_heat_record(receipt, pkg_mode)
         if pkg_mode == 'interval':
@@ -3954,13 +3935,6 @@ class Chain:
             self.journal[check3_key(n)] = {'status': 'RECORDED', **measured}
             if measured['heat_peak_below_reread_peak'] is not True:
                 self.journal['diagnostic_only'] = True
-            self.save()
-        else:
-            # TC condition 4: r5 only yields this report (fresh_interval_driver.py:131). A build that records it needs
-            # its reviewed check before run B, so a recorded one stops here instead of passing unchecked.
-            require(not find_key(receipt, 'initial_parallel'),
-                    'run A records an initial_parallel report: its condition-4 check must be reviewed for this build')
-            entry['initial_parallel'] = 'NOT RECORDED (fresh_interval_driver.py:131 only yields it)'
             self.save()
         return receipt, producer_sha
 
@@ -4214,13 +4188,13 @@ class Chain:
         except (OSError, ChainStop):
             return
 
-    def overlap_stage(self, mode, seed, expected_outputs):
+    def overlap_stage(self, mode, expected_outputs):
         """o4 (chain_overlap_r4.py:953-1072): the producer and an admitted-ahead reader, each through its entry's own
         --launch wrapper (launch route r1 option B). Overlap launcher r1 s2 steps 1-7; the post-producer and reader
         checks are stage()'s own. r13: the first-launch work first; no profile hash or probe before the launch or the
         gate (K43; review W-2); each step journaled with its command; one checkpoint for the pair."""
         n = stage_index(mode)
-        producer_argv = self.producer_argv(mode, seed)
+        producer_argv = self.producer_argv(mode)
         producer_name = f'{n*4+1}-{mode}-producer'
         self.pause_point(producer_name)
         self.first_launch(producer_name, producer_argv)
@@ -4232,8 +4206,6 @@ class Chain:
         store_names = [self.store/f'{kind}-interval-{n:04d}.json' for kind in ('runner-record', 'sealed-awaiting-reader')]
         attempt = str(self.attempt.resolve())
         spec = {'schema': OR.SPEC_SCHEMA, 'gate_path': str(OR.gate_path(attempt, mode, n)), 'attempt': attempt,
-                'transport_method': self.transport_method,
-                **({'s8-layer-v1': True} if self.s8_root else {}),
                 'stage': mode, 'interval': n, 'profile_sha256': self.profile_sha,
                 'launcher': OG.process_identity(os.getpid()), 'launcher_nonce': secrets.token_hex(32),
                 'timeout_seconds': settings['wait_seconds'][mode], 'wait_basis': settings['wait_basis']}
@@ -4283,7 +4255,7 @@ class Chain:
             record['free_cores_at_launch'] = machine_at_launch(self.config)
             record['start_utc'] = utc()
             producer = start('producer', producer_argv, run, producer_name,
-                             [*self.seed_words(mode, seed), *self.earlier_save_words(mode), *measurements,
+                             [*self.earlier_save_words(mode), *measurements,
                               *self.producer_profile_words])
             args, _ = self.booking('reader-'+mode)
             began = time.monotonic()
@@ -4315,7 +4287,7 @@ class Chain:
             guard = LP._read(run['guard']) or {}
             require(guard.get('status') == 'STOPPED' and guard.get('workload_exit_confirmed') is True,
                     'producer guard receipt is not STOPPED with workload_exit_confirmed')
-            receipt, producer_sha = self.producer_checks(mode, produced, seed)
+            receipt, producer_sha = self.producer_checks(mode, produced)
             require(reader_task is None or not self.recorded_step(produced['step']),         # r15 (review W-3)
                     f'{produced["step"]} was recorded while its reader waits: no gate; a resume runs the reader after it')
             pins = dict(zip(('producer_receipt_sha256', 'guard_receipt_sha256', 'runner_sha256', 'sealed_sha256'),
@@ -4432,14 +4404,8 @@ class Chain:
                 self.stage('interval2', parent=adopted_parent)
                 start_k = 3
             else:
-                root_receipt, root_sha = self.stage('root')
-                self.transport_method = root_receipt.get('published_root', {}).get('transport_method') or 'implicit-upwind'
-                self.s8_root = root_receipt.get('published_root', {}).get('s8-layer-v1', False)
-                stored = root_receipt.get('initial_measurement_store')
-                require(type(stored) is dict and is_sha(stored.get('sha256')) and type(stored.get('filename')) is str,
-                        'run A does not name its measurement store')
-                seed = None if self.s8_root else (root_sha, stored['sha256'])
-                self.stage('interval', seed=seed)
+                self.stage('root')
+                self.stage('interval')
                 start_k = 2
             for k in range(start_k, intervals + 1):
                 prev_k = k - 1
