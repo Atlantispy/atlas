@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev850 - 2027-01-01
+
+### Documentation
+
+- The shared engineering index now links regional mechanics, workflow exports, saved states and New World tools to their implementations and describes when to use them. (#138)
+
 ## 0.1.0.dev849 - 2027-01-01
 
 ### Optimisations
