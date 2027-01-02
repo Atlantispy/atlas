@@ -233,12 +233,6 @@ class CompactRestartStore:
                 finally:
                     self._read_scope_depth -= 1
 
-    def _intervals(self):
-        head = self.store_set.head
-        if head is None:
-            return ()
-        return tuple(sorted({head.interval, *head.reference_intervals()}, reverse=True))
-
     def _alias(self, invocation):
         if self.candidate is not None:
             locator = self.candidate.find_manifest(invocation)
@@ -254,8 +248,9 @@ class CompactRestartStore:
         return ref
 
     @contextmanager
-    def _segment(self, invocation):
-        ref = self._alias(invocation)
+    def _segment(self, invocation, ref=None):
+        if ref is None:
+            ref = self._alias(invocation)
         if ref is None:
             yield None
             return
@@ -296,15 +291,16 @@ class CompactRestartStore:
         """Estimated work to rebuild a native manifest, from the canonical size in the snapshot's identity."""
         return 8 * max(self.limits.max_manifest_bytes, view._owner.value['identity']['canonical_bytes'])
 
-    def _manifest(self, invocation):
-        with self._read_scope(), self._segment(invocation) as view:
+    def _manifest(self, invocation, ref=None):
+        with self._read_scope(), self._segment(invocation, ref) as view:
             if view is None:
                 return None
             with self._workspace(self._manifest_work(view)):
                 return self._manifest_from_segment(invocation, view)
 
-    def metadata(self, invocation):
-        with self._read_scope(), self._segment(invocation) as view:
+    def metadata(self, invocation, *, ref=None):
+        """``ref``: this state's catalogue entry's ``head``, for a read-only store. Without it, search."""
+        with self._read_scope(), self._segment(invocation, ref) as view:
             if view is None:
                 return None
             if 'external' not in view._owner.value['metadata']:
@@ -472,12 +468,12 @@ class CompactRestartStore:
             result = np.frombuffer(self._output(held.value), dtype=dt)
         return start, result
 
-    def iter_chunks(self, invocation, array_name, *, budget=None):
+    def iter_chunks(self, invocation, array_name, *, budget=None, ref=None):
         # K3: one view for the iteration (one index walk); each chunk still leaves only after
         # its own scope's closing sweep. A seal or new interval between chunks refuses.
         with ExitStack() as opened:
             with self._read_scope(budget=budget):
-                view = cast('SegmentView', opened.enter_context(self._segment(invocation)))
+                view = cast('SegmentView', opened.enter_context(self._segment(invocation, ref)))
                 with view.info.array(array_name) as descriptor:
                     info = descriptor.value
             width = self.limits.chunk_bytes // np.dtype(info.dtype).itemsize
@@ -488,16 +484,16 @@ class CompactRestartStore:
             with self._lock:
                 opened.close()
 
-    def get(self, invocation, *, budget=None):
+    def get(self, invocation, *, budget=None, ref=None):
         with self._read_scope(budget=budget):
-            manifest = self._manifest(invocation)
+            manifest = self._manifest(invocation, ref)
             if manifest is None:
                 return None
             arrays = manifest['arrays']
             del manifest        # its metadata can be large and isn't read here
-            return self._read_arrays(invocation, arrays, budget)
+            return self._read_arrays(invocation, arrays, budget, ref)
 
-    def _read_arrays(self, invocation, arrays, budget):
+    def _read_arrays(self, invocation, arrays, budget, ref=None):
         """Selected descriptors from this snapshot's manifest within its read scope."""
         if not arrays:
             return {}
@@ -505,7 +501,7 @@ class CompactRestartStore:
         result = {}
         with (self._read_scope(budget=budget),
               self._workspace(total + 2 * self.limits.chunk_bytes, budget, category='restart-get'),
-              self._segment(invocation) as view):
+              self._segment(invocation, ref) as view):
             for name, desc in arrays.items():
                 with view.info.array(name) as descriptor:
                     info = descriptor.value
@@ -519,36 +515,6 @@ class CompactRestartStore:
                 result[name] = np.frombuffer(self._output(buffer), dtype=dt).reshape(desc['shape'])
                 del buffer
         return result
-
-    def snapshot_keys(self):
-        """Explicit streamed logical-alias census; never an implicit history cache."""
-        self._live()
-        intervals = self._intervals()
-        if self.candidate is not None:
-            intervals = (self.candidate.interval, *intervals)
-        for interval in intervals:
-            pin = None
-            if self.candidate is not None and interval == self.candidate.interval:
-                db = self.candidate._db
-            else:
-                pin = self.store_set.borrow_handle(interval)
-                db = pin.value._db
-            cursor = db.execute('SELECT id FROM snapshots ORDER BY id')
-            try:
-                for (key,) in cursor:
-                    with self._workspace(8 * self.limits.max_manifest_bytes, category='restart-alias-scan'):
-                        if pin is None:
-                            parsed = N.ArrayStore._manifest(self.candidate, key)
-                        else:
-                            parsed = parse(pin.value.manifest(key))
-                        meta = parsed['metadata']
-                        if type(meta) is dict and meta.get('schema') == ALIAS_SCHEMA:
-                            self._alias(key)
-                            yield key
-            finally:
-                cursor.close()
-                if pin is not None:
-                    pin.close()
 
     def change_token(self):
         with self._read_scope():
@@ -594,24 +560,7 @@ class CompactRestartStore:
         self._live()
         scope = self.scope.stats()
         local = self.candidate.local_statistics() if self.candidate is not None else {}
-        entries = self.store_set._entries()
-        # Scalar diagnostic aggregation only: routine statistics must not build
-        # or authenticate a decoded all-history inventory. Explicit evidence
-        # consumers use snapshot_keys(), which checks every selected alias.
-        snapshots = 0
-        for interval in self._intervals():
-            with self.store_set.borrow_handle(interval) as owner:
-                snapshots += owner.value._db.execute(
-                    "SELECT count(*) FROM snapshots WHERE json_extract(body, '$.metadata.schema')=?",
-                    (ALIAS_SCHEMA,)).fetchone()[0]
-        if self.candidate is not None:
-            snapshots += self.candidate._db.execute(
-                "SELECT count(*) FROM snapshots WHERE json_extract(body, '$.metadata.schema')=?",
-                (ALIAS_SCHEMA,)).fetchone()[0]
-        return dict(snapshots=snapshots,
-            database_bytes=sum((self.catalog_path.parent / e.filename).stat().st_size for e in entries)
-                + (self.candidate.path.stat().st_size if self.candidate is not None else 0),
-            operations=dict(self._stats), candidate=local,
+        return dict(operations=dict(self._stats), candidate=local,
             last_sealed_candidate=self._last_sealed_candidate,
             put_usage=list(self._put_usage),
             omitted_earlier_put_usage=max(0, self._stats['puts'] - len(self._put_usage)),

@@ -92,8 +92,7 @@ SAME_PROCESS_REOPEN_DROPPED = ('dropped by owner decision; '
 SUCCESSOR_CHECKS = ('live_head_identity', 'live_head_advanced_exactly_one_interval',
     'live_root_workflow_and_funding_unchanged', 'successor_head_persisted',
     'persisted_head_equals_live_head', 'persisted_successor_links_parent', 'persisted_parent_unchanged',
-    'persisted_root_unchanged', 'clock_advanced_and_persisted', 'no_further_successor',
-    'store_unchanged_during_checks')
+    'persisted_root_unchanged', 'clock_advanced_and_persisted', 'no_further_successor')
 class RestartRefused(ValueError, AtlasError):
     pass
 
@@ -483,10 +482,9 @@ def publish_and_reopen(store, base, *, budget, check, phase, prepare_next=False,
             store.start_next_interval(producer_identity=producer_identity, runtime_identity=runtime_identity,
                                       query_quota_bytes=query_quota_bytes)
     phase('cold-reopen-migrated-root')
-    token = store.change_token()
     with CollarWorkflow.open_migrated(store, workflow_id, base, budget=budget) as workflow:
-        require(type(workflow) is CollarWorkflow and workflow.inspect() == before and
-                store.change_token() == token, 'migration root cold reopen changed state or wrote to store')
+        require(type(workflow) is CollarWorkflow and workflow.inspect() == before,
+                'migration root cold reopen changed state')
         check()
         yield workflow
 
@@ -540,7 +538,6 @@ def _successor_checks(workflow, *, store, before, parent, root_bytes, budget):
         require(condition, 'driver did not persist exactly one valid successor: '+name)
 
     require(workflow._store is store, 'driver did not persist exactly one valid successor: workflow store replaced')
-    token = store.change_token()
     after = workflow.inspect()
     head = workflow._head
     try:
@@ -566,7 +563,6 @@ def _successor_checks(workflow, *, store, before, parent, root_bytes, budget):
         refuse('clock_advanced_and_persisted', after['time_s'] > before['time_s'] and
                stored['state']['fields']['time_s'] == after['time_s'])
         refuse('no_further_successor', store.metadata(W.workflow_key('successor', after['head'])) is None)
-        refuse('store_unchanged_during_checks', store.change_token() == token)
     except (KeyError, TypeError) as error:
         raise RestartRefused('driver did not persist exactly one valid successor: '
                              'successor metadata incomplete: '+repr(error)) from error

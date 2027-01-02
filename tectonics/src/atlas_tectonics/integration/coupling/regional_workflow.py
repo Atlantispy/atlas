@@ -478,10 +478,11 @@ class CollarWorkflow:
         return self
 
     @classmethod
-    def open(cls, store, workflow_id, collar, owner, funding, *, budget, head_key=None):
+    def open(cls, store, workflow_id, collar, owner, funding, *, budget, head_key=None, root=None):
         """Open the head named by a sealed lineage, or walk from the root without a key."""
         from atlas_tectonics.integration.coupling.spatial_owner import PreparedSpatialOwner
-        root = store.metadata(cls._key('root', workflow_id))
+        if root is None:
+            root = store.metadata(cls._key('root', workflow_id))
         exterior_owner = PreparedSpatialOwner.from_saved(funding, collar, root['exterior_owner'], budget=budget)
         try:
             self = cls._issued(store, collar, owner, funding, root, budget, exterior_owner)

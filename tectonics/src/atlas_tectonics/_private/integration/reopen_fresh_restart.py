@@ -109,11 +109,6 @@ def reader_output(row, mode, interval=None, *, fallback=False):
 adopted_path, approval_path, review_approval = F.adopted_path, F.approval_path, F.review_approval
 
 
-def _root_record(root):
-    """Run A's published root record: closed shape, producer provenance, compact bounds."""
-    return root
-
-
 def _said(errors):
     """An error list as text: each error's type and message."""
     return '; '.join(f"{e.get('type')}: {e.get('message')}" if type(e) is dict else repr(e) for e in errors)
@@ -136,7 +131,7 @@ def _producer_receipt(receipt, *, profile, mode, consumer_pid, review=False, int
 
 
 def validate_producer_receipt(receipt, *, profile, receipt_sha256, runner, sealed, guard_receipt, guard_control,
-                              consumer_pid, mode, root_runner=None, review=False, interval=None,
+                              consumer_pid, mode, review=False, interval=None,
                               recorded=None, _runner_sha256=None):
     """Read the sealed producer outcome and its recorded head."""
     number = F.interval_number(mode, interval)
@@ -145,19 +140,7 @@ def validate_producer_receipt(receipt, *, profile, receipt_sha256, runner, seale
     RO._producer_limits(receipt)
     interval, entry = number, sealed['entry']
     runner_sha = sha256(F.canonical(runner)).hexdigest() if _runner_sha256 is None else _runner_sha256
-    if mode == 'root':
-        expected = {'root': runner['root']}
-    else:
-        if number >= 2:
-            lineage = runner['lineage']
-            root = {'root_key': lineage['root_key']}
-            parent_key = lineage['head_key']
-        elif root_runner is not None:
-            root = _root_record(root_runner.get('root'))
-            parent_key = root['root_key']
-        else:
-            root = parent_key = None
-        expected = {'root': root, 'advanced_endpoint': runner['advanced_endpoint'], 'parent_key': parent_key}
+    expected = {'root': runner['root']} if mode == 'root' else {'advanced_endpoint': runner['advanced_endpoint']}
     return dict(expected, mode=mode, interval=interval, receipt_sha256=receipt_sha256, producer_pid=pid,
                 runner=runner, runner_sha256=runner_sha, sealed=sealed, entry=entry, review=review)
 
@@ -169,17 +152,12 @@ def _parent_evidence(directory, number):
     return verdict['widths'], verdict.get('retained_balance')
 
 
-def _load_parent_evidence(directory, producer, *, need_balance=True):
-    """Attach parent widths/totals after producer availability. Fetches legacy IV1 root_key only if totals are needed and missing."""
+def _load_parent_evidence(directory, producer):
+    """Attach parent widths and saved totals after producer availability."""
     number = producer['interval']
     if number == 0:
         return
-    widths, balance = _parent_evidence(directory, number)
-    if need_balance and balance is None and number == 1 and producer.get('parent_key') is None:
-        root = _root_record(F.read_record(F.runner_record_path(directory, 0),
-                                          schema=F.RUNNER_RECORD_SCHEMA).get('root'))
-        producer['root'], producer['parent_key'] = root, root['root_key']
-    producer['parent_widths'], producer['parent_balance'] = widths, balance
+    producer['parent_widths'], producer['parent_balance'] = _parent_evidence(directory, number)
 
 
 def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, review=False, interval=None,
@@ -251,10 +229,11 @@ def _require_balance(balance, interval):
                 'retained accounted balance did not close')
 
 
-def _record_balance(store, producer, record, guard, *, root=None, proved=False):
+def _record_balance(store, producer, record, guard, *, root=None, root_applies=None, proved=False):
     from atlas_tectonics._private.integration.retained_balance import pending_balance
     guard.phase('retained-balance')
-    balance = pending_balance(store, producer, root=root, cancel=guard.check, proved=proved)
+    balance = pending_balance(store, producer, root=root, root_applies=root_applies,
+                              cancel=guard.check, proved=proved)
     record['retained_balance'] = balance
     _require_balance(balance, producer['interval'] > 0)
 
@@ -283,11 +262,12 @@ def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, 
         checks['pending_file_verified'] = True
         guard.phase('records-only-widths')
         if mode == 'root':
-            head = store.metadata(producer['root']['root_key'])
+            ref = view._entry(0).head
+            head = store.metadata(producer['root']['root_key'], ref=ref)
             state = head['exterior_state']
             table = WG.WidthTable(producer['interval'])
             record['root_record_identities'] = _native_records(store, head['key'], state['record_blobs'],
-                                                               budget=scope.run_budget, table=table)
+                                                               budget=scope.run_budget, table=table, ref=ref)
             checks['root_record_identities'] = True
         else:
             table = WG.WidthTable.from_wire(runner['widths'])
@@ -381,8 +361,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
         scope_state['scope'] = scope
     try:
         if records:
-            need_balance = producer['runner'].get('retained_balance') is None
-            _load_parent_evidence(store_directory, producer, need_balance=need_balance)
+            _load_parent_evidence(store_directory, producer)
             _records_only(CRS, catalog=catalog, scope=scope, producer=producer, mode=mode, record=record, save=save,
                           checks=checks, guard=guard)
             record['independent_checks'] = checks
@@ -427,39 +406,47 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 from atlas_tectonics._private.codecs import compact_contracts
                 compact_contracts.open_proofs = not recover_widths    # off for legacy width recovery
                 guard.phase('independent-open-fresh-workflow')
-                with (nullcontext(None) if recover_widths else WG.collect_proofs(store)) as proofs, view.read_batch(), m.Workflow.open(
-                        store, runner['workflow_id'], a.case['collar'], a.case['owner'], a.case['funding'],
-                        budget=budget, head_key=None if mode == 'root' else producer['advanced_endpoint']['head']) as workflow:
-                    table = WG.WidthTable(producer['interval'])
-                    guard.phase('independent-record-identities-and-widths')
-                    if mode == 'root':
-                        record['root_record_identities'] = root_record_identities(workflow, table)
-                        checks['root_record_identities'] = True
-                    elif recover_widths:
-                        # Width-only stream: zero _scanned SHA-256 hashing, size comparison or identity dicts.
-                        _, mesh_scope = WG._successor_records(workflow, table, None, prove=False)
-                        WG._mesh(workflow, mesh_scope, table, prove=False)
-                    else:
-                        # Streaming fills the width table. A review verdict also carries these identities.
-                        record['record_identities'] = successor_record_identities(workflow, table, proofs)
-                        if review:
-                            checks['compact_record_identities_recorded'] = True
-                    if not recover_widths:
-                        record['evidence'] = {'root' if mode == 'root' else 'endpoint': workflow.inspect()}
-                    record['widths'] = table.wire()
-                    checks['widths_recorded'] = True
-                    if mode == 'interval':
-                        record['width_gate'] = (
-                            WG.gate(WG.WidthTable.from_wire(producer['parent_widths']), table)
-                            if producer['interval'] == 1 else
-                            WG.gate_next(WG.WidthTable.from_wire(producer['parent_widths']), table))
-                        checks['width_gate_evaluated'] = True
-                    # Reuse logical proofs only when proofs were collected.
-                    _record_balance(store, producer, record, guard,
-                                    root=workflow._head if mode == 'root' else None,
-                                    proved=not recover_widths)
-                    save()
-                    del workflow
+                with (nullcontext(None) if recover_widths else WG.collect_proofs(store)) as proofs, view.read_batch():
+                    from atlas_tectonics._private.integration.retained_balance import balance_applies
+                    saved_root = store.metadata(None, ref=view._entry(0).head)
+                    root_applies = (balance_applies(None, saved_root)
+                                    if mode == 'interval' and producer.get('parent_balance') is None else None)
+                    with m.Workflow.open(
+                            store, runner['workflow_id'], a.case['collar'], a.case['owner'], a.case['funding'],
+                            budget=budget, head_key=None if mode == 'root' else producer['advanced_endpoint']['head'],
+                            root=saved_root) as workflow:
+                        del saved_root
+                        table = WG.WidthTable(producer['interval'])
+                        guard.phase('independent-record-identities-and-widths')
+                        if mode == 'root':
+                            record['root_record_identities'] = root_record_identities(workflow, table)
+                            checks['root_record_identities'] = True
+                        elif recover_widths:
+                            # Width-only stream: zero _scanned SHA-256 hashing, size comparison or identity dicts.
+                            _, mesh_scope = WG._successor_records(workflow, table, None, prove=False)
+                            WG._mesh(workflow, mesh_scope, table, prove=False)
+                        else:
+                            # Streaming fills the width table. A review verdict also carries these identities.
+                            record['record_identities'] = successor_record_identities(workflow, table, proofs)
+                            if review:
+                                checks['compact_record_identities_recorded'] = True
+                        if not recover_widths:
+                            record['evidence'] = {'root' if mode == 'root' else 'endpoint': workflow.inspect()}
+                        record['widths'] = table.wire()
+                        checks['widths_recorded'] = True
+                        if mode == 'interval':
+                            record['width_gate'] = (
+                                WG.gate(WG.WidthTable.from_wire(producer['parent_widths']), table)
+                                if producer['interval'] == 1 else
+                                WG.gate_next(WG.WidthTable.from_wire(producer['parent_widths']), table))
+                            checks['width_gate_evaluated'] = True
+                        # Reuse logical proofs only when proofs were collected.
+                        _record_balance(store, producer, record, guard,
+                                        root=workflow._head if mode == 'root' else None,
+                                        root_applies=root_applies,
+                                        proved=not recover_widths)
+                        save()
+                        del workflow
                 record['compact_store_statistics'] = store.statistics()
         record['reader_core'] = 'widths' if recover_widths else 'full'
         record['independent_checks'] = checks

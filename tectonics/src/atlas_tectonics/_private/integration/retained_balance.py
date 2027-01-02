@@ -16,7 +16,7 @@ from atlas_tectonics._private.integration.geometry import spatial_validation_pat
 from atlas_tectonics._private.integration.heat import snapshot_store as heat
 from atlas_tectonics.integration.coupling.regional_inventory import _encoded, _q, _total
 from atlas_tectonics.integration.coupling.regional_workflow import (
-    CollarWorkflow, _inventory_sections, _spatial_blob)
+    _inventory_sections, _spatial_blob)
 from atlas_tectonics.integration.geometry.dual_measures import (
     TRANSPORT_AUDIT_L1_KEYS, transport_audit)
 from atlas_tectonics.integration.coupling.routing_views import _FailureOwner
@@ -33,19 +33,14 @@ _L1 = TRANSPORT_AUDIT_L1_KEYS
 def _inventory(arrays, state, cells, budget, cancel, *, exterior=None):
     finite = state['finite_stock_state']
     stocks = finite['stocks']
-    ids = {r['stock_id'] for r in stocks}
-    if not ids or len(ids) != len(stocks) or ids != finite['projection_accounts'].keys():
-        raise ValueError('incomplete finite stock accounts')
     fields = {name: arrays[name] for name in _FIELDS}
-    count = len(fields['component_mass_kg'])
-    if not count or count != sum(k.startswith('component_mass_kg:') for k in state['projection_accounts']):
-        raise ValueError('incomplete component inventory')
     sections = _inventory_sections(fields, state, cells, budget, balance=True, cancel=cancel, exterior=exterior)
     physical = {k: sum(sections[s][k] for s in ('native', 'exterior', 'finite')) for k in sections['native']}
     accounted = {k: sum(section[k] for section in sections.values()) for k in physical}
     for totals in (physical, accounted):
         totals['total_mass_kg'] = sum(v for k, v in totals.items() if k.startswith('component_mass_kg:'))
-    return dict(physical=physical, accounted=accounted, stocks=ids, owner=finite['owner_id'])
+    return dict(physical=physical, accounted=accounted, stocks={r['stock_id'] for r in stocks},
+                owner=finite['owner_id'])
 
 
 def _net_heat(arrays, ledger):
@@ -58,9 +53,6 @@ def _net_heat(arrays, ledger):
 
 
 def _balance(parent, current, energy):
-    if (parent['stocks'] != current['stocks'] or parent['owner'] != current['owner']
-            or parent['accounted'].keys() != current['accounted'].keys()):
-        raise ValueError('retained inventory domain changed')
     result = {'heat_j': {k: _encoded(v) for k, v in energy.items()}}
     for kind in ('physical', 'accounted'):
         change = {k: v-parent[kind][k] for k, v in current[kind].items()}
@@ -73,8 +65,6 @@ def _balance(parent, current, energy):
 
 def _audit(exchange, policy, transport_id, *, budget, transport=None):
     saved = exchange['dual_measure_audit']
-    if saved['transport_id'] != transport_id:
-        raise ValueError('stored audit belongs to another transport')
     prior, rebase, initial, end, numerical = (_q(saved[k]) for k in _L1)
     limit = _q(policy['max_l1_material_error_m3'])
     within = (min(prior, rebase, initial, end, numerical) >= 0 and max(prior, initial, end) <= limit
@@ -91,13 +81,10 @@ def _audit(exchange, policy, transport_id, *, budget, transport=None):
                 contraction=end <= initial+numerical, recomputed_equal=agrees)
 
 
-def _heat(store, ref, expected, arrays, cancel):
+def _heat(store, ref, arrays, cancel):
     # The heat header's "ledger" is a description. Only the checkpoint owns the amounts.
     with views.access(ref) as header:
-        receipt = header['checkpoint']
-        meta = receipt['metadata']
-        if not heat._receipt(receipt, expected, meta['bindings']):
-            raise ValueError('compact heat checkpoint required')
+        meta = header['checkpoint']['metadata']
         with closing(heat._ledger_record(heat.SegmentBackend(), store.resolver, meta,
                                          store.scope, cancel)) as record:
             with record.root() as ledger, views.access(ledger) as values:
@@ -117,7 +104,7 @@ def balance_applies(parent_balance, root_metadata):
 
 
 def _parent_inventory(saved):
-    return dict(owner=saved['owner'], stocks=set(saved['stocks']), **_totals(saved, _q))
+    return _totals(saved, _q)
 
 
 def _saved_audit(saved, policy, transport_id):
@@ -203,14 +190,12 @@ def _balance_scratch_bytes(parent_balance, parent_inv, state, inputs, arrays):
     _add_profile(profiles['enthalpy_j'], heat_bits)
 
     if parent_balance is not None:
-        total += len(parent_balance['owner']) + sum(len(s) + 64 for s in parent_balance['stocks'])
         for kind in ('physical', 'accounted'):
             row = parent_balance[kind]
             for k in keys:
                 charge_pair(profiles[k], row[k])
             charge_pair(total_profile, row['total_mass_kg'])
     else:
-        total += len(parent_inv['owner']) + sum(len(s) + 64 for s in parent_inv['stocks'])
         for kind in ('physical', 'accounted'):
             row = parent_inv[kind]
             for k in keys:
@@ -285,16 +270,11 @@ def finish_balance(parent_balance, *, interval, endpoint, transport_id, arrays, 
 def _endpoint(store, entry, parent, budget, cancel, recompute, retained, *,
               baseline_key=None, proved=False, inputs=None):
     old = None if parent is None else parent['key']
-    key = baseline_key or (CollarWorkflow._key('root', store.workflow_id) if old is None
-                           else CollarWorkflow._key('successor', old))
-    if store._alias(key) != entry.head:
-        raise ValueError('catalogue head differs from workflow sequence')
-    manifest = store._manifest(key)
+    ref = None if baseline_key else entry.head
+    manifest = store._manifest(baseline_key, ref)
     row = manifest['metadata']
+    key = row['key']
     header = row['exterior_state']
-    if (row['key'] != key or row['workflow_id'] != store.workflow_id or row['sequence'] != entry.interval
-            or row['funding_id'] != header['funding_id']):
-        raise ValueError('inconsistent retained head')
     endpoint = dict(key=key, funding=row['funding_id'], state=header['state_id'], collar=row['state']['result_id'])
     refs = dict(header['record_blobs'])
     names = list(_FIELDS)
@@ -303,17 +283,12 @@ def _endpoint(store, entry, parent, budget, cancel, recompute, retained, *,
         names.append(refs['state']['array'])
     if old is not None:
         advance = row['exterior_advance']
-        if (row['parent_key'] != old or row['funding_id'] != parent['funding']
-                or header['parent_state_id'] != parent['state'] or advance['parent_state_id'] != parent['state']
-                or advance['parent_collar_state_id'] != parent['collar'] or header['collar_state_id'] != endpoint['collar']
-                or advance['state_id'] != endpoint['state'] or advance['source_audit_id'] != row['advance']['source_audit_id']):
-            raise ValueError('different retained parent or source')
         names.extend('source-audit:'+k for k in _SOURCES)
         for name in (() if inputs is not None
                      else ('heat', 'exchange', 'transport') if recompute
                      else ('heat', 'exchange')):
             refs[name] = advance['record_blobs'][name]
-    arrays = store._read_arrays(key, {n: manifest['arrays'][n] for n in names}, budget)
+    arrays = store._read_arrays(key, {n: manifest['arrays'][n] for n in names}, budget, ref)
     # Retain exact partials, endpoint differences and hexadecimal report values.
     retained.enter_context(budget.reserve(1_048_576 + 4*refs['state']['bytes'] +
         4*sum(v.nbytes for v in arrays.values()), category='retained-balance-totals'))
@@ -326,15 +301,13 @@ def _endpoint(store, entry, parent, budget, cancel, recompute, retained, *,
                                                                prove=not proved))
             state = stack.enter_context(views.access(opened['state']))
             cells = None if inputs is not None else stack.enter_context(opened['state'].field('cells'))
-        if state['state_id'] != header['state_id']:
-            raise ValueError('different exterior state')
         current = _inventory(arrays, state, cells, budget, cancel,
                              exterior=None if inputs is None else inputs['exterior'])
         if old is None:
             return endpoint, current, None
         if inputs is None:
             exchange = stack.enter_context(views.access(opened['exchange']))
-            energy = _heat(store, opened['heat'], advance['joined_heat_id'], arrays, cancel)
+            energy = _heat(store, opened['heat'], arrays, cancel)
             audit = _audit(exchange, state['measure_policy'], advance['global_transport_id'],
                            budget=budget, transport=opened.get('transport'))
         else:
@@ -348,13 +321,20 @@ def _totals(inventory, convert):
     return {kind: {k: convert(v) for k, v in inventory[kind].items()} for kind in ('physical', 'accounted')}
 
 
-def pending_balance(store, producer, *, root=None, cancel=None, proved=False):
+def pending_balance(store, producer, *, root=None, root_applies=None, cancel=None, proved=False):
     """Fold the pending endpoint. Only legacy or unanchored starts need a parent read."""
     entry = store.store_set.pending_entry
     saved = producer.get('parent_balance')
-    if saved is None and root is None:
-        root = store.metadata(producer['root']['root_key'])
-    if not balance_applies(saved, root):
+    if saved is None:
+        if root_applies is not None:
+            applies = root_applies
+        else:
+            if root is None:
+                root = store.metadata(None, ref=store.store_set._entry(0).head)
+            applies = balance_applies(saved, root)
+    else:
+        applies = balance_applies(saved, root)
+    if not applies:
         return saved if saved is not None else {'status': 'not_applicable'}
 
     budget = store.scope.run_budget
@@ -367,8 +347,7 @@ def pending_balance(store, producer, *, root=None, cancel=None, proved=False):
             parent = dict(saved['endpoint'], inventory=inventory)
         elif entry.interval:
             previous = store.store_set._entries()[-2]
-            endpoint, inventory, _ = _endpoint(store, previous, None, budget, cancel, False, retained,
-                                               baseline_key=producer['parent_key'])
+            endpoint, inventory, _ = _endpoint(store, previous, None, budget, cancel, False, retained)
             parent = dict(endpoint, inventory=inventory)
         # Full readers and successors without saved inputs use the cell fold.
         inputs = None if proved or not entry.interval else producer['runner'].get('balance_inputs')

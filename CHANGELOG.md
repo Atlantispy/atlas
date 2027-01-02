@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev860 - 2027-01-02
+
+- Compact run statistics no longer open earlier files to count snapshots or sum file sizes. Removed the unused `snapshots` and `database_bytes` totals and the `snapshot_keys`, `_intervals` and `borrow_handle` helpers. (#138)
+- The balance report, summary exporter and fresh readers use catalogue references for known endpoints, including older saves. The balance report uses the saved key for migrated compact roots. Producers still search for the parent when totals are missing so the next file records its dependencies. (#138)
+- Plain compact workflow and cold-parent reads build one array index. Mesh and native reads release it before using their own readers. (#138)
+- Opening a catalogue opens the newest file. Missing earlier files surface on first use. (#138)
+- Migrated readers no longer repeat the producer’s original-file hash or recheck saved history and write tokens. Ordinary copies lose the final pair of reader hashes. Producer verification and separate copy checks remain. Readers accept older receipts listing the former checks. (#138)
+
 ## 0.1.0.dev859 - 2027-01-02
 
 ### Optimisations

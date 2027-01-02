@@ -349,8 +349,7 @@ def materialise(*, original_store, admission, native, collar, execution,
                 source_producer=source_producer, budget=budget, check=check)
         base = W.bind_migrated_base(native_transfer=transferred, spatial_transfer=spatial,
             geometry_transfer=bridge, interval=interval, partition=partition,
-            historical_admission=admission, runtime_admission=runtime, budget=budget,
-            original_store=original_store if scope is not None else None)
+            historical_admission=admission, runtime_admission=runtime, budget=budget)
         del capsule, binding, graph, groups, root, head, inventory, scratch
         yield base
     finally:

@@ -678,12 +678,6 @@ class IntervalStoreSet:
         result = cls(catalog_path, scope=scope, workflow_id=catalog.workflow_id,
                      catalog=catalog, catalog_digest=identity, owner=owner, access=_access)
         try:
-            # Validate closure paths/existence, but open only head now; ancestors lazily.
-            required = {catalog.entries[-1].interval,
-                        *catalog.entries[-1].reference_intervals()}
-            for i in required:
-                entry = catalog.entries[i]
-                relative_file(result.catalog_path.parent, entry.filename, existing=True)
             result._handle(catalog.entries[-1].interval, cancel=cancel)
             return result
         except BaseException:
@@ -812,11 +806,6 @@ class IntervalStoreSet:
             return owner
 
     @_serial
-    def borrow_handle(self, interval, *, cancel=None):
-        """Explicit paid pin for a long-lived view; no raw unowned handle escape."""
-        return self._handle(interval, cancel=cancel).retain()
-
-    @_serial
     def assert_cached_read_safe(self, *, cancel=None):
         """Fresh identity/path/sidecar checks for open handles."""
         check_cancel(cancel)
@@ -887,14 +876,12 @@ class IntervalStoreSet:
         head = self.head
         if head is None:
             return None
-        for interval in sorted({head.interval, *head.reference_intervals()}, reverse=True):
-            handle = self._handle(interval, cancel=cancel)
-            try:
+        for interval in head.newest_first():
+            handle = self._handle(interval, cancel=cancel, validate=False)
+            if handle.value.contains('snapshots', snapshot_key):
                 body = handle.value.manifest(snapshot_key, batched=self._batched())
-            except KeyError:
-                continue
-            return _owned(self.scope, LIMITS.max_manifest_bytes, lambda: body, cancel=cancel,
-                          dependencies=(handle,))
+                return _owned(self.scope, LIMITS.max_manifest_bytes, lambda: body, cancel=cancel,
+                              dependencies=(handle,))
         return None
 
     @_serial

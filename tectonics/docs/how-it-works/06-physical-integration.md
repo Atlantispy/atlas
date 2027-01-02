@@ -3727,8 +3727,9 @@ python -B -m atlas_tectonics._private.integration.retained_balance interval-cata
 
 From Python, use [`report_catalog`](../../src/atlas_tectonics/_private/integration/retained_balance.py)
 as a context manager with the adopted catalogue path and an existing retained
-`scope`. Consume the report inside the context. The reader supports fresh
-finite-stock differential chains with a native root and compact successors.
+`scope`. Consume the report inside the context. The reader supports finite-stock differential chains with a native or
+migrated compact root and compact successors. It reads each endpoint by its
+catalogue reference and uses the key stored with that endpoint.
 It reads the collar and source arrays, exterior cells, retained stocks and
 two exact energy terms from the heat checkpoint. Missing inputs stop the read.
 

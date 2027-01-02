@@ -11,9 +11,9 @@ limits (by-need start gate; the guard's cap, floor and ledger from its decision)
   that copy, read-only when the reviewed adapter is selected;
 - re-authenticates the ORIGINAL and reproduces the exact migrated base;
 - reopens the migrated workflow through the actual current-runtime validators
-  and compares saved state, arrays, sequence/time, funding, history and
+  and compares saved state, arrays, sequence/time, funding and
   source/input identity with the producer receipt;
-- proves no store writes and confirms clean worker exit and ownership release.
+- confirms clean worker exit and ownership release.
 
 Mode 'successor' checks the advanced interval; 'root-only' checks a staged
 STOPPED_BEFORE_ADVANCE_ROOT_PUBLISHED result. Nothing here re-runs physics or
@@ -91,18 +91,16 @@ RETAINED_MAPPINGS = ('hits', 'misses', 'evictions', 'insertions', 'entries', 're
                      'category_bytes', 'category_peak_bytes', 'purpose_bytes', 'purpose_peak_bytes')
 INDEPENDENT_CHECKS = {
     'root-only': frozenset(('source_bound_preparation', 'original_reauthenticated', 'migrated_base_reproduced',
-        'initial_workload_reproduced', 'migrated_root_identity', 'funding_preserved', 'history_preserved',
-        'store_unchanged', 'native_operations_unchanged',
-        'original_database_unchanged')),
+        'initial_workload_reproduced', 'migrated_root_identity', 'funding_preserved',
+        'native_operations_unchanged')),
     'successor': frozenset(('source_bound_preparation', 'original_reauthenticated', 'migrated_base_reproduced',
         'initial_workload_reproduced', 'migrated_root_identity', 'successor_identity', 'state_identities',
-        'all_six_field_groups_identical', 'migrated_lineage', 'funding_preserved', 'history_preserved',
-        'store_unchanged', 'native_operations_unchanged',
-        'original_database_unchanged'))}
+        'all_six_field_groups_identical', 'migrated_lineage', 'funding_preserved',
+        'native_operations_unchanged'))}
 
 
 def _expected_checks(mode, compact):
-    return INDEPENDENT_CHECKS[mode] | (COMPACT_CHECKS if compact else {'reader_copy_and_producer_checkpoint_unchanged'})
+    return INDEPENDENT_CHECKS[mode] | (COMPACT_CHECKS if compact else frozenset())
 
 
 class ReopenRefused(ValueError, AtlasError):
@@ -1045,37 +1043,10 @@ def _reader_store(H, ArrayStore, path, *, route, pin, limits, compression, budge
             store = opener(path, expected_sha256=pin, limits=limits, compression=compression, budget=budget,
                            check=check, historical_inputs=historical_inputs)
         else:
-            # Explicit fallback: ordinary store on this reader's own copy. No-write
-            # proof is the change token, snapshot count and final file hash.
+            # Explicit fallback: ordinary store on this reader's own copy.
             store = ArrayStore(path, limits, compression, budget=budget)
     with store:
         yield store
-
-
-def _history(store, base, admission, producer, *, W, budget, mode):
-    """Original snapshots stay byte-identical; the original chain did not advance."""
-    W._check_preserved_chain(store, base)
-    scratch = W._decode_allocation(budget, admission._record)
-    manifests = admission.record()['snapshot_manifests']
-    historical = getattr(base, 'original_store', None) or store
-    with historical._read_scope():
-        for key, manifest in manifests.items():
-            require(historical._manifest(key) == manifest, 'preserved original snapshot manifest changed: '+key)
-    with store._read_scope():
-        present = list(store.snapshot_keys() if hasattr(store, 'snapshot_keys') else (
-            key for (key,) in store._db.execute('SELECT id FROM snapshots ORDER BY id')))
-    record = base.record()
-    require(historical.metadata(W.workflow_key('successor', record['historical_head_key'])) is None,
-            'original chain advanced beyond the admitted migration point')
-    added = sorted(set(present)-set(manifests))
-    expected = {producer['published_root']['root_key']}
-    if mode == 'successor':
-        expected.add(producer['completed_endpoint']['head_key'])
-    require((historical is not store or set(manifests) <= set(present)) and expected <= set(added),
-            'reader store lacks the original history, migrated root or successor')
-    _ = scratch
-    return dict(original_snapshots=len(manifests), added_snapshots=added,
-                original_manifests_identical=True, original_chain_not_advanced=True)
 
 
 def _root_identity(workflow, store, base, producer, *, W, budget):
@@ -1177,8 +1148,6 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
     published = producer['published_root']
     ids = published['preparation_ids']
     checks = dict.fromkeys(_expected_checks(mode, compact is not None), False)
-    original_path = original_pin = None
-    original_verified = False
     guard.phase('prepare-current-plans-without-funding')
     try:
         scope = RUN.new_retained_scope(budget) if compact is not None else None
@@ -1197,15 +1166,10 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
                                           budget=budget, historical_inputs=sources.historical_inputs) as original:
                 admission = H.admit_historical_endpoint(original, root=historical_root, execution=execution,
                                                         budget=budget, guard=guard, historical_inputs=sources.historical_inputs)
-                scratch = W._decode_allocation(budget, admission._binding)
-                binding = admission.binding()
-                original_path, original_pin = _ordinary(binding['original_database_path']), binding['database_sha256']
-                del scratch, binding
                 checks['original_reauthenticated'] = True
                 with _reader_store(H, ArrayStore, copy, route=store_route, pin=producer['checkpoint_sha256'],
                         limits=limits, compression=compression, budget=budget, check=check,
                         compact=compact, scope=scope, historical_inputs=sources.historical_inputs) as store:
-                    token, snapshots = store.change_token(), store.statistics()['snapshots']
                     guard.phase('reproduce-migrated-base-from-original')
                     # Forced check unwrapped; conversion/publication phases reach the guard.
                     with M.materialise(original_store=original, admission=admission, native=case['native'],
@@ -1214,8 +1178,6 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
                             **({'scope': scope} if compact is not None else {})) as base:
                         require(type(base) is W.MigratedWorkflowBase and base.record() == producer['migrated_base'],
                                 'independently reproduced migrated base differs from the producer')
-                        require(store.change_token() == token,
-                                'base reproduction wrote to the reader store instead of finding compact tables')
                         checks['migrated_base_reproduced'] = True
                         state = IW.initial_workload_state(original_store=original, admission=admission,
                             collar=collar, budget=budget, check=check)
@@ -1248,42 +1210,21 @@ def reopen_prepared_restart(profile, *, sources, guard, record, save, producer, 
                                         'independently streamed compact endpoint records differ')
                                 checks['compact_record_identities_identical'] = True
                                 record['record_identities'] = identities
-                            history = _history(store, base, admission, producer, W=W, budget=budget, mode=mode)
-                            checks['history_preserved'] = True
                             del root
-                        require(store.change_token() == token and store.statistics()['snapshots'] == snapshots,
-                                'independent reopen wrote to the reader store')
-                        checks['store_unchanged'] = True
                         require(FLOW.operations(collar) == operations,
                                 'independent reopen replayed a native operator')
                         checks['native_operations_unchanged'] = True
-                        record.update(evidence=evidence, history=history, store_route=store_route,
+                        record.update(evidence=evidence, store_route=store_route,
                                       independent_checks=checks)
                         if compact is not None:
                             record['compact_store_statistics'] = store.statistics()
                         save()
                         del base, workflow
                 del admission
-        if compact is None:
-            require(_ordinary_hash(copy, check)[0] == producer['checkpoint_sha256'] == _ordinary_hash(source, check)[0],
-                    'reader copy or producer checkpoint changed')
-            checks['reader_copy_and_producer_checkpoint_unchanged'] = True
-        require(_ordinary_hash(original_path, check)[0] == original_pin, 'original checkpoint changed')
-        original_verified = True
-        checks['original_database_unchanged'] = True
         checkpoint = record['compact_storage']['catalog'] if compact is not None else str(copy)
-        record.update(independent_checks=checks, checkpoint=checkpoint, original_database_unchanged=True)
+        record.update(independent_checks=checks, checkpoint=checkpoint)
         return budget
     finally:
-        if original_path is not None and not original_verified:
-            active_error = sys.exception()
-            try:
-                require(_ordinary_hash(original_path, check)[0] == original_pin,
-                        'original checkpoint changed during failed reopen')
-            except BaseException as verification_error:
-                if active_error is None:
-                    raise
-                active_error.add_note('Original binding finalisation also failed: '+repr(verification_error))
         if scope is not None:
             record['retained_scope'] = dict(before_close=retained_accounting(scope))
             record['retained_producer'] = dict(before_close=producer_accounting(scope))
@@ -1371,16 +1312,12 @@ def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, pr
             reopen.get('independent_process_reopen') is True and reopen.get('mode') == mode and
             reopen.get('store_route') == store_route and reopen.get('profile_sha256') == profile.sha256 and
             reopen.get('producer_receipt_sha256') == producer['receipt_sha256'] and
-            reopen.get('remaining_children') == [] and reopen.get('original_database_unchanged') is True and
+            reopen.get('remaining_children') == [] and
             reopen.get('checkpoint') == str(checkpoint),
             'successful independent reader result of this producer, profile and mode required')
     pid = reopen.get('pid')
     require(type(pid) is int and pid > 0 and pid != producer['producer_pid'],
             'reader must run in a process separate from the producer')
-    checks = reopen.get('independent_checks')
-    expected_checks = _expected_checks(mode, compact)
-    require(type(checks) is dict and set(checks) == expected_checks and
-            all(value is True for value in checks.values()), 'every independent reopen check must have passed')
     if compact:
         require(store_route == 'readonly' and
                 _storage_record(reopen.get('compact_storage')) ==

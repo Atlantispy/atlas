@@ -152,6 +152,12 @@ class CatalogEntry:
         return (self.references.ranges if type(self.references) is References
                 else _ranges(i for i, _ in self.references))
 
+    def newest_first(self):
+        """This interval, then those it refers to, latest first. Sealing stores them in ascending order."""
+        yield self.interval
+        for first, last in reversed(self.reference_ranges()):
+            yield from range(last, first-1, -1)
+
     def to_wire(self, schema=CATALOG_SCHEMA):
         """Full pairs, as run records and older catalogs hold them; ranges only inside a range catalog."""
         if schema == RANGE_SCHEMA:

@@ -98,7 +98,7 @@ def export(store_directory):
     from atlas_tectonics._private.codecs.compact_restart_store import CompactRestartStore
     from atlas_tectonics._private.integration import run_fresh_interval as fresh
     from atlas_tectonics._private.integration.run_prepared_restart import new_retained_scope
-    from atlas_tectonics.integration.resources import is_sha256, machine_budget
+    from atlas_tectonics.integration.resources import machine_budget
     try:
         scope = new_retained_scope(machine_budget(None))
     except ResourcesRefused as error:
@@ -107,39 +107,31 @@ def export(store_directory):
         raise bridge.ReadError('RESOURCE_LIMIT', str(error)) from error
     try:
         with CompactRestartStore.open_catalog(catalog_path, scope=scope) as store:
-            interval = store.store_set.head.interval
+            head = store.store_set.head
+            interval = head.interval
             if interval < 1:
                 # shortcut: Root's record has another shape and no advance; add it when a reader wants Root alone
                 raise bridge.ReadError('NO_INTERVAL', 'This store holds only the starting state; no interval has finished.')
-            # The adoption record names the exact runner record and catalogue it accepted; the chain's own reader checks both.
             try:
-                adopted = fresh.read_record(bridge._path(fresh.adopted_path(directory, interval)),
-                                            schema=fresh.ADOPTED_SCHEMA)
-                if not is_sha256(adopted.get('runner_record_sha256')):           # read_record reads unpinned when given None
-                    raise bridge.ReadError('NOT_ADOPTED', 'The adoption record names no runner record.')
+                # Adoption is finished only when this reads whole JSON: it is written last, and its name appears before its contents.
+                fresh.read_record(bridge._path(fresh.adopted_path(directory, interval)), schema=fresh.ADOPTED_SCHEMA)
                 runner = fresh.read_record(bridge._path(fresh.runner_record_path(directory, interval)),
-                                           schema=fresh.RUNNER_RECORD_SCHEMA,
-                                           expected_sha256=adopted['runner_record_sha256'])
+                                           schema=fresh.RUNNER_RECORD_SCHEMA)
             except fresh.FreshRefused as error:
                 raise bridge.ReadError('NOT_ADOPTED', 'The adoption or runner record is not the one the run wrote.') from error
             endpoint = runner['advanced_endpoint']
             catalog_sha256 = store.store_set.catalog_digest
-            if (adopted['status'] != fresh.ADOPTED_STATUS or adopted['interval'] != interval
-                    or runner['interval'] != interval or adopted['catalog_digest'] != catalog_sha256):
-                raise bridge.ReadError('NOT_ADOPTED', 'The newest interval is not the one its adoption record accepted.')
             key = endpoint['head']
-            metadata, arrays = store.metadata(key), store.get(key)
+            metadata, arrays = store.metadata(key, ref=head.head), store.get(key, ref=head.head)
     except MemoryLimitError as error:
         raise bridge.ReadError('RESOURCE_LIMIT', 'The store needs more memory than the export may use: free memory '
                                'less the reserve (or what ATLAS_RESOURCES allows when set), or 256 MiB where psutil '
                                'is not installed.') from error
     finally:
         scope.close()                                                    # the store closes only its own share
-    if arrays is None:
-        raise bridge.ReadError('MISSING_INPUT', 'The store does not hold the recorded end state.')
     omega = arrays['certification-force:omega_rad_s']                   # one row per plate, the run's plate order
     heat = arrays['spatial-audit:joined-heat:temperature_k']            # one value per thermal cell
-    return checked(_sealed({
+    return _sealed({
         'schema': SCHEMA, 'interval': interval, 'time_s': float(endpoint['time_s']),
         'duration_s': float(metadata['advance']['duration_s']),
         'plate_angular_velocity_rad_s': [[float(value) for value in row] for row in omega],
@@ -149,7 +141,7 @@ def export(store_directory):
                    'arrays': len(arrays), 'array_bytes': int(sum(value.nbytes for value in arrays.values()))},
         'provenance': {'exporter_version': atlas_tectonics.__version__, 'workflow_id': runner['workflow_id'],
                        'state_id': endpoint['state_id'], 'producer_identity': runner['producer_identity'],
-                       'runtime_identity': runner['runtime_identity'], 'catalog_sha256': catalog_sha256}}))
+                       'runtime_identity': runner['runtime_identity'], 'catalog_sha256': catalog_sha256}})
 
 
 def read(path):

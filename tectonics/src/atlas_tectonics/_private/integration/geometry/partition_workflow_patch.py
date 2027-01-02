@@ -431,11 +431,15 @@ def workflow_arrays(store, key, *, budget):
             if any(name.startswith(PREFIX) for name in arrays):
                 return _aliased_arrays(store, key, arrays, budget)
             meshes = any(name.startswith(Y.PREFIX) for name in arrays)
-            del arrays
+            compact = getattr(store, 'scope', None) is not None
+            if meshes or not compact:
+                del arrays
     if meshes:
         # Mesh aliases only: the tested spatial reader runs unchanged.
         return Y.workflow_arrays(store, key, budget=budget)
-    # No alias of either kind: the ordinary read itself, after this manifest
+    if compact:      # plain compact read: reuse the index already built
+        return store._read_arrays(key, arrays, budget)
+    # No alias of either kind on the native store: ordinary read after this manifest
     # workspace is released, so its peak is unchanged. Snapshot keys are
     # append-only and immutable, so it reads the manifest classified above.
     return store.get(key, budget=budget)

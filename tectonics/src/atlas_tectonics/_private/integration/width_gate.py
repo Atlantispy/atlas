@@ -525,14 +525,14 @@ def _mesh(workflow, scope, table, *, prove=True):
     return result
 
 
-def _native_records(store, root_key, refs, *, budget, table):
+def _native_records(store, root_key, refs, *, budget, table, ref=None):
     """A native root's records: each is one canonical JSON byte array of the root, streamed in
     stored chunks; the width stream is the proved bytes (SHA-256 and length equal the header)."""
     result = {}
     for name in sorted(refs):
         reference = refs[name]
         chunks = (memoryview(chunk).cast('B') for _, chunk in store.iter_chunks(root_key, reference['array'],
-                                                                                budget=budget))
+                                                                                budget=budget, ref=ref))
         proved = {'sha256': reference['sha256'], 'nbytes': reference['bytes']}
         require(_scanned(table, name, chunks) == proved, 'width stream differs from the proved record: '+name)
         result[name] = proved

@@ -153,7 +153,7 @@ def publish_compact_history(store, key, row, *, budget, cancel=None):
 class MigratedWorkflowBase:
     """Owned, validated current endpoint plus separately admitted old history."""
     __slots__ = ('_native', '_spatial', '_bridge', '_interval', '_partition', '_current',
-                 '_historical', '_runtime', '_record', '_endpoint', '_budget', '_original_store')
+                 '_historical', '_runtime', '_record', '_endpoint', '_budget')
 
     def __init__(self, *args, **kwargs):
         raise TypeError('use bind_migrated_base with both actual admissions')
@@ -164,13 +164,9 @@ class MigratedWorkflowBase:
     def record(self):
         return json.loads(self._record)
 
-    @property
-    def original_store(self):
-        return self._original_store
-
 
 def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
-        interval, partition, historical_admission, runtime_admission, budget, original_store=None):
+        interval, partition, historical_admission, runtime_admission, budget):
     """Issue a live base only after both externally authenticated admissions.
 
     Historical/runtime admissions come from separately reviewed adapters.
@@ -179,9 +175,9 @@ def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
     """
     from atlas_tectonics._private.integration import native_transfer as N
     from atlas_tectonics.integration.geometry import differential_geometry as D
-    _scratch = _decode_allocation(budget, historical_admission._record, historical_admission._binding,
+    _scratch = _decode_allocation(budget, historical_admission._record,
         native_transfer._record, spatial_transfer._record, partition._json)
-    capsule, admission = historical_admission.record(), historical_admission.binding()
+    capsule = historical_admission.record()
     chain = capsule['chain_metadata']
     links = tuple(dict(key=row['key'], sequence=row['sequence'], metadata_sha256=digest(row)) for row in chain)
     head = chain[-1]
@@ -197,15 +193,14 @@ def bind_migrated_base(*, native_transfer, spatial_transfer, geometry_transfer,
         geometry_transfer_id=digest(geometry_transfer.record()), current_execution_identity=current,
         current_geometry_id=current_geometry.geometry_id)
     raw = canonical(row)
-    endpoint = canonical(dict(root=chain[0], head=head, head_manifest=capsule['snapshot_manifests'][head['key']],
-        original_database_path=admission.get('original_database_path')))
+    endpoint = canonical(dict(root=chain[0], head=head))
     allocation = N._Allocation(budget, len(raw)+len(endpoint)+8192, category='migrated-workflow-base-retained')
     result = object.__new__(MigratedWorkflowBase)
     for name, value in dict(_native=native_transfer, _spatial=spatial_transfer, _bridge=geometry_transfer,
             _interval=interval, _partition=partition, _current=current_geometry,
             _historical=historical_admission, _runtime=runtime_admission,
             _record=N._RecordBytes(raw, allocation), _endpoint=N._RecordBytes(endpoint, allocation),
-            _budget=budget, _original_store=original_store).items():
+            _budget=budget).items():
         object.__setattr__(result, name, value)
     return result
 
@@ -300,18 +295,6 @@ def migrated_root_payload(base, *, store=None, cancel=None):
         # immutable endpoint payload. Current collar/spatial arrays and headers
         # are separate and can be restored as a parent by the new heat reader.
         yield root, dict(CollarWorkflow._payload(native, spatial.state), **blobs)
-
-
-def _check_preserved_chain(store, base):
-    _scratch = _decode_allocation(base._budget, base._endpoint, base._record)
-    row, endpoint = base.record(), json.loads(base._endpoint)
-    source = store
-    if is_compact_restart_store(store):
-        source = base.original_store
-    key = row['historical_head_key']
-    with source._read_scope():
-        if source._manifest(key) != endpoint['head_manifest']:
-            raise WorkflowTransferRefused('original endpoint manifest changed')
 
 
 def restore_migrated_root(workflow, root, token):
