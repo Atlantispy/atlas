@@ -21,6 +21,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 from numpy.polynomial import legendre
+from threadpoolctl import threadpool_limits
 
 from atlas_tectonics.integration.heat.mimetic_heat import _q
 from atlas_tectonics.regional.execution3d import _cancel
@@ -528,37 +529,39 @@ def solve(record, *, prior, since, top_m, turned, inner, rock, patches, watch, l
     lease.resize(WORKSPACE)
     if course is _UNSET:
         course = contact_outer.changed(prior['outer'], since, top_m, cancel) if prior else None
-    case = _Case(record, since, top_m, course, turned, inner, rock, degree)
-    case.run = run
-    if not all(_covered(case, patch) for patch in patches):
-        raise Refused('a patch beyond the reach of the field')
-    if prior:
-        if prior['change'].shape != case.shape:
-            raise Refused('the saved wall profile is for a different mesh')
-        now = prior['change'], dict(need=prior['need'])
-    else:
-        x, s, z = len(case.depth), case.shape[1], len(case.along)
-        now = np.zeros(case.shape), dict(need={'x+': np.zeros((s, z)), 'z-': np.zeros((x, s)), 'z+': np.zeros((x, s))})
-    found, together = {patch['key']: 0. for patch in patches}, {}
-    for patch in patches:
-        together.setdefault(tuple(patch['window']), []).append(patch)
-    # Speed and heating can jump at a restart even when the saved field is smooth.
-    if ahead:
-        def calls():
-            for start, end in _spans(since):
-                for c in STAGES:
-                    yield from case.asks(start+c*(end-start))
-                if asks:
-                    yield from asks(case, start, end)
-        answers = ahead(calls())
-        case.inner = lambda *ask: next(answers)
-    for start, end in _spans(since):
-        step = Step(case, start, end, now)
-        step.solve(cancel)
-        for window, some in together.items():
-            _pass(window, some, step, found, cancel)
-        if watch:
-            watch(step)
-        now = step.w[-1].copy(), step.data[-1]
-    return Solved({key: float(HEAT_CAPACITY)*heat for key, heat in found.items()},
-                  dict(change=now[0], need=now[1]['need'], outer=course.end if course else top_m, degree=degree))
+    # Native reductions must use the same order with and without collar helpers.
+    with threadpool_limits(1):
+        case = _Case(record, since, top_m, course, turned, inner, rock, degree)
+        case.run = run
+        if not all(_covered(case, patch) for patch in patches):
+            raise Refused('a patch beyond the reach of the field')
+        if prior:
+            if prior['change'].shape != case.shape:
+                raise Refused('the saved wall profile is for a different mesh')
+            now = prior['change'], dict(need=prior['need'])
+        else:
+            x, s, z = len(case.depth), case.shape[1], len(case.along)
+            now = np.zeros(case.shape), dict(need={'x+': np.zeros((s, z)), 'z-': np.zeros((x, s)), 'z+': np.zeros((x, s))})
+        found, together = {patch['key']: 0. for patch in patches}, {}
+        for patch in patches:
+            together.setdefault(tuple(patch['window']), []).append(patch)
+        # Speed and heating can jump at a restart even when the saved field is smooth.
+        if ahead:
+            def calls():
+                for start, end in _spans(since):
+                    for c in STAGES:
+                        yield from case.asks(start+c*(end-start))
+                    if asks:
+                        yield from asks(case, start, end)
+            answers = ahead(calls())
+            case.inner = lambda *ask: next(answers)
+        for start, end in _spans(since):
+            step = Step(case, start, end, now)
+            step.solve(cancel)
+            for window, some in together.items():
+                _pass(window, some, step, found, cancel)
+            if watch:
+                watch(step)
+            now = step.w[-1].copy(), step.data[-1]
+        return Solved({key: float(HEAT_CAPACITY)*heat for key, heat in found.items()},
+                      dict(change=now[0], need=now[1]['need'], outer=course.end if course else top_m, degree=degree))

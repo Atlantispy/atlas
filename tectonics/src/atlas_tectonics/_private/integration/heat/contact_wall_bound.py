@@ -2532,7 +2532,6 @@ class _WallSession:
         them, once the last answer is in. ``early`` has `prefetch`'s arguments: those walls start first, if all of them
         and the helpers fit. Give it only if `drop` runs when required work needs their memory, and no other wall is running."""
         from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait
-        from threadpoolctl import threadpool_limits
         from atlas_shared.execution.budgets import _admit_budgets, _release
         from atlas_shared.machine import resources_gate
         from atlas_tectonics.regional.execution3d import _cancel
@@ -2599,7 +2598,7 @@ class _WallSession:
                 light.incoming = light.cancel = light.interior = light.stages = light.endless = None
                 helpers = ProcessPoolExecutor(count, context, _start_helper,
                                               (light, tuple(map(_pack_interior, sheet.stages)), stop))
-            with ThreadPoolExecutor(width) if width > 1 else nullcontext() as threads, threadpool_limits(limits=1):
+            with ThreadPoolExecutor(width) if width > 1 else nullcontext() as threads:
                 yield dict(ahead=ahead if count else None, run=threads.map if threads else map)
         finally:
             let_go()
