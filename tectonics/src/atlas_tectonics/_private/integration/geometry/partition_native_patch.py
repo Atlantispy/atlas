@@ -11,16 +11,16 @@ The continuation transform reads the old partition's selected fields and source
 region projections. Native construction of the NEW charts/partition is unchanged;
 its chart dictionaries are still live work, not eliminated by this reader seam.
 """
+from array import array
 from dataclasses import dataclass
 import json
 import sys
 from typing import Any, cast
 import weakref
 
+from atlas_shared.execution.budgets import MemoryLimitError
 from atlas_tectonics._private.codecs import mesh_tables as M
 from atlas_tectonics._private.codecs.partition_tables import CompactPartition
-
-
 
 
 def _is_v2(view):
@@ -273,19 +273,21 @@ class MemoryDecoder:
         self._grow_row()
         return text
 
-    def _integer(self, p):
+    def _integer(self, p, node):
         held = self._ints.get(p)
         if held is None:
             a, b = self.int_offsets[p], self.int_offsets[p+1]
-            bits = self.int_exponents[p]+1 if self.int_modes[p] else 8*(b-a)
+            exponent = self.int_exponents[p] if self.int_modes[p] else None
+            bits = exponent+1 if exponent is not None else 8*(b-a)
             self._hold(256+bits//4+bits//3)   # the value, a working copy and its decimal digits, admitted first
-            if self.int_modes[p]:
-                value = 1 << self.int_exponents[p]
+            if exponent is not None:
+                value = 1 << exponent
             else:
                 value = int.from_bytes(self.int_bytes[a:b], 'little')
-            value = -value if self.int_signs[p] else value
-            limbs = (4*len(str(abs(value)))+sys.int_info.bits_per_digit-1)//sys.int_info.bits_per_digit
-            held = self._ints[p] = (value, max(64, sys.getsizeof(0)+limbs*sys.int_info.sizeof_digit))
+            from atlas_tectonics.integration.coupling.routing_views import _integer_json_capacity
+            sign = self.int_signs[p]
+            digits = self.lengths[node] - sign
+            held = self._ints[p] = (-value if sign else value, _integer_json_capacity(digits))
         return held
 
     def decode(self, node):
@@ -327,7 +329,7 @@ class MemoryDecoder:
         if kind == T.BOOL:
             return bool(p)
         if kind == T.INTEGER:
-            value, charge = self._integer(p)
+            value, charge = self._integer(p, node)
             self.capacity += charge-64
             self._grow_row()
             return value
@@ -345,6 +347,168 @@ class MemoryDecoder:
         row = self.decode(self.nodes[index])
         self._grow_row()
         return row, self.capacity
+
+
+_TOKEN_CHUNK = 16384
+_POLL_MASK = 1023
+
+
+class _CapacityDeclined(Exception):
+    """A long escaped token needs the streaming route."""
+
+
+def _run_v2_capacity_pass(record, nodes, n, n_tokens, n_shapes, budget, scratch_bytes):
+    with budget.try_reserve(scratch_bytes, category='routing-diagnostic-decoder') as admitted:
+        if not admitted:
+            return None
+        from atlas_tectonics._private.codecs import record_tables as T
+        from atlas_tectonics.integration.coupling.routing_views import (
+            _integer_json_capacity, _walked_json_capacity,
+        )
+        token_cap = shape_cap = cap = out = raw = None
+        try:
+            access = record._access()
+            column = access.column
+            token_offsets = column('token.offset')
+            shape_offsets = column('shape.offset')
+            shape_keys = column('shape.key')
+            kinds = column('node.kind')
+            payloads = column('node.payload')
+            shapes = column('node.shape')
+            lengths = column('node.length')
+            offsets = column('node.offset')
+            edges = column('edge.child')
+            int_signs = column('int.sign')
+            numerators = column('q.numerator')
+            denominators = column('q.denominator')
+
+            live = record._live
+            poll = 0
+
+            token_cap = array('Q', [0]) * n_tokens
+            for t in range(n_tokens):
+                poll += 1
+                if (poll & _POLL_MASK) == 0:
+                    live()
+                a, b = token_offsets[t], token_offsets[t + 1]
+                span = b - a
+                if span <= _TOKEN_CHUNK:
+                    raw = access.get('token.bytes', a, b)
+                    token_cap[t] = _walked_json_capacity(raw) if b'\\' in raw else 72 + 4 * span
+                    raw = None
+                else:
+                    pos = a
+                    while pos < b:
+                        stop = pos + _TOKEN_CHUNK
+                        if stop > b:
+                            stop = b
+                        raw = access.get('token.bytes', pos, stop)
+                        if b'\\' in raw:
+                            raw = None
+                            raise _CapacityDeclined()
+                        raw = None
+                        pos = stop
+                        poll += 1
+                        if (poll & _POLL_MASK) == 0:
+                            live()
+                    token_cap[t] = 72 + 4 * span
+
+            shape_cap = array('Q', [0]) * n_shapes
+            for s in range(n_shapes):
+                poll += 1
+                if (poll & _POLL_MASK) == 0:
+                    live()
+                sa, sb = shape_offsets[s], shape_offsets[s + 1]
+                m = sb - sa
+                total = 192 + 96 * m + (16 * (m - 1) if m > 1 else 0)
+                for j in range(sa, sb):
+                    total += token_cap[shape_keys[j]]
+                    poll += 1
+                    if (poll & _POLL_MASK) == 0:
+                        live()
+                shape_cap[s] = total
+
+            cap = array('Q', [0]) * n
+            # Children precede their parents. Charge each incoming edge, including repeats.
+            for i in range(n):
+                poll += 1
+                if (poll & _POLL_MASK) == 0:
+                    live()
+                kind = kinds[i]
+                if kind == T.OBJECT or kind == T.ARRAY:
+                    a, b = offsets[i], offsets[i + 1]
+                    if kind == T.OBJECT:
+                        total = shape_cap[shapes[i]]
+                    else:
+                        total = 128 + 16 * max(0, b - a - 1)
+                    for j in range(a, b):
+                        total += cap[edges[j]]
+                        poll += 1
+                        if (poll & _POLL_MASK) == 0:
+                            live()
+                    cap[i] = total
+                elif kind == T.HEX:
+                    cap[i] = 72 + 4 * lengths[i]
+                elif kind == T.RATIONAL:
+                    p = payloads[i]
+                    cap[i] = 144 + cap[numerators[p]] + cap[denominators[p]]
+                elif kind == T.TEXT:
+                    cap[i] = token_cap[payloads[i]]
+                elif kind == T.IDENT:
+                    cap[i] = 336
+                elif kind == T.INTEGER:
+                    p = payloads[i]
+                    cap[i] = _integer_json_capacity(lengths[i] - int_signs[p])
+                else:  # NULL, BOOL and FLOAT
+                    cap[i] = 64
+
+            out = array('Q')
+            for node in nodes:
+                poll += 1
+                if (poll & _POLL_MASK) == 0:
+                    live()
+                out.append(cap[node])
+            live()
+            result = out
+            out = None
+            return result
+        finally:
+            raw = None
+            if out is not None:
+                del out[:]
+                out = None
+            if token_cap is not None:
+                del token_cap[:]
+                token_cap = None
+            if shape_cap is not None:
+                del shape_cap[:]
+                shape_cap = None
+            if cap is not None:
+                del cap[:]
+                cap = None
+
+
+def v2_support_capacities(view, budget):
+    """Price v2 support roots in index order, or decline to streaming.
+
+    The routing arena funds the result. Enter the mandatory batch before
+    attempting scratch so a store admission failure still propagates.
+    """
+    record = view._record
+    record._live()
+    nodes = view._index.value[3]
+    with record._read_batch():
+        if not nodes:
+            record._live()
+            return array('Q')
+        n = max(nodes) + 1
+        n_tokens = record._n('token.offset') - 1
+        n_shapes = record._n('shape.offset') - 1
+        scratch_bytes = 65536 + 2 * _TOKEN_CHUNK + 8 * (n + n_shapes + n_tokens)
+        try:
+            return _run_v2_capacity_pass(record, nodes, n, n_tokens, n_shapes, budget, scratch_bytes)
+        except (_CapacityDeclined, MemoryLimitError):
+            return None
 
 
 class DirectSupport:

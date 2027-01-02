@@ -804,13 +804,12 @@ def _copy_ref_bytes(ref, size, *, immutable=True, legacy_iter=_iter_ref):
         del raw, write
 
 
-def issue_compact_operand(view, index, node, size, capacity):
+def issue_compact_operand(view, index, size, capacity):
     """Issue the originally admitted support from its bounded canonical stream."""
     identity = view.support_id(index)
     ref = view.support(index)
     proven = None
     if P._is_v2(view):
-        view.identity()
         proven = getattr(view, '_proven', None)    # None: test_inventory_compact's _View double
     try:
         return _stream_native_support(ref, identity, size, capacity, view.budget, proven=proven, index=index)

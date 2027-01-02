@@ -399,8 +399,7 @@ class SizedSupportEmitterTests(unittest.TestCase):
                     self.assertEqual(list(rows._compact_lengths), sizes)
                     self.assertEqual(list(rows._compact_capacities),
                                      [RVC._decoded_json_capacity(raw) for raw in expected])
-                self.assertEqual([(lim, hit) for _, lim, hit in calls],
-                                 [(RT.CHUNK, False), (sizes[1], True), (sizes[2], True)])
+                self.assertEqual(calls, [])
 
                 # Mid-emit cancellation releases emitter and scratch bookings.
                 ticks = 0

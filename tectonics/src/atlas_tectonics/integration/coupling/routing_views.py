@@ -91,9 +91,7 @@ def _walked_json_capacity(encoded):
             if any(encoded.find(mark, pos, end) >= 0 for mark in (b'.', b'e', b'E')):
                 capacity += 64
             else:
-                digits = end-pos-(token == 45)
-                limbs = (4*digits+sys.int_info.bits_per_digit-1)//sys.int_info.bits_per_digit
-                capacity += max(64, sys.getsizeof(0)+limbs*sys.int_info.sizeof_digit)
+                capacity += _integer_json_capacity(end-pos-(token == 45))
             pos = end
         else:
             for literal in (b'true', b'false', b'null'):
@@ -115,16 +113,25 @@ _DIGIT_MARKS = bytes(48 if 48 <= c <= 57 else 32 for c in range(256))   # a digi
 _TOKEN_MARKS = bytes(32 if c in b'{}[]:, \r\n\t' else 120 for c in range(256))   # a separator to a space, else x
 
 
+def _integer_bytes(digits):
+    limbs = (4*digits+sys.int_info.bits_per_digit-1)//sys.int_info.bits_per_digit
+    return sys.getsizeof(0)+limbs*sys.int_info.sizeof_digit
+
+
 def _floor_digits():
     """The fewest decimal digits whose integer costs the walk more than its 64-byte floor."""
     digits = 1
-    while max(64, sys.getsizeof(0)+(4*digits+sys.int_info.bits_per_digit-1)//sys.int_info.bits_per_digit
-              * sys.int_info.sizeof_digit) == 64:
+    while _integer_bytes(digits) <= 64:
         digits += 1
     return digits
 
 
-_LONG_DIGITS = b'0'*_floor_digits()
+_FLOOR_DIGITS_COUNT = _floor_digits()
+_LONG_DIGITS = b'0'*_FLOOR_DIGITS_COUNT
+
+
+def _integer_json_capacity(digits):
+    return 64 if digits < _FLOOR_DIGITS_COUNT else _integer_bytes(digits)
 
 
 def _counted_json_capacity(encoded):
@@ -328,63 +335,74 @@ class SupportRoutingRows:
         from atlas_tectonics._private.integration.geometry import partition_native_patch as P
         self._compact_view = supports.view if type(supports) is P._Supports else None
         if self._compact_view is not None:
-            self._compact_capacities = array('Q')
             self._compact_lengths = array('Q')
-            self._compact_nodes = array('Q')
             view = self._compact_view
             is_v2 = P._is_v2(view)
-            identities = None
-            if is_v2:
-                view.identity()
-                identities = view._index.value[2]
-            from atlas_tectonics._private.codecs.record_views import RecordRef
-            from atlas_tectonics._private.integration.geometry.partition_routing_patch import _iter_ref
-            batch_ctx = view.record._read_batch() if is_v2 and hasattr(view, 'record') else nullcontext()
-            with _GrowingLease(budget) as scan_lease, batch_ctx:
-                scan_reserved = 0
-                buf = bytearray()
-                def ensure_scan(need):
-                    nonlocal scan_reserved
-                    if need > scan_reserved:
-                        scan_lease.add(need - scan_reserved, category='routing-diagnostic-decoder')
-                        scan_reserved = need
-                def write(piece):
-                    if not is_v2:
-                        ensure_scan(65536 + 3 * (len(buf) + len(piece)))
-                    buf.extend(piece)
-                for index in range(len(supports)):
-                    if is_v2:
-                        expected_len = int(identities[index].canonical_bytes)
-                        ensure_scan(65536 + 3 * expected_len)
-                    ref = view.support(index)
-                    node = ref.index
-                    buf.clear()
-                    ctx = ref if isinstance(ref, RecordRef) else nullcontext(ref)
-                    with ctx:
-                        if isinstance(ref, RecordRef):
-                            ref._feed_json(write, raw=True, limit=expected_len if is_v2 else None)
-                        else:
-                            parts = _iter_ref(ref)
-                            try:
-                                for piece in parts:
-                                    write(piece)
-                            finally:
-                                parts.close()
-                    raw = bytes(buf)
-                    buf.clear()
-                    length = len(raw)
-                    capacity = _decoded_json_capacity(raw)
-                    del raw
-                    self._compact_capacities.append(capacity)
+            capacities = P.v2_support_capacities(view, budget) if is_v2 else None
+            identities = view._index.value[2] if is_v2 else ()
+            if capacities is not None:
+                self._compact_capacities = capacities
+                live = view._record._live
+                for poll, (capacity, identity) in enumerate(zip(capacities, identities, strict=False), 1):
+                    if (poll & P._POLL_MASK) == 0:
+                        live()
+                    length = identity.canonical_bytes
                     self._compact_lengths.append(length)
-                    self._compact_nodes.append(node)
                     size = 4096 + capacity
                     if size > largest:
                         largest, second = size, largest
                     elif size > second:
                         second = size
                     workspace = max(workspace, 65536 + 4 * length)
-                del buf
+                live()
+            else:
+                self._compact_capacities = array('Q')
+                from atlas_tectonics._private.codecs.record_views import RecordRef
+                from atlas_tectonics._private.integration.geometry.partition_routing_patch import _iter_ref
+                batch_ctx = view.record._read_batch() if is_v2 and hasattr(view, 'record') else nullcontext()
+                with _GrowingLease(budget) as scan_lease, batch_ctx:
+                    scan_reserved = 0
+                    buf = bytearray()
+                    def ensure_scan(need):
+                        nonlocal scan_reserved
+                        if need > scan_reserved:
+                            scan_lease.add(need - scan_reserved, category='routing-diagnostic-decoder')
+                            scan_reserved = need
+                    def write(piece):
+                        if not is_v2:
+                            ensure_scan(65536 + 3 * (len(buf) + len(piece)))
+                        buf.extend(piece)
+                    for index in range(len(supports)):
+                        if is_v2:
+                            expected_len = int(identities[index].canonical_bytes)
+                            ensure_scan(65536 + 3 * expected_len)
+                        ref = view.support(index)
+                        buf.clear()
+                        ctx = ref if isinstance(ref, RecordRef) else nullcontext(ref)
+                        with ctx:
+                            if isinstance(ref, RecordRef):
+                                ref._feed_json(write, raw=True, limit=expected_len if is_v2 else None)
+                            else:
+                                parts = _iter_ref(ref)
+                                try:
+                                    for piece in parts:
+                                        write(piece)
+                                finally:
+                                    parts.close()
+                        raw = bytes(buf)
+                        buf.clear()
+                        length = len(raw)
+                        capacity = _decoded_json_capacity(raw)
+                        del raw
+                        self._compact_capacities.append(capacity)
+                        self._compact_lengths.append(length)
+                        size = 4096 + capacity
+                        if size > largest:
+                            largest, second = size, largest
+                        elif size > second:
+                            second = size
+                        workspace = max(workspace, 65536 + 4 * length)
+                    del buf
         else:
             for support in supports:
                 # record() also inserts its issued identity outside the encoded body.
@@ -425,7 +443,7 @@ class SupportRoutingRows:
         from atlas_tectonics._private.integration.geometry.partition_routing_patch import issue_compact_operand
         for index in range(len(supports)):
             yield issue_compact_operand(self._compact_view, index,
-                self._compact_nodes[index], self._compact_lengths[index],
+                self._compact_lengths[index],
                 self._compact_capacities[index])
 
     def hold_measure(self, size):
