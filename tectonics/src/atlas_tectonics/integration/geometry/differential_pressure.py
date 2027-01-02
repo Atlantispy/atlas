@@ -391,25 +391,9 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
         )
 
         def _restore_pressure(meta, data):
-            expected = meta.get('forcing_id') if type(meta) is dict else None
-            parts, raw_fields = EC.unpack_blob_parts(None if type(meta) is not dict else meta.get('manifest'), data)
-            meta_view = parts.pop('metadata', None)
-            del parts
-            if type(expected) is not str or meta_view is None:
-                raise EC.CheckpointRefused('saved pressure blob lacks forcing metadata')
-            with EC.decoded_blob_json(
-                meta_view, budget, category='pressure-checkpoint-restore',
-                invalid_message='saved pressure metadata is invalid',
-            ) as metadata:
-                del meta_view
-                if type(metadata) is not dict:
-                    raise EC.CheckpointRefused('saved pressure metadata must be an object')
-                snapshot = EC.restore_mechanical_snapshot(
-                    metadata, raw_fields, budget, category='pressure-checkpoint-fields',
-                    invalid_message='saved pressure field payload is invalid')
-            del raw_fields
-            if snapshot.result_id != expected:
-                raise EC.CheckpointRefused('saved pressure forcing_id disagrees with its payload')
+            parts, raw_fields = EC.unpack_blob_parts(meta['manifest'], data)
+            snapshot = EC.restore_mechanical_snapshot(parts['metadata'], raw_fields, budget,
+                result_id=meta['forcing_id'], category='pressure-checkpoint-fields')
             return _issue_snapshot(DifferentialPressureForcing, snapshot, budget)
 
         restored = endpoint_checkpoints.blob_before(

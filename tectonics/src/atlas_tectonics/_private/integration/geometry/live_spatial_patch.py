@@ -533,11 +533,6 @@ def is_transport_snapshot(value):
     return type(value) is CompactTransportSnapshot
 
 
-def transport_identity(value, budget, cancel=None):
-    from atlas_tectonics._private.integration.live_transport_result import identity
-    return identity(value, budget, cancel=cancel)
-
-
 @contextmanager
 def transport_access(result, *, scope=_UNSPECIFIED):
     if not is_transport_snapshot(result._snapshot):

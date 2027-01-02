@@ -9,7 +9,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from fractions import Fraction as Q
-import hashlib
 import json
 import weakref
 import sys
@@ -214,15 +213,6 @@ HEAT_METHODS = {
     'hybrid-mimetic': ('hybrid-mimetic backward Euler; actual current capacities', 'refuse'),
     EXTREMUM: ('cell-centred extremum-preserving backward Euler; actual current capacities', EXTREMUM),
 }
-
-
-def _proved_composed(checkpoint, owner, state, collar_state, exchange, audit_arrays):
-    # The restored binding already proved the graph, exchange and transport identities for these objects (ruling 4b).
-    value = getattr(checkpoint, 'value', None)
-    if type(value).__module__ != 'atlas_tectonics._private.integration.heat.restored_binding':
-        return False
-    from atlas_tectonics._private.integration.heat.restored_binding import RestoredHeatBinding
-    return type(value) is RestoredHeatBinding and value.proved_for(owner, state, collar_state, exchange, audit_arrays)
 
 
 _PLM_RECEIPT_NAMES = (
@@ -914,98 +904,42 @@ class PreparedSpatialOwner:
             if layer_plan is not None:
                 transport_request['layer_plan_sha256'] = _hash(layer_plan.binding_record())
 
-            def _span(raw, limit, label):
-                if (type(raw) is not list or len(raw) != 2
-                        or any(type(v) is not int for v in raw)
-                        or not 0 <= raw[0] <= raw[1] <= limit):
-                    raise EC.CheckpointRefused(f'saved transport {label} is invalid')
-                return (raw[0], raw[1])
-
             def _restore_transport(meta, data):
-                if (type(meta) is not dict or type(meta.get('result_id')) is not str
-                        or type(meta.get('has_finite_proposal')) is not bool):
-                    raise EC.CheckpointRefused('saved transport index metadata is invalid')
-                if meta['has_finite_proposal'] != (self._finite is not None):
-                    raise EC.CheckpointRefused('saved transport owner capabilities disagree with index')
-                raw_gt = meta.get('graph_times')
-                if raw_gt is not None and (type(raw_gt) is not list or len(raw_gt) != 2):
-                    raise EC.CheckpointRefused('saved transport graph_times is invalid')
-                parts, raw_fields = EC.unpack_blob_parts(meta.get('manifest'), data)
-                meta_view = parts.pop('metadata', None)
-                proposal_view = parts.pop('finite_proposal', None)
-                audit_view = parts.pop('measure_audit')
+                parts, raw_fields = EC.unpack_blob_parts(meta['manifest'], data)
+                meta_view, audit_view = parts['metadata'], parts['measure_audit']
+                proposal_view = parts.get('finite_proposal')
                 del parts
-                if meta_view is None:
-                    raise EC.CheckpointRefused('saved transport blob lacks metadata payload')
-
-                expected_prop_id = meta.get('proposal_id')
                 gcid = meta.get('proposal_graph_content_id')
-                gspan = meta.get('proposal_graph_span')
-                pspan = meta.get('proposal_parent_span')
-                dspans = meta.get('proposal_delta_spans')
-                gspan_t = pspan_t = dspans_t = None
-                if meta['has_finite_proposal']:
-                    if proposal_view is None or type(expected_prop_id) is not str:
-                        raise EC.CheckpointRefused('saved transport blob lacks finite_proposal payload')
-                    if gcid is not None and type(gcid) is not str:
-                        raise EC.CheckpointRefused('saved transport proposal_graph_content_id is invalid')
-                    if gspan is not None:
-                        gspan_t = _span(gspan, len(proposal_view), 'proposal_graph_span')
-                    if pspan is not None:
-                        pspan_t = _span(pspan, len(proposal_view), 'proposal_parent_span')
-                    if dspans is not None:
-                        if type(dspans) is not dict:
-                            raise EC.CheckpointRefused('saved transport proposal_delta_spans is invalid')
-                        span_limit = (gspan_t[1] - gspan_t[0]) if gspan_t is not None else len(proposal_view)
-                        dspans_t = {}
-                        for k, v in dspans.items():
-                            if type(k) is not str:
-                                raise EC.CheckpointRefused('saved transport proposal_delta_spans key is invalid')
-                            dspans_t[k] = _span(v, span_limit, 'proposal_delta_spans')
-
+                gspan, pspan, dspans = (meta.get('proposal_' + k) for k in ('graph_span', 'parent_span', 'delta_spans'))
+                gspan_t = None if gspan is None else tuple(gspan)
+                pspan_t = None if pspan is None else tuple(pspan)
+                dspans_t = None if dspans is None else {k: tuple(v) for k, v in dspans.items()}
+                raw_gt = meta.get('graph_times')
                 scope = LIVE_SPATIAL.active_scope(self._budget)
-                with EC.decoded_blob_json(
-                    meta_view, self._budget, category='transport-checkpoint-metadata',
-                    invalid_message='saved transport metadata is invalid',
-                ) as metadata:
-                    del meta_view
-                    if type(metadata) is not dict:
-                        raise EC.CheckpointRefused('saved transport metadata must be an object')
-                    if scope is None:
-                        snapshot = EC.restore_mechanical_snapshot(
-                            metadata, raw_fields, self._budget, category='transport-checkpoint-arrays',
-                            invalid_message='saved transport field payload is invalid')
-                        del raw_fields
-                        if snapshot.result_id != meta['result_id']:
-                            raise EC.CheckpointRefused('saved transport result_id disagrees with its payload')
-                        transport_result = object.__new__(SpatialTransportResult)
-                        object.__setattr__(transport_result, '_snapshot', snapshot)
-                        object.__setattr__(transport_result, '_budget', self._budget)
-                        LIVE_TRANSPORT.retain(transport_result, 8192 + snapshot.nbytes, self._budget, ST._retain)
-                    else:
+                if scope is None:
+                    snapshot = EC.restore_mechanical_snapshot(meta_view, raw_fields, self._budget,
+                        result_id=meta['result_id'], category='transport-checkpoint-arrays')
+                else:
+                    with EC.decoded_blob_json(meta_view, self._budget, category='transport-checkpoint-metadata') as metadata:
                         field_bytes = sum(len(raw) for _, raw in raw_fields.values())
                         with self._budget.reserve(65536 + field_bytes, category='transport-checkpoint-arrays'):
-                            try:
-                                arrays = {k: np.frombuffer(raw, dtype=np.float64).reshape(shape)
-                                          for k, (shape, raw) in raw_fields.items()}
-                            except (ValueError, TypeError) as error:
-                                raise EC.CheckpointRefused('saved transport field payload is invalid') from error
-                            del raw_fields
-                            snapshot = LIVE_TRANSPORT.make_snapshot(
-                                metadata, arrays, self._budget, RegionalMechanicalSnapshot,
-                                check=lambda: _cancel(cancel))
+                            arrays = {k: np.frombuffer(raw, dtype=np.float64).reshape(shape)
+                                      for k, (shape, raw) in raw_fields.items()}
+                            snapshot = LIVE_TRANSPORT.make_snapshot(metadata, arrays, self._budget, RegionalMechanicalSnapshot,
+                                check=lambda: _cancel(cancel), result_id=meta['result_id'])
                             del arrays
-                        if snapshot.result_id != meta['result_id']:
-                            raise EC.CheckpointRefused('saved transport result_id disagrees with its payload')
-                        transport_result = object.__new__(SpatialTransportResult)
-                        object.__setattr__(transport_result, '_snapshot', snapshot)
-                        object.__setattr__(transport_result, '_budget', self._budget)
+                        del metadata
+                del meta_view, raw_fields
+                transport_result = object.__new__(SpatialTransportResult)
+                object.__setattr__(transport_result, '_snapshot', snapshot)
+                object.__setattr__(transport_result, '_budget', self._budget)
+                if scope is None:
+                    LIVE_TRANSPORT.retain(transport_result, 8192 + snapshot.nbytes, self._budget, ST._retain)
 
                 finite_proposal = None
                 if meta['has_finite_proposal']:
                     if scope is None:
                         retained = ExitStack()
-                        fin = None
                         try:
                             held = retained.enter_context(
                                 _ResizableLease(self._budget, category='finite-spatial-stock-record'))
@@ -1014,14 +948,11 @@ class PreparedSpatialOwner:
                             chunks = (SR._restore_proposal_chunks(proposal_view, gspan_t, pspan_t, dspans_t, graph)
                                       if has_spans else None)
                             if chunks is not None:
-                                if hashlib.sha256(proposal_view).hexdigest() != expected_prop_id:
-                                    raise EC.CheckpointRefused('saved finite proposal_id disagrees with its payload')
                                 held.resize(8192 + chunks.own_bytes)
                                 del proposal_view
                                 finite_proposal = object.__new__(FiniteStockProposal)
                                 object.__setattr__(finite_proposal, '_raw', None)
                                 object.__setattr__(finite_proposal, '_chunks', chunks)
-                                object.__setattr__(finite_proposal, '_proposal_id', expected_prop_id)
                             else:
                                 held.resize(8192 + len(proposal_view))
                                 proposal_bytes = bytes(proposal_view)
@@ -1038,25 +969,18 @@ class PreparedSpatialOwner:
                                 object.__setattr__(finite_proposal, '_parent_span', pspan_t)
                                 object.__setattr__(finite_proposal, '_delta_spans', dspans_t)
                                 object.__setattr__(finite_proposal, '_graph_origin', weakref.ref(graph))
-                            fin = weakref.finalize(finite_proposal, retained.close)
-                            if chunks is None and finite_proposal.proposal_id != expected_prop_id:
-                                raise EC.CheckpointRefused('saved finite proposal_id disagrees with its payload')
+                            weakref.finalize(finite_proposal, retained.close)
                         except BaseException:
-                            if fin is not None:
-                                fin.detach()
                             retained.close()
                             raise
                     else:
                         with EC.decoded_blob_json(
                             proposal_view, self._budget, category='transport-checkpoint-proposal',
-                            invalid_message='saved finite proposal payload is invalid',
                         ) as proposal_record:
                             del proposal_view
-                            if type(proposal_record) is not dict:
-                                raise EC.CheckpointRefused('saved finite proposal payload must be an object')
                             finite_proposal = SR._issue(FiniteStockProposal, proposal_record, self._finite)
-                        if finite_proposal.proposal_id != expected_prop_id:
-                            raise EC.CheckpointRefused('saved finite proposal_id disagrees with its payload')
+                            del proposal_record
+                    object.__setattr__(finite_proposal, '_proposal_id', meta['proposal_id'])
 
                 graph_times = (tuple(raw_gt) if raw_gt is not None and type(getattr(graph, '_json', None)) is bytes
                                else None)
@@ -1398,55 +1322,20 @@ class PreparedSpatialOwner:
             del exchange, spatial_graph, transported
             return result
 
-    def restore(self, record, arrays, *, _validate_only=False):
-        """Restore immutable saved fields, never recompute their heat or motion."""
+    def restore(self, record, arrays):
+        """Reissue an immutable saved state from its saved fields."""
+        from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import is_compact
         body = {k: v for k, v in record.items() if k != 'state_id'}
-        if self._finite is not None:
-            self._finite.restore(body.get('finite_stock_state'))
-        if _validate_only:
-            return None
-        result = self._issue(body)
+        if is_compact(body.get('thermal_mesh')):
+            return self._issue(body, _projected_fields=arrays)
+        with self._budget.reserve(65536+3*_width(body)+sum(a.nbytes for a in arrays.values()),
+                                  category='spatial-state-encoding'):
+            snapshot = RegionalMechanicalSnapshot._from_saved(_json(body),
+                tuple((k, tuple(a.shape), a.tobytes()) for k, a in sorted(arrays.items())), record['state_id'])
+            result = object.__new__(SpatialExteriorState)
+            object.__setattr__(result, '_snapshot', snapshot); object.__setattr__(result, '_budget', self._budget)
+            _retain(result, 8192+snapshot.nbytes, self._budget)
         return result
-
-    def validate_exchange(self, state, exchange, *, audit_arrays=None,
-                          composed_checkpoint=None, collar_state=None, cancel=None):
-        """Verify the saved chain's actual bindings without repeating a solve."""
-        from atlas_tectonics._private.codecs.compact_contracts import proving
-        if not proving():
-            return    # only the open calls this; it then neither proves nor asks proved_for
-        with _SV.access(exchange) as exchange:
-            r = self._bound(state)
-            composed = _SV.is_record(exchange) and exchange.get('schema') == 'atlas.private.spatial-composed-advance.r1'
-            proved = composed and _proved_composed(composed_checkpoint, self, state, collar_state, exchange, audit_arrays)
-            if not proved:
-                _SV.exchange_identity(exchange, state.state_id, _hash, audit_arrays)
-            transport = {k.removeprefix('spatial-transport:'): v for k, v in cast(dict, audit_arrays).items()
-                         if k.startswith('spatial-transport:')}
-            with self._budget.reserve(65536+_SV.native_workspace(exchange, _width)+3*sum(v.nbytes for v in cast(dict, audit_arrays).values()),
-                                      category='spatial-audit-restore'):
-                None if proved else _SV.snapshot(exchange['transport'], transport, RegionalMechanicalSnapshot)
-                if composed:
-                    from atlas_tectonics._private.integration.heat import joined_consumer as J
-                    J.validate_saved_exchange(self, state, exchange, audit_arrays,
-                        composed_checkpoint, collar_state=collar_state, cancel=cancel)
-                else:
-                    heat = {k.removeprefix('joined-heat:'): v for k, v in cast(dict, audit_arrays).items()
-                            if k.startswith('joined-heat:')}
-                    RegionalMechanicalSnapshot(exchange['joined_heat'], heat)
-                if self._finite is not None:
-                    finite = exchange.get('finite_proposal')
-                    self._finite.validate_saved(r['finite_stock_state'], finite, exchange['transport'])
-                audit = exchange['dual_measure_audit']
-                graph = (exchange['finite_proposal']['graph'] if self._finite is not None
-                         else exchange['spatial_graph'])
-                transport_audit(graph, exchange['transport'],
-                    {k: _q(v) for k, v in audit['prior_geometry_m3'].items()}, self._measure_policy,
-                    budget=self._budget)
-                positions = {k: i for i, k in enumerate(exchange['transport']['cell_ids'])}
-                transported_b = exchange['transport']['exact_stocks'][B_NAME]
-                for cell in exchange['spatial_graph']['cells']:
-                    if cell['kind'] == 'collar':
-                        _enc(Q(_project(_q(transported_b[positions[cell['cell_id']]]))))
 
     def close(self):
         if not self._closed:

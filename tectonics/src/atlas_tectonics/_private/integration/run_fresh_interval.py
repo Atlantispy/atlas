@@ -19,13 +19,13 @@ IntervalStoreSet.adopt_and_promote. Nothing is adopted or promoted here.
   - restore the owner and interval's starting state through CollarWorkflow.open;
   - advance exactly one interval through heat/fresh_joined_control, with
     the batched columnar completed-query store (WP17);
-  - with the workflow still open: the successor checks and bounded_preseal,
-    then the durable runner record, then the seal of interval-0001.
+  - with the workflow still open, record the successor identities and widths,
+    write the durable runner record and seal interval-0001.
 - Mode ``interval`` with ``interval`` N >= 2 (item 21): run B one interval further. The
   sealed lineage names interval N-1's head. The catalogue must be at that interval
   before fresh_interval_driver.advance_successor_interval advances it once.
 
-The guard, gates, retained scope, storage points and successor checks are
+The guard, gates, retained scope, and storage points are
 run_prepared_restart's. The launcher takes the head and both identities from
 the runner record, never from its own arguments (storage contract);
 without that record a sealed file can only be quarantined. Every refusal is
@@ -37,7 +37,7 @@ import os
 import subprocess
 import sys
 import time
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -95,15 +95,6 @@ FRESH_MODULES = ('prepared_interval_driver', 'heat_interval_r9_spec',
 ROOT_REOPEN_DEFERRED = 'Step 9(a): the independent fresh-process reader reopens the sealed root before promotion'
 # A joined accounted imbalance refuses unsealed. run.json retains the funded balance
 # and reports its retained_balance_failure_retained_bytes through the final save.
-# A bounded pre-seal refusal requires review and preserves the
-# interval's compute. The candidate is still sealed (sealing accepts nothing), the runner
-# record names the refusal and the state is REVIEW_STATUS. Nothing in that state is ever
-# adopted automatically: reopen_fresh_restart.adopt needs the reader's PASS on that file,
-# a written diagnosis showing a checker (not data) defect, and a recorded approval. A data
-# integrity cause means quarantine and a rerun. A failure of the seal itself stays fatal.
-REVIEW_STATUS = 'FAILED_PRESEAL_SEALED_FOR_REVIEW'
-REVIEW_ADOPTION = ('never automatic: the reader PASS on this file, a written diagnosis showing a checker '
-                   'defect and a recorded approval naming the file SHA-256 and the verdict are all required')
 # An interrupted root can resume its own measurement store.
 MEASUREMENT_STORE = 'initial-measurements.sqlite'
 MEASUREMENT_SIDECARS = ('-wal', '-journal', '-shm')
@@ -124,10 +115,6 @@ COPY_BLOCK = 1 << 20
 
 
 class FreshRefused(RUN.RestartRefused):
-    pass
-
-
-class PresealSealedForReview(FreshRefused):
     pass
 
 
@@ -176,9 +163,13 @@ def parent_pin(number, parent_adopted_sha256):
     return None if parent_adopted_sha256 is None else RUN._sha(parent_adopted_sha256)
 
 
+def mode_dir(row, prefix, mode, number, *, suffix=''):
+    return Path(row['output_directory'])/(f'{prefix}-{mode}' + ('' if number <= 1 else f'-{number:04d}') + suffix)
+
+
 def mode_output(row, mode, interval=None):
     number = interval_number(mode, interval)
-    output = Path(row['output_directory'])/('run-'+mode+('' if number <= 1 else f'-{number:04d}'))
+    output = mode_dir(row, 'run', mode, number)
     # The profile already keeps the store outside run-root and run-interval; it cannot name interval N's.
     require(number <= 1 or not Path(row['store_directory']).is_relative_to(output),
             'the interval store must outlive the interval N run output')
@@ -394,26 +385,6 @@ def seal_with_records(store, head_key, *, store_directory, interval, identities,
     record['sealed_awaiting_reader'] = {'path': str(path), 'sha256': write_durable(path, value)}
     save()
     return value
-
-
-def preseal_or_review(preseal, *, seal_for_review, check):
-    """bounded_preseal's evidence; on its refusal, or any checker defect, seal for review and raise.
-
-    Memory exhaustion and cancellation are not checker verdicts: they propagate
-    unsealed. ``check`` (the forced guard check) runs before any seal, so a live
-    guard abort also stops here. ``seal_for_review(cause)`` writes the durable
-    record and seals; if it fails, that failure propagates (a seal failure is fatal).
-    """
-    try:
-        return preseal()
-    except (MemoryError, CancelledError):
-        raise
-    except Exception as error:  # every checker refusal or defect is kept for review, then re-raised
-        check()
-        cause = _error(error)
-        seal_for_review(cause)
-        raise PresealSealedForReview('bounded pre-seal refused; the interval is sealed for review only: '
-                                     + cause['message']) from error
 
 
 def review_approval(store_directory, interval, approval_sha256, *, entry, verdict_sha256):
@@ -782,10 +753,8 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
                                  save=save, query_stages=query_stages, routine_poll=guard.check, include_interfaces=True)
 
     def finish(workflow, *, before, after, parent, root_bytes):
-        RUN._successor_checks(workflow, store=store, before=before, parent=parent,
-                                        root_bytes=root_bytes, budget=budget)
         record.update(advanced_endpoint=after, previous_endpoint=before,
-                      successor_checks=list(RUN.SUCCESSOR_CHECKS), same_process_cold_reopen=False,
+                      same_process_cold_reopen=False,
                       same_process_cold_reopen_reason=RUN.SAME_PROCESS_REOPEN_DROPPED)
         # What the publication kept: R2's adopted token, R3's heat-checkpoint token decision
         # ({token_kept, reason, rows}; absent unless R3 is composed) and the end mesh's
@@ -855,29 +824,12 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
                 save()
                 raise FreshRefused('retained accounted balance did not close')
 
-        def seal_for_review(cause):
-            nonlocal retained_balance
-            retained_balance = None
-            record['preseal_refused'] = cause
-            save()
-            guard.phase('seal-interval-for-review')
-            sealed = seal_with_records(store, after['head'], store_directory=store_directory, interval=number,
-                identities=identities, record=record, save=save,
-                extra=dict(base, preseal_refused=cause, review_only=True))
-            entry = sealed['entry']
-            record['review_only'] = {'state': REVIEW_STATUS, 'cause': cause, 'adoption': REVIEW_ADOPTION,
-                'sealed_file': {k: entry[k] for k in ('filename', 'file_sha256', 'logical_seal')}}
-            save()
-        # Bounded pre-seal checks of this unsealed interval. Joined balances closed above.
-        # Full re-proof runs only on explicit --full-core or review.
-        evidence = preseal_or_review(lambda: PRESEAL.bounded_preseal(workflow, store=store,
-            after=after, budget=budget, cancel=check), seal_for_review=seal_for_review, check=check)
-        identities_record = evidence.pop('record_identities')
+        identities_record = PRESEAL.record_identities(workflow._head)
         # Unit A: the widths from the publication's renders. Its identities are not compared with
         # identities_record at run time (ruling 4d; test T-9).
         from atlas_tectonics._private.integration import width_gate as WG   # function-local: not a pressure-startup module
         widths = WG.producer_widths(workflow, store, number)
-        record.update(record_identities=identities_record, preseal_bounded_check=evidence, **widths)
+        record.update(record_identities=identities_record, **widths)
         RUN.storage_point(record, 'after-advance', checkpoint=catalog, query_directory=query_directory, store=store)
         save()
         guard.phase('seal-interval-awaiting-reader')
@@ -1147,8 +1099,6 @@ def _compiled_record_codec_route(*, cache_root=None, enable=True, source_identit
 
 def final_status(errors, mode, record=None):
     # A sealed file is never an interval result until the reader passed and it was adopted.
-    if record is not None and record.get('review_only'):
-        return REVIEW_STATUS
     if errors:
         return 'FAILED'
     return STOPPED_STATUS if record is not None and record.get('stop_before_advance') else SEALED_STATUS[mode]

@@ -31,10 +31,6 @@ SCHEMA = 'atlas.private.i12-detached-checkpoint-consumer.r10'
 _FIELDS = ('enthalpy_j', 'input_capacity_j_k', 'input_enthalpy_j', 'input_source_w', 'temperature_k')
 
 
-def _verify(cancel):
-    R.check(cancel)
-
-
 def _bindings(call, cancel):
     """Only current externally verified origin, never inferred from storage."""
     with I._verified_call(call, cancel) as owner, R.codec(owner, budget=call._budget, cancel=cancel):
@@ -236,9 +232,6 @@ class ReloadedHeatView:
         if name == 'face_temperature_k':
             raise I.N.A.EndpointTraceUnavailable(I.N.A.TRACE_STATUS)
         return self._snapshot.array(name)
-
-    def validate_live_call(self, *, cancel=None):
-        _verify(cancel)
 
 
 def save(store, result, call, *, cancel=None):

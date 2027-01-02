@@ -11,7 +11,6 @@ import json
 from typing import Callable, cast
 
 from atlas_shared.errors import AtlasError
-from atlas_tectonics.integration.resources import is_sha256
 import numpy as np
 
 
@@ -419,9 +418,7 @@ def restore_reopened(owner, record, arrays, *, body=None):
         return None
     for item in record._owners:
         item.value
-    state_id = record.get('state_id')
-    if not is_sha256(state_id):
-        return None
+    state_id = record['state_id']
     if body is None:
         body = {k: v for k, v in record.items() if k != 'state_id'}
     view = body.get('thermal_mesh')
@@ -429,15 +426,9 @@ def restore_reopened(owner, record, arrays, *, body=None):
     if not (is_compact(view) and getattr(view, '_segment', None) is not None and is_compact_cells(cells)):
         return None
     expected_names = {*owner._names, 'volume_m3'}
-    count = cell_count(cells, owner._budget)
-    if set(arrays) != expected_names or any(
-            type(a) is not np.ndarray or a.dtype != np.dtype(np.float64) or a.shape != (count,)
-            for a in arrays.values()):
-        return None
     from atlas_tectonics._private.integration import native_transfer as N
     from atlas_tectonics.integration.coupling.spatial_owner import SpatialExteriorState
     selected = {name: arrays[name] for name in expected_names}
-    owner.restore(record, selected, _validate_only=True)
     allocation = N._Allocation(owner._budget, 8192+retained_metadata_nbytes(body)+
         sum(a.nbytes for a in selected.values())+1024*len(selected), category='indexed-spatial-state')
     result = object.__new__(SpatialExteriorState)

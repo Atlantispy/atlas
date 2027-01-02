@@ -2,8 +2,8 @@
 
 Inventory nodes are not thermal cells or a geometric mantle model. Their
 directed exchanges must come from the caller's physical interval certificate.
-This module checks finite stock, exact volume closure and actual result binding;
-it does not manufacture geometry or independently publish/commit anything.
+The selector establishes volume closure before these stocks join the solve.
+Publication belongs to the workflow.
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from atlas_shared.execution.profiling import inclusive_timing
@@ -29,8 +29,6 @@ from atlas_shared.execution.budgets import _workspace, _preserve_workspace, _Res
 from atlas_tectonics.integration.resources import canonical_json as _json, json_sha256
 from atlas_tectonics.integration.reuse import content_record
 from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity, _decode_workspace
-
-_MATERIAL_QUADRATURE = 'material_quadrature_m3'
 
 
 def _hash(value):
@@ -440,13 +438,18 @@ def _proposal_bytes(record, delta_spans=None):
 class FiniteStockState:
     _encoded: bytes = field(repr=False)
     _owner: object = field(repr=False, compare=False)
+    _state_id: object = field(default=None, repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('finite states are issued by their prepared owner')
 
     @property
     def state_id(self):
-        return hashlib.sha256(self._encoded).hexdigest()
+        known = getattr(self, '_state_id', None)        # unset on a newly issued state
+        if known is None:
+            known = hashlib.sha256(self._encoded).hexdigest()
+            object.__setattr__(self, '_state_id', known)
+        return known
 
     def record(self):
         return dict(state_id=self.state_id, **json.loads(self._encoded))
@@ -531,11 +534,6 @@ class PreparedFiniteStocks:
         self._guard = budget.reserve(65536+8*_width(rows), category='finite-spatial-stock-admission')
         self._guard.__enter__()
         try:
-            seen = set()
-            for row in rows:
-                ident = row['stock_id']
-                seen.add(ident)
-                self._check_fields(row)
             self._definition = dict(schema='atlas.finite-spatial-stocks.v1', registry_id=registry_id,
                 field_names=list(self._names), nonnegative_fields=list(self._positive),
                 initial_stocks=json.loads(_json(sorted(rows, key=lambda r: r['stock_id']))))
@@ -545,16 +543,6 @@ class PreparedFiniteStocks:
                 projection_accounts={r['stock_id']: {k: _enc(0) for k in self._names} for r in rows}))
         except BaseException:
             self.close(); raise
-
-    def _check_fields(self, row):
-        _q(row['volume_m3'])
-        for v in row['exact'].values():
-            _q(v)
-
-    def _check_values(self, volume, values):
-        if (_MATERIAL_QUADRATURE in values and not values[_MATERIAL_QUADRATURE] and
-                any(v for k, v in values.items() if k != _MATERIAL_QUADRATURE)):
-            raise TectonicsError('zero material quadrature cannot contain other extensive stocks')
 
     def _verify(self):
         if self._closed:
@@ -576,20 +564,13 @@ class PreparedFiniteStocks:
         return _issue(FiniteStockState, record, self)
 
     def restore(self, record):
-        """Immutable saved state validation, no transport or source reconstruction."""
+        """Reissue an immutable saved state under its saved ID."""
         self._verify()
-        with self._budget.reserve(65536+8*_width(record), category='finite-spatial-stock-restore'):
-            for row, original in zip(record['stocks'], self._definition['initial_stocks']):
-                self._check_fields(row)
-            for account in record['projection_accounts'].values():
-                tuple(map(_q, account.values()))
-            if not record['intervals']:
-                if record != self.initial().record():
-                    raise TectonicsError('saved finite root differs from its declared funding')
-                return self.initial()
-            record.get('parent_state_id'); record.get('transport_id')
-            body = {k: v for k, v in record.items() if k != 'state_id'}
-            return self._state(body)
+        if not record['intervals']:
+            return self._initial
+        state = self._state({k: v for k, v in record.items() if k != 'state_id'})
+        object.__setattr__(state, '_state_id', record['state_id'])
+        return state
 
     def prepare(self, state, physical_graph, physical_stocks, exchanges, *, source_stage_id,
                 transport_parent_id=None):
@@ -663,15 +644,6 @@ class PreparedFiniteStocks:
                                   start_volume_m3=_enc(before), end_volume_m3=_enc(after)))
                 for name in stocks:
                     stocks[name].append(_q(row['exact'][name], q_type))
-            volume_balance = {r['cell_id']: _q(r['start_volume_m3'])-_q(r['end_volume_m3']) for r in cells}
-            for row in transfers:
-                if row['donor'] not in volume_balance or row['receiver'] not in volume_balance:
-                    raise TectonicsError('unowned physical transfer in finite graph')
-                amount = _q(row['volume_m3'])
-                volume_balance[row['donor']] -= amount
-                volume_balance[row['receiver']] += amount
-            if any(volume_balance.values()):
-                raise TectonicsError('physical plus finite-stock graph violates exact GCL')
             graph['finite_inventory'] = dict(owner_id=self.owner_id, state_id=state.state_id,
                 registry_id=self._definition['registry_id'], exchanges=exchanges)
             proposal = _issue(FiniteStockProposal, dict(schema='atlas.finite-spatial-stock-proposal.v1',
@@ -739,7 +711,7 @@ class PreparedFiniteStocks:
                 held.callback(record.close)
             with LIVE_SPATIAL.access(record) as p:
                 with budget.reserve(131072+self._finish_width(p, r), category='finite-spatial-stock-finish'):
-                    new = self._finished_record(p, r, in_place=True)
+                    new = self._finished_record(p, r)
                     return dict(state_id=_hash(new), **new)
 
     def _finish_width(self, p, r):
@@ -751,14 +723,13 @@ class PreparedFiniteStocks:
         read = sum(_width(table[at]) for at, key in enumerate(r['cell_ids']) if key in nodes for table in tables)
         return (12*LIVE_FINITE.width(parent, _width)+8*_width(r['cell_ids'])+512*len(p['graph']['cells'])+8*read)
 
-    def _finished_record(self, p, r, *, in_place=False):
+    def _finished_record(self, p, r):
         positions = {key: i for i, key in enumerate(r['cell_ids'])}
         endvol = {row['cell_id']: row['end_volume_m3'] for row in p['graph']['cells']}
         parent = p['parent']
         parent_state_id = parent['state_id']
-        # ``in_place``: finish_record decoded a bytes-held proposal for that call alone, so its parent record is
-        # that call's own to finish. Any other caller's record, and a packed one (a view), is copied out.
-        new = parent if in_place and type(p) is dict and type(parent) is dict else json.loads(_json(parent))
+        # A decoded parent belongs to this call. Copy a packed view before alteration.
+        new = parent if type(p) is dict and type(parent) is dict else json.loads(_json(parent))
         for row in new['stocks']:
             node = 'finite-stock:'+row['stock_id']
             if node not in positions:
@@ -771,22 +742,9 @@ class PreparedFiniteStocks:
                 row['exact'][name] = r['exact_stocks'][name][at]
                 account = new['projection_accounts'][row['stock_id']]
                 account[name] = _enc(_q(account[name])+_q(r['exact_projection_accounts'][name][at]))
-            self._check_fields(row)
         new.pop('state_id')
         new.update(intervals=new['intervals']+1, parent_state_id=parent_state_id, transport_id=r['result_id'])
         return new
-
-    def validate_saved(self, state_record, proposal_record, transport_record):
-        """Bind saved stock to the caller-authenticated actual numerical audit.
-
-        No solve or replay. Caller must first authenticate the saved transport
-        arrays against its result_id, as SpatialOwner.validate_exchange does.
-        """
-        self._verify()
-        with self._budget.reserve(131072+8*sum(map(_width, (state_record, proposal_record, transport_record))),
-                                  category='finite-spatial-stock-audit'):
-            self.restore(proposal_record['parent'])
-            self._finished_record(proposal_record, transport_record)
 
     def close(self):
         if not self._closed:

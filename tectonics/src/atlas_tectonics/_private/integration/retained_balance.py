@@ -71,7 +71,7 @@ def _audit(exchange, policy, transport_id, *, budget, transport=None):
               and rebase <= _q(policy['max_l1_rebase_m3']))
     agrees = None
     if transport is not None:
-        # As in spatial_owner.validate_exchange, use the augmented graph and the
+        # Use the augmented graph and the
         # producer's prior geometry. This checks consistency, not independent geometry.
         actual = transport_audit(exchange['finite_proposal']['graph'], transport,
             {k: _q(v) for k, v in saved['prior_geometry_m3'].items()}, policy, budget=budget)

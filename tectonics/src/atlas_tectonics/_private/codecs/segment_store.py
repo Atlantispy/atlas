@@ -168,15 +168,6 @@ class ArrayInfo:
     logical_bytes: int
 
 
-@dataclass(frozen=True, slots=True)
-class SegmentBlock:
-    """One owned native range from an ordered, authenticated segment scan."""
-    info: ArrayInfo
-    start: int
-    stop: int
-    data: bytes
-
-
 class BytesArraySource:
     """Convenience source for already-owned bytes; never copies a whole array."""
     def __init__(self, info, value):
@@ -348,18 +339,19 @@ class SegmentBackend:
             cancel_check(cancel)
             supplied = source.info
             info = ArrayInfo(supplied.name, supplied.dtype, tuple(supplied.shape), supplied.logical_bytes)
-            dt = np.dtype(info.dtype)
+            dt = np.dtype(info.dtype).newbyteorder('<')
             count = math.prod(info.shape)
             position = 0
             def emit(raw):
                 nonlocal ordinal, position
                 n = len(raw) // dt.itemsize
-                descriptor = canonical({'dtype': info.dtype, 'count': n})
-                owner, chunk_id = candidate.put_chunk(descriptor, raw, cancel=cancel)
+                desc = {'dtype': info.dtype, 'count': n}
+                descriptor = canonical(desc)
+                owner, chunk_id = candidate.put_chunk(descriptor, raw, dt, cancel=cancel)
                 leaf = dict(ordinal=ordinal, array_ordinal=array_count, name=info.name,
                             dtype=info.dtype, shape=list(info.shape), start=position,
                             count=n, chunk_id=chunk_id)
-                builder.add(dict(content=leaf, owner=owner, descriptor=parse(descriptor)))
+                builder.add(dict(content=leaf, owner=owner, descriptor=desc))
                 ordinal += 1
                 position += n
             stream = source.blocks(max_owned_bytes=NATIVE_CHUNK_BYTES)
@@ -521,7 +513,7 @@ class SegmentView:
 
         No result may escape while this context is entered. Streaming callers
         exit it before each yielded block. Nested scalar lookups still check
-        cancellation; physical payload reads retain their own authentication.
+        cancellation.
         S1: for a sealed store set the outermost verified read is one store-set
         read batch: file identity is checked at entry and again if the body
         fails (S1 refuter), while manifest/chunk reads inside skip their
@@ -739,7 +731,7 @@ class SegmentView:
                 if hi <= lo:
                     # F8: a zero-length overlap (empty range) decodes no chunk.
                     continue
-                raw = _chunk(self.resolver, entry['owner'], body['chunk_id'], canonical(entry['descriptor']), self.cancel)
+                raw = _chunk(self.resolver, entry['owner'], body['chunk_id'], entry['descriptor'], self.cancel)
                 count = (hi - lo) * itemsize
                 source_offset = (lo - body['start']) * itemsize
                 result[offset:offset + count] = memoryview(raw.value)[source_offset:source_offset + count]
@@ -759,49 +751,6 @@ class SegmentView:
         def stream():
             for start in range(0, count, step):
                 yield self.read(name, start, min(count, start + step), max_owned_bytes=max_owned_bytes)
-        return OwnedStream(stream(), owners=(self._owner,), scope=self.scope)
-
-    def scan(self, *, max_owned_bytes):
-        """Visit each sealed binding once, including every empty array.
-
-        Each yield owns at most one native payload plus its bounded immutable
-        descriptor. The walk retains only its bounded page/depth stack, never
-        an inventory of unowned rows. Freshness is checked around every step,
-        before its result can escape; cancellation and native authentication
-        remain active. Candidate readers must use their existing fresh reads.
-        """
-        self._live()
-
-        def stream():
-            entries = self._entries()
-            while True:
-                with self.verified_read():
-                    entry = next(entries, None)
-                    if entry is None:
-                        return
-                    body = entry['content']
-                    size = body['count'] * np.dtype(body['dtype']).itemsize
-                    require(size <= max_owned_bytes, 'scan allowance exceeded')
-                    reservation = self.scope.reserve(
-                        ChargeSpec('segment-scan-block', size + 4096),
-                        required=True, cancel=self.cancel)
-                    info = ArrayInfo(body['name'], body['dtype'], tuple(body['shape']),
-                                     math.prod(body['shape']) * np.dtype(body['dtype']).itemsize)
-                    if size:
-                        raw = _chunk(self.resolver, entry['owner'], body['chunk_id'],
-                                     canonical(entry['descriptor']), self.cancel)
-                        # Copy under the result's own charge: an escaped block
-                        # never borrows a page row or the transient chunk owner.
-                        data = bytes(memoryview(raw.value))
-                    else:
-                        raw, data = None, b''
-                    owned = reservation.commit(SegmentBlock(
-                        info, body['start'], body['start'] + body['count'], data),
-                        dependencies=(self._owner,))
-                    if raw is not None:
-                        raw.close()
-                    del data, raw, info, entry, body
-                yield owned
         return OwnedStream(stream(), owners=(self._owner,), scope=self.scope)
 
     def close(self):

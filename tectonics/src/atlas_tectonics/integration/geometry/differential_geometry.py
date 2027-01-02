@@ -6356,7 +6356,7 @@ def close_differential_ale(bounds, start_volumes_m3, finite_stock_state, *, budg
 
     Returned graph keeps the physical prefix only. Its immutable selected
     ``finite_exchanges`` is precisely what PreparedFiniteStocks.prepare must
-    attach and verify; inventories have already constrained that selection.
+    attach; inventories have already constrained that selection.
     start_volumes_m3 is G, retained errors are true-minus-G and material
     quadrature B is an independent extensive field.
     """

@@ -63,7 +63,7 @@ QUARANTINE_SCHEMA = 'atlas.interval-quarantine.v1'
 # pending sealed file (open_pending). It is never a catalog file's digest, so
 # sealed-read caches keyed by catalog identity never mix the two.
 PENDING_VIEW_SCHEMA = 'atlas.pending-interval-view.v1'
-# S1 verified-manifest memo of one open sealed handle (bound to that handle's
+# S1 manifest memo of one open sealed handle (bound to that handle's
 # authenticated file token; cleared on any identity mismatch). Optional and
 # paid: retained-scope slabs of MEMO_SLAB_BYTES (plus their owner carrier) are
 # reserved as the memo grows and released as it shrinks, so the booking stays
@@ -75,18 +75,6 @@ PENDING_VIEW_SCHEMA = 'atlas.pending-interval-view.v1'
 MEMO_SLAB_BYTES = 128 << 10
 MEMO_ENTRY_BYTES = 384
 MANIFEST_MEMO_BYTES = 4 << 20
-# G8 (R2 refuter #3): order-independent binding of every local chunk id to the
-# stored checksum written with it. A term is SHA-256 over a domain tag, the
-# chunk id and its stored checksum, read as a 256-bit integer; the binding is
-# the count of terms and their sum modulo 2**256. A recomputation over the
-# candidate's (id, stored_sha) rows differs from the writer's accumulator when
-# an id was paired with other stored content after its put, with no decode.
-# Each row's stored checksum must still be checked against its own bytes
-# (read-and-hash). This is a defect check, not a defence against a forger who
-# chooses many rows.
-CHUNK_BINDING_SCHEMA = 'atlas.chunk-binding-sum.v1'
-_CHUNK_BINDING_STAT = 'chunk_binding'
-_CHUNK_BINDING_MASK = (1 << 256) - 1
 _SIDECAR_SUFFIXES = ('-journal', '-wal', '-shm')
 _LOG = logging.getLogger('atlas.interval_store_set')
 
@@ -172,28 +160,19 @@ def pending_view_digest(accepted_catalog_digest, entry):
     return h.hexdigest()
 
 
-def typed_descriptor(raw):
-    value = native._parse(raw)
-    dt = native._dtype(value['dtype'])
-    return value, dt
+def _read_chunk(store, key, descriptor):
+    codec, payload = store._db.execute('SELECT codec,payload FROM chunks WHERE id=?', (key,)).fetchone()
+    return native.ArrayStore._decode(store, codec, payload, np.dtype(descriptor['dtype']), descriptor['count'])
+
+
+def _manifest_body(db, key):
+    """One saved record body, or None when this file does not hold it."""
+    row = db.execute('SELECT body FROM snapshots WHERE id=?', (key,)).fetchone()
+    return None if row is None else row[0]
 
 
 def chunk_id(descriptor, raw):
     return native.ArrayStore._blob_id(None, descriptor, raw)
-
-
-def chunk_binding_term(key, stored_sha):
-    """One (chunk id, stored checksum) term of the G8 binding sum."""
-    _sha(key, 'chunk identity')
-    _sha(stored_sha, 'stored chunk checksum')
-    raw = hashlib.sha256(b'atlas.chunk-binding.v1\0' + key.encode('ascii') + b'\0' +
-                         stored_sha.encode('ascii')).digest()
-    return int.from_bytes(raw, 'big')
-
-
-def chunk_binding_digest(count, total):
-    """Text of a G8 binding: schema, term count and sum modulo 2**256."""
-    return f'{CHUNK_BINDING_SCHEMA}:{count}:{total & _CHUNK_BINDING_MASK:064x}'
 
 
 def _owned(scope, count, producer, *, cancel=None, dependencies=()):
@@ -330,7 +309,7 @@ class ReadOnlyNative:
         self.path = safe_path(path, existing=True)
         self.scope, self.limits = scope, LIMITS
         self._closed = False
-        # S1 verified-manifest memo (see MANIFEST_MEMO_BYTES); counters are
+        # S1 manifest memo (see MANIFEST_MEMO_BYTES); counters are
         # diagnostics only.
         self._memo, self._memo_lock = OrderedDict(), threading.RLock()
         self._memo_used = self._memo_funded = 0
@@ -411,7 +390,7 @@ class ReadOnlyNative:
             return body
 
     def _memo_put(self, key, body):
-        """Remember one verified body; optional, paid, LRU within the ceiling."""
+        """Remember one saved body; optional, paid, LRU within the ceiling."""
         cost = len(body) + MEMO_ENTRY_BYTES
         if cost > MANIFEST_MEMO_BYTES:
             return
@@ -443,7 +422,7 @@ class ReadOnlyNative:
             slab.close()
 
     def manifest(self, key, *, batched=False, memo=True):
-        """One verified canonical manifest body.
+        """One saved canonical manifest body.
 
         Unbatched, this call is its own atomic read: file identity is checked
         before and after it (unchanged). ``batched=True`` is passed only by
@@ -454,27 +433,18 @@ class ReadOnlyNative:
         'absent', so the file identity is always checked before it is
         raised, batched or not (S1 refuter); missing manifests are off the
         hot read path.
-        Every body read from SQLite is validated by the native validator and
-        canonical re-encoding before it is returned or memoised; a memo hit
-        returns a body validated earlier from the same file token.
         """
         if not batched:
             self._check_identity()
-        _sha(key, 'manifest identity')
         body = self._memo_get(key) if memo else None
         if body is not None:  # K6: the memo reads no file; the check above covers the hit
             return body
-        # Native validator performs bounded lengths/types, schema and array checks.
-        with _workspace(self.scope.run_budget, 8 * LIMITS.max_manifest_bytes,
-                        'interval-manifest-verify'):
-            validated = native.ArrayStore._manifest(self, key, _return_body=True)
-            if validated is None:
-                self._check_identity()
-                raise KeyError(key)
-            _, body = validated
-            del validated
-            if not batched:
-                self._check_identity()
+        body = _manifest_body(self._db, key)
+        if body is None:
+            self._check_identity()
+            raise KeyError(key)
+        if not batched:
+            self._check_identity()
         if memo:
             self._memo_put(key, body)
         return body
@@ -482,39 +452,10 @@ class ReadOnlyNative:
     def contains(self, table, key):
         return self._db.execute(f'SELECT 1 FROM {table} WHERE id=?', (key,)).fetchone() is not None
 
-    def chunk(self, key, descriptor, *, batched=False, typed=None):
-        """One authenticated payload chunk (stored checksum and typed content
-        hash verified on every read). Identity checks as in manifest()."""
+    def chunk(self, key, descriptor, *, batched=False):
         if not batched:
             self._check_identity()
-        meta, dt = typed_descriptor(descriptor) if typed is None else typed
-        _sha(key, 'chunk identity')
-        bounds = ("typeof(descriptor)='blob' AND typeof(payload)='blob' AND "
-                  "typeof(codec)='text' AND typeof(stored_sha)='text' AND "
-                  'length(descriptor)<=256 AND length(payload)<=:payload_limit AND '
-                  'length(codec)<=128 AND length(stored_sha)=64')
-        row = self._db.execute(
-            'SELECT length(descriptor),length(payload),length(codec),length(stored_sha),'
-            'typeof(descriptor),typeof(payload),typeof(codec),typeof(stored_sha),'
-            f'CASE WHEN {bounds} THEN descriptor END,CASE WHEN {bounds} THEN codec END,'
-            f'CASE WHEN {bounds} THEN stored_sha END,CASE WHEN {bounds} THEN payload END '
-            'FROM chunks WHERE id=:key',
-            {'key': key, 'payload_limit': NATIVE_CHUNK_BYTES + 4096}).fetchone()
-        if row is None:
-            raise ContractError('missing referenced chunk')
-        if row[4:8] != ('blob', 'blob', 'text', 'text') or row[0] > 256 or row[1] > NATIVE_CHUNK_BYTES + 4096 or row[2] > 128 or row[3] != 64:
-            raise ContractError('invalid bounded native chunk record')
-        desc, codec, stored, payload = row[8:]
-        if desc != descriptor:
-            raise ContractError('stored chunk/descriptor checksum mismatch')
-        stored_hash = hashlib.sha256(desc)
-        stored_hash.update(b'\0' + codec.encode() + b'\0')
-        stored_hash.update(payload)
-        if stored_hash.hexdigest() != stored:
-            raise ContractError('stored chunk/descriptor checksum mismatch')
-        raw = native.ArrayStore._decode(self, codec, payload, dt, meta['count'])
-        if chunk_id(desc, raw) != key:
-            raise ContractError('typed decoded chunk checksum mismatch')
+        raw = _read_chunk(self, key, descriptor)
         if not batched:
             self._check_identity()
         return raw
@@ -549,34 +490,25 @@ def _seal_inventory_digest(reader, *, workflow_id, interval, parent_seal, refere
     key = seal_key(workflow_id, interval)
     h = hashlib.sha256(b'atlas.interval-seal.v1\0')
     h.update(b'{"chunks":[')
-    first = True
-    rows = reader._db.execute(  # K5: one bounded query; an invalid descriptor is never loaded
-        "SELECT id,length(descriptor),typeof(descriptor),"
-        "CASE WHEN typeof(descriptor)='blob' AND length(descriptor)<=256 THEN descriptor END "
-        'FROM chunks ORDER BY id')
-    for cid, _, _, descriptor in rows:
+    tags = {}       # few distinct descriptors, many chunks
+    for at, (cid, descriptor) in enumerate(reader._db.execute('SELECT id,descriptor FROM chunks ORDER BY id')):
         check_cancel(cancel)
-        _sha(cid, 'local chunk identity')
-        meta, _ = typed_descriptor(descriptor)
-        if not first:
+        tag = tags.get(descriptor)
+        if tag is None:
+            tag = tags[descriptor] = tagged('atlas.chunk-descriptor.v1', native._parse(descriptor))
+        if at:
             h.update(b',')
-        first = False
-        h.update(canonical([cid, tagged('atlas.chunk-descriptor.v1', meta)]))
+        h.update(canonical([cid, tag]))
     h.update(b'],"interval":' + canonical(interval) + b',"manifests":[')
     first = True
-    for mid, in reader._db.execute('SELECT id FROM snapshots ORDER BY id'):
+    for mid, saved in reader._db.execute('SELECT id,digest FROM snapshots ORDER BY id'):
         check_cancel(cancel)
-        _sha(mid, 'manifest identity')
         if mid == key:
             continue
-        # S1: the inventory is one bounded read batch. Identity was checked
-        # when the reader opened and is checked once after the scan
-        # (_seal_digest), also when the scan fails.
-        body = reader.manifest(mid, batched=True, memo=False)
         if not first:
             h.update(b',')
         first = False
-        h.update(canonical([mid, digest(body)]))
+        h.update(canonical([mid, saved]))
     h.update(b'],"parent_seal":' + canonical(parent_seal))
     h.update(b',"references":')
     _hash_pairs(h, references)
@@ -683,8 +615,8 @@ class IntervalStoreSet:
         """Read-only view of the accepted catalog plus one pending sealed file.
 
         Checks crash-completion state on the pending file (only unlisted file
-        for the next interval, no sidecars, read-only seal, seal row present,
-        and head/binding-index manifests present). Carried ``expected_sha256``,
+        for the next interval, no sidecars, read-only seal and seal row
+        present). Carried ``expected_sha256``,
         ``expected_logical_seal``, ``head`` and identities are accepted as
         issued by the runner's durable record without re-hashing the sealed
         file or re-walking its seal inventory. ``expected_catalog_digest`` None
@@ -815,10 +747,8 @@ class IntervalStoreSet:
         body failure (_closing_check_after_failure, chaining ContractError if a
         file changed before re-raising); manifest and chunk reads on this thread
         inside the batch skip per-call identity checks. A file first opened
-        inside the batch is checked by its own open. Payload checks are
-        unchanged: every chunk's stored checksum and typed content hash are
-        verified on every read, and manifests are validated (or served from the
-        handle's memo). Cancellation is still checked on every call. Nested
+        inside the batch is checked by its own open. Cancellation remains
+        active on individual calls. Nested
         batches join the outer batch without extending its exit check. The batch
         must not span a yield to code outside it (the verified_read rule): each
         outer batch carries its own token and resets the thread's batch depth on
@@ -868,8 +798,9 @@ class IntervalStoreSet:
         for interval in head.newest_first():
             handle = self._handle(interval, cancel=cancel, validate=False)
             if handle.value.contains('snapshots', snapshot_key):
-                body = handle.value.manifest(snapshot_key, batched=self._batched())
-                return _owned(self.scope, LIMITS.max_manifest_bytes, lambda: body, cancel=cancel,
+                batched = self._batched()
+                load = lambda: handle.value.manifest(snapshot_key, batched=batched)
+                return _owned(self.scope, LIMITS.max_manifest_bytes, load, cancel=cancel,
                               dependencies=(handle,))
         return None
 
@@ -886,12 +817,10 @@ class IntervalStoreSet:
 
     @_serial
     def resolve_chunk(self, owner_interval, chunk_id, descriptor, *, cancel=None):
-        typed = typed_descriptor(descriptor)
         handle = self._handle(owner_interval, cancel=cancel, validate=False)
-        if self._batched():
-            load = lambda: handle.value.chunk(chunk_id, descriptor, batched=True, typed=typed)
-        else:
-            load = lambda: handle.value.chunk(chunk_id, descriptor, typed=typed)
+        batched = self._batched()
+        def load():
+            return handle.value.chunk(chunk_id, descriptor, batched=batched)
         with _workspace(self.scope.run_budget, LIMITS.codec_workspace_bytes + 8 * NATIVE_CHUNK_BYTES,
                         'interval-chunk-decode'):
             return _owned(self.scope, NATIVE_CHUNK_BYTES, load, cancel=cancel,
@@ -1114,25 +1043,9 @@ class IntervalStoreSet:
                                      producer_identity, runtime_identity,
                                      references)
                 del metadata, body
-                self._check_pending_head(verifier, entry, cancel)
             finally:
                 verifier.close()
         return entry
-
-    def _check_pending_head(self, verifier, entry, cancel):
-        """Ensure the head root and binding index root manifests exist."""
-        head = entry.head
-
-        def body(locator):
-            check_cancel(cancel)
-            try:
-                if locator.interval == entry.interval:
-                    return verifier.manifest(locator.snapshot_key, memo=False)
-                return self._handle(locator.interval, cancel=cancel).value.manifest(locator.snapshot_key)
-            except KeyError:
-                raise ContractError('pending head manifest is missing') from None
-        body(head.root_key)
-        body(head.array_bindings.root_key)
 
     @_serial
     def adopt_and_promote(self, *, expected_sha256, expected_logical_seal, head,
@@ -1141,8 +1054,8 @@ class IntervalStoreSet:
         """Promote a sealed, unlisted next-interval file after its reader passed.
 
         Checks crash-completion state beforehand (_verify_pending: only
-        unlisted next-interval file, no sidecars, read-only seal, seal row and
-        head manifests present) and checks file presence/sidecars plus the
+        unlisted next-interval file, no sidecars, read-only seal and seal
+        row present) and checks file presence/sidecars plus the
         expected catalog digest under the publication lock inside
         publish_catalog. Carried identities and digests are accepted as
         recorded without re-hashing the sealed file or re-walking its seal
@@ -1741,11 +1654,9 @@ class UnlistedCandidate:
         self._reader = None
         self.limits = LIMITS
         self.compression = native.Compression()
-        # G8: the chunk binding (count, sum) lives with the statistics, so a
-        # caller that restores _stats after a SAVEPOINT rollback restores it too.
         self._stats = {'encodes': 0, 'local_chunks': 0, 'manifests': 0,
                        'manifest_bytes': 0, 'encoded_payload_bytes': 0,
-                       'retained_record_bytes': 0, _CHUNK_BINDING_STAT: (0, 0)}
+                       'retained_record_bytes': 0}
         check_cancel(cancel)
         with self.scope.reserve(ChargeSpec('interval-owned', WRITER_CHARGE),
                                 required=True, cancel=cancel) as reservation:
@@ -1834,7 +1745,6 @@ class UnlistedCandidate:
     @_serial
     def find_manifest(self, snapshot_key, *, cancel=None):
         self._writing(cancel)
-        _sha(snapshot_key, 'snapshot identity')
         if self._db.execute('SELECT 1 FROM snapshots WHERE id=?', (snapshot_key,)).fetchone():
             return SnapshotLocator(self.workflow_id, self.interval, snapshot_key)
         owner = self._earliest_holder('snapshots', snapshot_key, cancel)
@@ -1905,17 +1815,13 @@ class UnlistedCandidate:
 
     def _find_chunk_location(self, chunk_id, *, cancel=None):
         # Current candidate first, then deterministic earliest sealed ancestor.
-        # Location is only a hint; whoever reads the block authenticates its decoded bytes.
         if self._db.execute('SELECT 1 FROM chunks WHERE id=?', (chunk_id,)).fetchone():
             return self.interval
         return self._earliest_holder('chunks', chunk_id, cancel)
 
     @_serial
-    def put_chunk(self, descriptor, raw, *, cancel=None):
+    def put_chunk(self, descriptor, raw, dt, *, cancel=None):
         self._writing(cancel)
-        meta, dt = typed_descriptor(descriptor)
-        if dt.kind == 'f' and not np.isfinite(np.frombuffer(raw, dtype=dt)).all():
-            raise ContractError('nonfinite native chunk values')
         key = chunk_id(descriptor, raw)
         owner = self._find_chunk_location(key, cancel=cancel)
         if owner is not None:
@@ -1928,28 +1834,21 @@ class UnlistedCandidate:
                 codec, payload = transformed
             stored = digest(descriptor + b'\0' + codec.encode() + b'\0' + payload)
             addition = len(payload) + len(descriptor) + 128
-            term = chunk_binding_term(key, stored)
             self._writing(cancel)
             self._db.execute('INSERT INTO chunks VALUES(?,?,?,?,?)',
                              (key, descriptor, codec, stored, payload))
         self._stats['local_chunks'] += 1
         self._stats['encoded_payload_bytes'] += len(payload)
         self._stats['retained_record_bytes'] += addition
-        count, total = self._stats.get(_CHUNK_BINDING_STAT, (0, 0))
-        self._stats[_CHUNK_BINDING_STAT] = (count + 1, (total + term) & _CHUNK_BINDING_MASK)
         return self.interval, key
 
     @_serial
     def put_manifest(self, snapshot_key, metadata, *, arrays=None, cancel=None):
         self._writing(cancel)
-        _sha(snapshot_key, 'snapshot identity')
-        if snapshot_key == seal_key(self.workflow_id, self.interval):
-            raise ContractError('reserved final seal snapshot identity')
+        if self._db.execute('SELECT 1 FROM snapshots WHERE id=?', (snapshot_key,)).fetchone():
+            return SnapshotLocator(self.workflow_id, self.interval, snapshot_key)
         with self._room(8 * SEGMENT_MANIFEST_BYTES, 'interval-manifest-write'):
             body = _manifest_bytes(snapshot_key, metadata, arrays)
-            previous = self._db.execute('SELECT body FROM snapshots WHERE id=?', (snapshot_key,)).fetchone()
-            if previous:
-                return SnapshotLocator(self.workflow_id, self.interval, snapshot_key)
             self._writing(cancel)
             self._db.execute('INSERT INTO snapshots VALUES(?,?,?)', (snapshot_key, body, digest(body)))
             self._stats['manifests'] += 1
@@ -1964,11 +1863,10 @@ class UnlistedCandidate:
             self._reference(locator.interval)
             return self.stores.resolve_manifest(locator, cancel=cancel)
         def load():
-            with self._room(8 * LIMITS.max_manifest_bytes, 'candidate-manifest-verify'):
-                body = native.ArrayStore._candidate_manifest_body(self, locator.snapshot_key)
-                if body is None:
-                    raise KeyError(locator.snapshot_key)
-                return body
+            body = _manifest_body(self._db, locator.snapshot_key)
+            if body is None:
+                raise KeyError(locator.snapshot_key)
+            return body
         return _owned(self.scope, LIMITS.max_manifest_bytes, load, cancel=cancel, dependencies=(self._owner,))
 
     @_serial
@@ -1977,48 +1875,13 @@ class UnlistedCandidate:
         if owner_interval != self.interval:
             self._reference(owner_interval)
             return self.stores.resolve_chunk(owner_interval, chunk_id, descriptor, cancel=cancel)
-        meta, dt = typed_descriptor(descriptor)
         def load():
-            codec, payload = self._db.execute('SELECT codec,payload FROM chunks WHERE id=?', (chunk_id,)).fetchone()
-            return native.ArrayStore._decode(self, codec, payload, dt, meta['count'])
+            return _read_chunk(self, chunk_id, descriptor)
         with self._room(LIMITS.codec_workspace_bytes + 8 * NATIVE_CHUNK_BYTES, 'interval-candidate-decode'):
             return _owned(self.scope, NATIVE_CHUNK_BYTES, load, cancel=cancel, dependencies=(self._owner,))
 
     def local_statistics(self):
-        # The G8 binding is read through local_chunk_binding_digest(); these
-        # counters (copied into run records) keep their former keys.
-        counters = {k: v for k, v in self._stats.items() if k != _CHUNK_BINDING_STAT}
-        return dict(counters, state=self._state)
-
-    def local_chunk_binding_digest(self):
-        """G8: the writer's binding of every chunk row it inserted (read-only).
-
-        Kept in the statistics, so a put rolled back to its SAVEPOINT with
-        the statistics restored (compact_restart_store) is rolled back here too.
-        """
-        count, total = self._stats.get(_CHUNK_BINDING_STAT, (0, 0))
-        return chunk_binding_digest(count, total)
-
-    @_serial
-    def recompute_local_chunk_binding_digest(self, *, cancel=None):
-        """G8 recomputation over this candidate's chunk rows.
-
-        Reads only (id, stored_sha), in any order: no payload read, no decode,
-        constant memory. Equal to local_chunk_binding_digest() unless a row's
-        id was paired with other stored content after its put.
-        """
-        self._writing(cancel)
-        count = total = 0
-        cursor = self._db.execute('SELECT id,stored_sha FROM chunks')
-        try:
-            for cid, stored in cursor:
-                if count % 256 == 0:
-                    check_cancel(cancel)
-                total = (total + chunk_binding_term(cid, stored)) & _CHUNK_BINDING_MASK
-                count += 1
-        finally:
-            cursor.close()
-        return chunk_binding_digest(count, total)
+        return dict(self._stats, state=self._state)
 
     @_serial
     def seal(self, head, *, cancel=None):

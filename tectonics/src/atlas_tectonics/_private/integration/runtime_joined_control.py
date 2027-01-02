@@ -334,7 +334,7 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
                 except Exception as dump_error:
                     error.add_note(f'Native directed diagnostic dump failed: {dump_error!r}')
             raise
-        finite = owner._finite.restore(owner._bound(spatial_state)['finite_stock_state'])
+        finite = iteration._finite
         radius = Q(sphere.network.sphere.radius_m)
         volume_error = case.get('ale_volume_error_m3', 32*radius**3)  # a seeded world's shell-scaled bound
         folder = os.environ.get('ATLAS_FOCUSED_ARTIFACT_DIR')

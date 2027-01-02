@@ -135,6 +135,14 @@ class RegionalMechanicalSnapshot:
         RegionalMechanicalSnapshot._set_fields(self, metadata, encoded, fields, identity)
 
     @classmethod
+    def _from_saved(cls, metadata, fields, result_id):
+        """Reissue a snapshot from the bytes and ID a save holds."""
+        self = object.__new__(cls)
+        for key, value in (('_metadata', metadata), ('_fields', fields), ('result_id', result_id)):
+            object.__setattr__(self, key, value)
+        return self
+
+    @classmethod
     def _from_captured(cls, metadata, checked_fields):
         """Issue from immutable payloads already checked by the regional checkpoint codec."""
         self = object.__new__(cls)

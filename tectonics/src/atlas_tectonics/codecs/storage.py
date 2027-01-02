@@ -739,8 +739,7 @@ class ArrayStore:
         self._remember_raw(key, raw)
         return None if verify_only else raw
 
-    def _manifest(self, key, *, _return_body=False):
-        """The interval reader can retain the validated bytes inside its own workspace."""
+    def _manifest(self, key):
         funding = getattr(self, '_w08_history_read', None)
         row = self._db.execute('SELECT length(body),typeof(body),typeof(digest) FROM snapshots WHERE id=?', (key,)).fetchone()
         if row is None:
@@ -757,24 +756,7 @@ class ArrayStore:
         if funding is not None:
             del body
             funding.parsed()
-        return (m, body) if _return_body and funding is None else m
-
-    def _candidate_manifest_body(self, key):
-        """Read a local manifest under the candidate writer's funded workspace."""
-        body_size = "CASE WHEN typeof(body)='blob' THEN length(body) END"
-        admitted = f"({body_size})<=:limit AND typeof(digest)='text'"
-        row = self._db.execute(
-            f'SELECT {body_size},typeof(body),typeof(digest),'
-            f'CASE WHEN {admitted} THEN body END,CASE WHEN {admitted} THEN digest END '
-            'FROM snapshots WHERE id=:key',
-            {'key': key, 'limit': self.limits.max_manifest_bytes}).fetchone()
-        if row is None:
-            return None
-        ArrayStore._check_manifest_header(row)
-        body, digest = row[3:]
-        del row
-        ArrayStore._check_manifest_checksum(body, digest)
-        return body
+        return m
 
     @staticmethod
     def _check_manifest_header(row):

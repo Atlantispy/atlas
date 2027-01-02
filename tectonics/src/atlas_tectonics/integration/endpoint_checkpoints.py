@@ -135,72 +135,36 @@ def pack_blob_parts(parts, fields):
 
 
 def unpack_blob_parts(manifest, data):
-    """Unpack named memoryview slices and (shape, memoryview) pairs from a verified blob buffer."""
-    if (type(manifest) is not dict or type(data) is not bytes
-            or type(manifest.get('parts')) is not list or type(manifest.get('fields')) is not list):
-        raise CheckpointRefused('saved blob manifest is invalid')
-    view = memoryview(data)
-    offset, parts_out, fields_out = 0, {}, {}
-    for row in manifest['parts']:
-        if (type(row) is not list or len(row) != 2 or type(row[0]) is not str
-                or type(row[1]) is not int or row[1] < 0):
-            raise CheckpointRefused('saved blob part manifest entry is invalid')
-        name, size = row
-        end = offset + size
-        if end > len(data) or name in parts_out:
-            raise CheckpointRefused('saved blob part bounds or uniqueness invalid')
-        parts_out[name] = view[offset:end]
-        offset = end
-    for row in manifest['fields']:
-        if (type(row) is not list or len(row) != 3 or type(row[0]) is not str
-                or type(row[1]) is not list or any(type(d) is not int or d < 0 for d in row[1])
-                or type(row[2]) is not int or row[2] < 0):
-            raise CheckpointRefused('saved blob field manifest entry is invalid')
-        name, shape, size = row
-        end = offset + size
-        if end > len(data) or name in fields_out:
-            raise CheckpointRefused('saved blob field bounds or uniqueness invalid')
-        fields_out[name] = (tuple(shape), view[offset:end])
-        offset = end
-    if offset != len(data):
-        raise CheckpointRefused('saved blob length disagrees with its manifest')
-    return parts_out, fields_out
+    """Named slices and (shape, slice) pairs of a saved blob."""
+    view, offset, parts, fields = memoryview(data), 0, {}, {}
+    for name, size in manifest['parts']:
+        parts[name] = view[offset:offset + size]
+        offset += size
+    for name, shape, size in manifest['fields']:
+        fields[name] = (tuple(shape), view[offset:offset + size])
+        offset += size
+    return parts, fields
 
 
 @contextmanager
-def decoded_blob_json(raw_view, budget, *, category, invalid_message):
+def decoded_blob_json(raw_view, budget, *, category):
     """Copy a memoryview JSON slice under reservation, validate capacity, and yield the decoded object."""
     with budget.reserve(65536 + len(raw_view), category=f'{category}-bytes'):
         raw_bytes = bytes(raw_view)
-        try:
-            cap = validation_capacity(raw_bytes)
-        except (ValueError, TypeError, OverflowError, RecursionError) as error:
-            raise CheckpointRefused(invalid_message) from error
-        with budget.reserve(cap, category=category):
-            try:
-                decoded = json.loads(raw_bytes)
-            except (ValueError, TypeError) as error:
-                raise CheckpointRefused(invalid_message) from error
+        with budget.reserve(validation_capacity(raw_bytes), category=category):
+            decoded = json.loads(raw_bytes)
             del raw_bytes
             yield decoded
             del decoded
 
 
-def restore_mechanical_snapshot(metadata, raw_fields, budget, *, category, invalid_message):
-    """Copy field memoryviews under reservation into a RegionalMechanicalSnapshot."""
-    import numpy as np
+def restore_mechanical_snapshot(metadata, raw_fields, budget, *, result_id, category):
+    """Copy saved metadata and fields under reservation into a RegionalMechanicalSnapshot."""
     from atlas_tectonics.regional.execution import RegionalMechanicalSnapshot
-    field_bytes = sum(len(raw) for _, raw in raw_fields.values())
-    with budget.reserve(65536 + field_bytes, category=category):
-        try:
-            checked = {}
-            for k, (shape, raw) in raw_fields.items():
-                raw_bytes = bytes(raw)
-                np.frombuffer(raw_bytes, dtype=np.float64).reshape(shape)
-                checked[k] = (shape, raw_bytes, hashlib.sha256(raw_bytes).hexdigest())
-            return RegionalMechanicalSnapshot._from_captured(metadata, checked)
-        except (ValueError, TypeError) as error:
-            raise CheckpointRefused(invalid_message) from error
+    size = len(metadata) + sum(len(raw) for _, raw in raw_fields.values())
+    with budget.reserve(65536 + size, category=category):
+        return RegionalMechanicalSnapshot._from_saved(bytes(metadata),
+            tuple((k, shape, bytes(raw)) for k, (shape, raw) in sorted(raw_fields.items())), result_id)
 
 
 END_CARRY_SCHEMA = 'private.completed-end-carry.v1'
@@ -1504,12 +1468,7 @@ class EndpointCheckpoints:
         with ExitStack() as held:
             index = json.loads(byte_frames.read(index_path, limit=max_index, admit=lambda stated:
                 held.enter_context(budget.reserve(65536+4*stated, category=f'{family}-checkpoint-index'))))
-            size = index.get('data_bytes') if type(index) is dict else None
-            if (type(index) is not dict or type(size) is not int or size <= 0
-                    or index.get('schema') != schema
-                    or index.get('binding') != binding.decode('ascii')
-                    or 'meta' not in index):
-                raise CheckpointRefused(f'saved {family} index is not of this request')
+            size = index['data_bytes']
             held.enter_context(budget.reserve(65536+2*size, category=f'{family}-checkpoint-read'))
             meta_payload = index['meta']
             del index

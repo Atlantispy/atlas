@@ -2212,8 +2212,7 @@ def bind_published(view, segment, source, *, check=lambda: None):
     Same-interval reads then use the very columns that CompactMesh.__init__
     validated and streamed, never a per-scalar walk of the unsealed candidate
     (mesh_from_segment's cold admission). The caller has compared the segment
-    root with this view. The stored bytes are hashed by bounded_preseal before
-    the seal, and the sealed file is validated in full by the fresh reader.
+    root with this view.
     """
     from atlas_tectonics._private.codecs.content_cache import ChargeSpec
     reader = _PublishedSupports(view._reader, source, view._owner)

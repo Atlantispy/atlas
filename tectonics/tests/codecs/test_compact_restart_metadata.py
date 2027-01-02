@@ -168,7 +168,7 @@ class EarlierBlockTests(unittest.TestCase):
                     self.assertEqual(candidate._saved_index is not None, bool(interval and name == 'indexed'))
                     if interval < 2:
                         candidate.put_manifest(key('twice'), {'at': 0})
-                    owners = [candidate.put_chunk(block, bytes([i]) * 64)[0] for i in range(interval + 1)]
+                    owners = [candidate.put_chunk(block, bytes([i]) * 64, np.dtype('|u1'))[0] for i in range(interval + 1)]
                     self.assertEqual(owners, list(range(interval + 1)))
                     if interval == 2:
                         found = [candidate.find_manifest(key(k)) for k in ('record0', 'record1', 'twice', 'new')]
@@ -178,7 +178,7 @@ class EarlierBlockTests(unittest.TestCase):
                         if interval == 1:
                             need = IS.LIMITS.codec_workspace_bytes + 32 * IS.NATIVE_CHUNK_BYTES
                             with budget.reserve(budget.available_bytes - need + 1):
-                                self.assertEqual(candidate.put_chunk(block, b'n' * 64)[0], interval)
+                                self.assertEqual(candidate.put_chunk(block, b'n' * 64, np.dtype('|u1'))[0], interval)
                         else:
                             resize = CRS._ResizableLease.resize
 
@@ -196,7 +196,7 @@ class EarlierBlockTests(unittest.TestCase):
                         if interval == 1:
                             self.assertEqual(charged - scope.stats().retained_bytes,
                                              IS.MAPPED_INDEX_CHARGE + IS.OWNER_BYTES)
-                        self.assertEqual(candidate.put_chunk(block, bytes([0]) * 64)[0], 0)
+                        self.assertEqual(candidate.put_chunk(block, bytes([0]) * 64, np.dtype('|u1'))[0], 0)
                     later.put(key('record%d' % interval), {'values': np.arange(9 + interval)}, {'at': interval})
                     entry = later.seal_and_promote(key('record%d' % interval))
                     self.assertEqual(set(entry.reference_intervals()), set(range(interval)))
@@ -234,8 +234,8 @@ class PendingSealTests(unittest.TestCase):
                     if interval:
                         later = store.begin_interval(**run)
                     for reused in ((), (), (), (), (0, 1, 3))[interval]:       # not interval 2
-                        later.candidate.put_chunk(block, bytes([reused]) * 64)
-                    later.candidate.put_chunk(block, bytes([interval]) * 64)
+                        later.candidate.put_chunk(block, bytes([reused]) * 64, np.dtype('|u1'))
+                    later.candidate.put_chunk(block, bytes([interval]) * 64, np.dtype('|u1'))
                     later.put(key('record%d' % interval), {}, {'at': interval})
                     if interval < 4:
                         later.seal_and_promote(key('record%d' % interval))
@@ -269,14 +269,14 @@ class PendingSealTests(unittest.TestCase):
                     patch.object(IS.IntervalStoreSet, 'create_migration', partial(create, schema=schema)), \
                     closing(CRS.CompactRestartStore.create_migration(
                         Path(folder) / 'catalog.json', workflow_id=key('workflow'), scope=scope, **run)) as store:
-                store.candidate.put_chunk(block, bytes(64))
+                store.candidate.put_chunk(block, bytes(64), np.dtype('|u1'))
                 store.put(key('record0'), {}, {'at': 0})
                 store.seal_and_promote(key('record0'))
                 for at in (1, 2):
                     with closing(CRS.CompactRestartStore.open_catalog(Path(folder) / 'catalog.json', scope=scope)) as own:
                         later = own.begin_interval(**run)
                         for value in (at - 1, at):              # the first is the previous interval's
-                            later.candidate.put_chunk(block, bytes([value]) * 64)
+                            later.candidate.put_chunk(block, bytes([value]) * 64, np.dtype('|u1'))
                         later.put(key('record%d' % at), {}, {'at': at})
                         sealed = later.seal_pending(key('record%d' % at), record_head=lambda head: None)
                         later.close()

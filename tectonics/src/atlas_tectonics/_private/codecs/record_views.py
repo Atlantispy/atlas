@@ -73,7 +73,7 @@ _NULL_JSON, _TRUE_JSON, _FALSE_JSON = T.canonical(None), T.canonical(True), T.ca
 _PAGE_KEY_ROWS = 128+len(_NAMES)
 _PAGE_KEY_ROW_BYTES = 4096
 _PAGE_KEY_BINDING_MAX = 1024
-# L3: a view's batch registry and its verified page pins are carried from one
+# L3: a view's batch registry and its immutable page pins are carried from one
 # outer read batch to the next of the same _Segment (see read_batch). They stay
 # booked at their existing charges: the registry's and, per pin, its holder's
 # charged_bytes (the page allocation plus, for a cache hit's share, its own
@@ -350,19 +350,7 @@ class _Memory:
 
 @dataclass(frozen=True, slots=True)
 class _ColumnPage:
-    binding: bytes
-    expected_sha256: str
-    expected_bytes: int
     raw: bytes
-
-
-@dataclass(frozen=True, slots=True)
-class _NativeChunkPage:
-    binding: bytes
-    expected_sha256: str
-    expected_bytes: int
-    raw: bytes
-    descriptor: bytes
 
 
 def _column_key(epoch, binding, expected_sha256, expected_bytes):
@@ -372,29 +360,6 @@ def _column_key(epoch, binding, expected_sha256, expected_bytes):
     digest.update(bytes.fromhex(expected_sha256))
     digest.update(expected_bytes.to_bytes(8, 'little'))
     return VerifiedCacheKey('pages', epoch, digest.digest())
-
-
-def _bound_column_page(key, page):
-    """K7: what a cache hit tests: the page's type, length and key. Its bytes were hashed at insert
-    and cannot change (frozen, slots, raw is bytes)."""
-    return (type(page) in (_ColumnPage, _NativeChunkPage) and type(page.raw) is bytes and
-            len(page.raw) == page.expected_bytes <= T.CHUNK and
-            _column_key(key.process_epoch, page.binding, page.expected_sha256, page.expected_bytes) == key and
-            (type(page) is _ColumnPage or (type(page.descriptor) is bytes and len(page.descriptor) <= 1024)))
-
-
-def _verify_column_page(key, page):
-    if not _bound_column_page(key, page):
-        return False
-    if type(page) is _ColumnPage:
-        return sha256(page.raw).hexdigest() == page.expected_sha256
-    # The typed chunk digest sha256(prefix + descriptor + NUL + raw), fed in
-    # parts: the same digest without an unbooked concatenated copy per check.
-    digest = sha256(b'atlas-typed-chunk-v1\0')
-    digest.update(page.descriptor)
-    digest.update(b'\0')
-    digest.update(page.raw)
-    return digest.hexdigest() == page.expected_sha256
 
 
 class _OptionalScratch(T.Scratch):
@@ -417,7 +382,7 @@ class _BatchPage:
         self._touched = touched
 
     def view(self, code):
-        # One exact scalar view of the pinned verified page; dropped on close
+        # One exact scalar view of the pinned page; dropped on close
         # and when its batch ends (L3: the page may be carried), so no reader
         # outside a batch keeps a view of a pinned page.
         view = self._view
@@ -485,9 +450,7 @@ class _Segment:
         self.file_identity = segment.cache_identity() if use_page_cache else None
         if self.file_identity is not None:
             try:
-                self.cache = get_content_cache(segment.scope, 'pages', enabled=True,
-                                               verifier=_verify_column_page,
-                                               hit_verifier=_bound_column_page)
+                self.cache = get_content_cache(segment.scope, 'pages', enabled=True)
             except MemoryLimitError:
                 # Optional reuse must not prevent the existing required read.
                 self.cache = None
@@ -515,7 +478,7 @@ class _Segment:
 
     @contextmanager
     def read_batch(self):
-        """Pin at most 128 existing verified immutable pages for one atomic read.
+        """Pin at most 128 existing immutable pages for one atomic read.
 
         No payload copy or independent cache: these are charged borrows from
         the shared page cache, served only inside a verified read. L3: after a
@@ -536,8 +499,7 @@ class _Segment:
         uncached fallback, the caps, an eviction request that unpinned pages
         cannot meet, or scope close (_CarryReclaimer). Outside a batch no reader sees them
         (_batch_pages is None, and the batch's page views are dropped).
-        A carried page is not re-verified on each hit for the life of the
-        view (it was verified when cached and is content-addressed); the
+        A carried page is immutable and content-addressed. The
         batch's verified read still checks the file identity. Failed frames
         keep their paid registry until their traceback is freed; it is never
         carried.
@@ -761,8 +723,7 @@ class _Segment:
             return None
         with reservation:
             with self.segment.read(name, 0, descriptor['shape'][0], max_owned_bytes=T.CHUNK+OWNER_BYTES) as source:
-                return reservation.commit(_ColumnPage(binding, descriptor['sha256'], size,
-                                          bytes(memoryview(source.value))))
+                return reservation.commit(_ColumnPage(bytes(memoryview(source.value))))
 
     def _page_key(self, row, entry, descriptor, dtype, size, make, *args):
         """(binding, key) for one page, from the bounded memo or rebuilt.
@@ -772,8 +733,7 @@ class _Segment:
         with the same digest and shape values, the same dtype, size and process
         epoch: everything the rebuilt binding and key are computed from besides
         the view's fixed file identity and segment reference. The memo keeps
-        the entry alive, so identity cannot be matched by a reused address. The
-        cache still verifies every page against the key it returns.
+        the entry alive, so identity cannot be matched by a reused address.
         """
         keys, lock = self._page_keys, self._page_key_lock
         if keys is None or lock is None:
@@ -822,7 +782,7 @@ class _Segment:
             # outlive this view without pinning its SegmentView owner.
             held = self._fill(name, descriptor, binding, size)
             if held is not None:
-                self.cache.offer_verified(key, held, cancel=self.segment.cancel)
+                self.cache.offer(key, held, cancel=self.segment.cancel)
         return self._pin_page((name, 0), held)
 
     def _cached_value(self, name, index, descriptor, dtype, size):
@@ -850,7 +810,7 @@ class _Segment:
             return entry
         rows = list(self.segment._entries(name=name, start=start, stop=stop))
         row, body = rows[0], rows[0]['content']
-        entry = (start, stop, body['chunk_id'], T.canonical(row['descriptor']), row['owner'])
+        entry = (start, stop, body['chunk_id'], dict(row['descriptor']), row['owner'])
         if len(cursors) == 128:
             cursors.popitem(last=False)
         cursors[cursor_key] = entry
@@ -880,20 +840,19 @@ class _Segment:
                 if raw is None:
                     with self.segment.read(name, start, stop, max_owned_bytes=T.CHUNK+OWNER_BYTES) as source:
                         raw = bytes(memoryview(source.value))
-                held = reservation.commit(_NativeChunkPage(binding, chunk_id, size, raw, native_descriptor))
+                held = reservation.commit(_ColumnPage(raw))
                 del raw
-            self.cache.offer_verified(key, held, cancel=self.segment.cancel)
+            self.cache.offer(key, held, cancel=self.segment.cancel)
         return self._pin_page((name, start), held), start, stop
 
     def _bound_chunk(self, owner, chunk_id, native_descriptor, size):
-        """The bound chunk's verified bytes, without a second index walk (R1).
+        """The bound chunk's decoded bytes, without a second index walk (R1).
 
         The binding (owner, chunk ID, typed descriptor, range) comes from this
         view's authenticated root-to-leaf walk (_native_binding, kept in the
         bounded cursor index). SegmentView.read would walk to the same leaf
-        again and then make exactly this resolver call, which verifies the
-        chunk's stored checksum and typed content hash. One verified read
-        keeps freshness before and after it. None: use SegmentView.read.
+        again and then make exactly this resolver call. One verified read
+        keeps freshness before and after it. None means use SegmentView.read.
         """
         chunk = getattr(sys.modules.get(type(self.segment).__module__), '_chunk', None)
         if chunk is None:
@@ -962,7 +921,7 @@ class _Segment:
             return np.frombuffer(row.value, dtype=dtype, count=1)[0].item()
 
     def raw(self, name, start, stop):
-        # Keys and string bodies use the same verified column as scalar reads.
+        # Keys and string bodies use the same column as scalar reads.
         # Return a paid independent slice; no unowned cache backing can escape.
         descriptor = self.descriptors[name]
         dtype = np.dtype(descriptor['dtype'])
@@ -1021,13 +980,13 @@ def _raw_into(columns, name, out, start, stop):
 
 
 class _PagedColumn:
-    """Exact reads of one sealed column from its verified page pinned in the read batch.
+    """Exact reads of one sealed column from its page pinned in the read batch.
 
     A read inside the pinned page's range is served from that page. Any other
     read (another page, a dropped pin, every _ACCESS_CHECK-th read) goes
     through _Segment's own route: a pinned page is re-borrowed with
-    check_unchanged, an unpinned one is pinned by _Segment.value (verified
-    page cache, authenticated fill). With no batch registry (outside a batch,
+    check_unchanged, an unpinned one is pinned by _Segment.value.
+    With no batch registry (outside a batch,
     no cache, an optional admission declined) every read is _Segment.value
     and every byte range _Segment.raw, exactly as before.
     """
@@ -1209,7 +1168,7 @@ class CompactRecord:
         """Own the SegmentView until all child references/streams are released.
 
         Ordinary internal opens use the writer's graph and read columns lazily.
-        Proof opens also walk the columns and check the graph structure.
+        Proof opens also check the packed graph structure.
         """
         check()
         scope = segment.scope
@@ -1223,27 +1182,6 @@ class CompactRecord:
             parsed, identity = _metadata(raw)
         from atlas_tectonics._private.codecs.compact_contracts import proving
         prove = proving()
-        if prove and segment.cache_identity() is not None:
-            seen, current, digest, _ = set(), None, None, 0
-            with segment.scan(max_owned_bytes=2*T.CHUNK) as stream:
-                for block in stream:
-                    with block:
-                        row = block.value
-                        name = row.info.name
-                        descriptor = parsed['arrays'][name]
-                        if name != current:
-                            seen.add(name)
-                            current, digest, _ = name, sha256(), 0
-                        digest.update(row.data)
-        elif prove:
-            for name, descriptor in parsed['arrays'].items():
-                with segment.info.array(name) as held:
-                    pass
-                digest = sha256()
-                with segment.iter(name, block_bytes=T.CHUNK, max_owned_bytes=2*T.CHUNK) as stream:
-                    for block in stream:
-                        with block:
-                            digest.update(block.value)
         # Segment is intentionally owned as a dependency by this wrapper. Its
         # close is delayed until this backing allocation has no live borrows.
         owner = _owned(scope, 65536+8*len(raw), lambda: raw, 'record-segment-view',

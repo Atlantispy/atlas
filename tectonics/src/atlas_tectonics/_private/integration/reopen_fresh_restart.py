@@ -101,10 +101,8 @@ def require(condition, message):
 
 
 def reader_output(row, mode, interval=None, *, fallback=False):
-    number = F.interval_number(mode, interval)
-    output = Path(row['output_directory'])/('reader-'+mode+('' if number <= 1 else f'-{number:04d}')+
-                                           ('-fallback' if fallback else ''))
-    return output
+    return F.mode_dir(row, 'reader', mode, F.interval_number(mode, interval),
+                      suffix='-fallback' if fallback else '')
 
 
 adopted_path, approval_path, review_approval = F.adopted_path, F.approval_path, F.review_approval
@@ -276,10 +274,7 @@ def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, 
         record['widths'] = table.wire()
         checks['widths_recorded'] = True
         if mode == 'interval':
-            record['width_gate'] = (
-                WG.gate(WG.WidthTable.from_wire(producer['parent_widths']), table)
-                if producer['interval'] == 1 else
-                WG.gate_next(WG.WidthTable.from_wire(producer['parent_widths']), table))
+            record['width_gate'] = WG.evaluate_gate(producer['parent_widths'], table)
             checks['width_gate_evaluated'] = True
         saved_balance = runner.get('retained_balance') if mode == 'interval' else None
         if saved_balance is not None:
@@ -436,10 +431,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                         record['widths'] = table.wire()
                         checks['widths_recorded'] = True
                         if mode == 'interval':
-                            record['width_gate'] = (
-                                WG.gate(WG.WidthTable.from_wire(producer['parent_widths']), table)
-                                if producer['interval'] == 1 else
-                                WG.gate_next(WG.WidthTable.from_wire(producer['parent_widths']), table))
+                            record['width_gate'] = WG.evaluate_gate(producer['parent_widths'], table)
                             checks['width_gate_evaluated'] = True
                         # Reuse logical proofs only when proofs were collected.
                         _record_balance(store, producer, record, guard,

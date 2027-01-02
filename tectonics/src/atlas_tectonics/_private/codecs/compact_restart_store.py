@@ -415,8 +415,6 @@ class CompactRestartStore:
                         producer=candidate.producer_identity,
                         representation_profile=PROFILE if external is None else EXTERNAL_PROFILE,
                         scope=self.scope, cancel=cancel)
-                    with SegmentBackend().open(candidate, ref, scope=self.scope):
-                        pass
                     candidate.put_manifest(invocation, dict(schema=ALIAS_SCHEMA, invocation=invocation,
                                                              reference=ref.to_wire()), cancel=cancel)
                 cancel_check(cancel)

@@ -150,12 +150,6 @@ def package_result(record, fields, call, *, cancel=None):
             check=lambda: resources.check(cancel), mesh=mesh)
 
 
-def snapshot_identity(snapshot, budget, cancel=None):
-    from atlas_tectonics._private.integration.heat import issuer_resources as resources
-    resources.check(cancel)
-    return snapshot.verify_identity(check=lambda: resources.check(cancel))
-
-
 def plan_id(snapshot):
     with snapshot.ledger as root, root.field('plan_id') as field, field.scalar(max_owned_bytes=16384) as value:
         return value.value

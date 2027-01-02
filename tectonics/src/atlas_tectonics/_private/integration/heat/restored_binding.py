@@ -49,18 +49,6 @@ def _transport_metadata(snapshot, exchange, budget, cancel, work):
     return work.stack.enter_context(R.decoded(snapshot._metadata, budget=budget, cancel=cancel)).value
 
 
-def _transport_matches(snapshot, transport, exchange, cancel):
-    """Compare the complete transport at the original validation position."""
-    from atlas_tectonics._private.integration.live_transport_result import CompactTransportSnapshot
-    if type(snapshot) is CompactTransportSnapshot:
-        presented = exchange.get('transport')
-        projected_id = _SV.excluded_identity(
-            presented, ('result_id',), lambda value: R.stream_hash(value, cancel))
-        return (projected_id == snapshot._record.identity().sha256 and
-                presented.get('result_id') == snapshot.result_id)
-    return dict(transport, result_id=snapshot.result_id) == exchange.get('transport')
-
-
 def _context(owner, parent_spatial_state, parent_collar_state, state, collar_state,
              mesh, transport_snapshot, source_audit, exchange, execution, target, budget, cancel, work,
              geometry=None):
@@ -140,7 +128,7 @@ class RestoredHeatBinding:
         if _SV._reference(exchange) is restored:
             from atlas_tectonics._private.codecs.compact_contracts import proving
             if not proving():
-                return    # restore()'s own exchange; proved_for is not asked then
+                return
             # restore() derived and checked everything below from these very objects (ruling 4b)
             if audit_arrays is not None and audit_arrays is not compared:
                 with R.workspace(budget, 65536, cancel=cancel):
@@ -165,13 +153,6 @@ class RestoredHeatBinding:
                     raise ValueError('Actual restored transport/heat audit arrays differ')
                 del expected
         B7._verify(execution, cancel)
-
-    def proved_for(self, owner, state, collar_state, exchange, audit_arrays):
-        """True only for restore()'s own objects and an arrays dict validate_for compared, in this process."""
-        actual_owner, _, _, actual_state, actual_collar = self._context[:5]
-        restored, compared = self._proved
-        return (owner is actual_owner and state is actual_state and collar_state is actual_collar and
-                _SV._reference(exchange) is restored and audit_arrays is not None and audit_arrays is compared)
 
 
 def restore(store, receipt, *, owner, parent_spatial_state, parent_collar_state, spatial_state,

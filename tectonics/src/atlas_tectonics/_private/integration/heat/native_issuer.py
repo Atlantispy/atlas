@@ -43,9 +43,7 @@ from atlas_tectonics._private.integration.heat import native_projection as N
 from atlas_tectonics._private.integration.heat import predictor_saves as PREDICTOR_SAVES
 from atlas_tectonics._private.integration.heat import heat_ledger_issuer_patch as HEAT_LEDGER
 from atlas_tectonics._private.integration.geometry import live_spatial_patch as LIVE_SPATIAL
-from atlas_tectonics._private.codecs import heat_ledger_tables as HEAT_TABLES
 from atlas_tectonics._private.integration.heat import mesh_patch as INDEXED_INPUTS
-from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as INDEXED_SPATIAL
 from atlas_tectonics._private.integration.heat import issuer_resources as RESOURCES
 from atlas_tectonics._private.integration.heat import forward_kernel as F
 from atlas_tectonics.integration.heat.mimetic_heat import MimeticGeometry, _enc, _hash, _json, _q
@@ -101,27 +99,6 @@ def _validate_target_plan(plan):
     return value
 
 
-
-
-def _snapshot_identity(snapshot, budget, cancel=None):
-    _check(cancel)
-    if LIVE_SPATIAL.is_transport_snapshot(snapshot):
-        return LIVE_SPATIAL.transport_identity(snapshot, budget, cancel)
-    if type(snapshot) is HEAT_TABLES.CompactHeatSnapshot:
-        return HEAT_LEDGER.snapshot_identity(snapshot, budget, cancel)
-    if type(snapshot) is INDEXED_SPATIAL.IndexedSpatialSnapshot:
-        return INDEXED_SPATIAL.snapshot_identity(snapshot)
-    return _legacy_snapshot_identity(snapshot, budget, cancel)
-
-
-def _legacy_snapshot_identity(snapshot, budget, cancel=None):
-    with RESOURCES.decoded(snapshot._metadata, budget=budget, cancel=cancel) as owner:
-        with RESOURCES.workspace(budget, 65536+1024*(len(snapshot._fields)+1), cancel=cancel), \
-                RESOURCES.codec(owner, budget=budget, cancel=cancel):
-            from atlas_tectonics.regional.execution import content_metadata
-            return RESOURCES.stream_hash(dict(metadata=content_metadata(owner.value), arrays={
-                name: dict(shape=shape, sha256=hashlib.sha256(raw).hexdigest())
-                for name, shape, raw in snapshot._fields}), cancel)
 
 
 def _origin_signature(owner, step, mesh):

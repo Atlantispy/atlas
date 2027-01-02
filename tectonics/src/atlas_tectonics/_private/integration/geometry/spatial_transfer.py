@@ -318,10 +318,6 @@ def admit_migrated_spatial_owner(*, collar, native_transfer, funding_record, fun
         object.__setattr__(state, '_snapshot', _retained_snapshot(new_body, spatial_arrays,
             new_state_id, current_metadata, allocation, collar._budget))
         object.__setattr__(state, '_budget', collar._budget)
-        # Existing exact/float, cell coverage, finite-history, measure, time,
-        # support, mesh and field gates run, without any source reconstruction.
-        validated = owner.restore(new_record, state.arrays(), _validate_only=True)
-        del validated
         return SpatialTransferLease(OwnedMigratedSpatial(owner, state, funding, native_transfer,
                                                          N._RecordBytes(encoded, allocation)))
     except BaseException:

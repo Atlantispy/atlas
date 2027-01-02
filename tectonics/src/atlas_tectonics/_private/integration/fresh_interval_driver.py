@@ -11,7 +11,7 @@ reader runs between the root interval and interval 1 (Step 9(a)):
   pressure and force check, then advance interval 1 through the composed
   joined helper with its completed-query owner. The
   runner's ``finish`` callback runs inside that control, while the workflow is
-  open (successor checks, bounded pre-seal checks, seal).
+  open (retained balance, record identities and seal).
 - advance_successor_interval (interval N >= 2, item 21): the same admission, then
   the adopted interval N-1 head of the runner's sealed lineage is opened and
   advanced once by prepared_interval_driver through r9's continuation seam, with
@@ -357,7 +357,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
     ``finish(workflow, before=, after=, parent=, root_bytes=)`` is the runner's
     post-advance protocol, called with the workflow still open; ``parent`` (the
     head metadata) and ``root_bytes`` are captured before the advance, so the
-    runner's successor checks compare against state the advance could not touch.
+    runner can establish whether the retained balance applies.
     ``output_proofs(store)`` optionally collects
     proofs from the advance through finish, after the parent open.
     """
@@ -497,8 +497,7 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
             _bind_record_scope(store, a.owner, budget)
             record['start_owner'] = 'restored-from-root'
             before = workflow.inspect()
-            head = workflow._head
-            parent, root_bytes = dict(head), workflow._root
+            parent, root_bytes = dict(workflow._head), workflow._root
             with output_proofs(store), query_checkpoints(a.heat_execution) as checkpoints:
                 m.prepared_interval_driver.advance_prepared_interval(case=a.case, workflow=workflow, base=None,
                     s8_walls=s8_walls,

@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev869 - 2027-01-02
+
+### Optimisations
+
+- Atlas no longer repeats checksums and other checks on its own saved data when it reads, restores or seals an interval, and shares the reader's width-gate dispatch and mode folder naming. Results, saved state and existing saves are unchanged. (#138)
+
 ## 0.1.0.dev868 - 2027-01-02
 
 ### Optimisations

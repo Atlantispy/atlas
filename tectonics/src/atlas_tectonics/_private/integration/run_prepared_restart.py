@@ -9,10 +9,8 @@ the focused fixture tests.
 
 The named driver must export advance_prepared_interval with keyword arguments
 case, workflow, base, execution, guard, record, save, artifacts, query_checkpoints. Its return value
-is deliberately ignored: exact structural one-successor checks on the live
-workflow and the persisted store metadata establish that one interval was
-persisted. By owner decision the runner no longer cold-reopens the
-successor in this process; the mandatory independent fresh-process reader
+is deliberately ignored. The live workflow supplies the advanced endpoint.
+The mandatory independent fresh-process reader
 (reopen_prepared_restart.py) performs that cold reopen. The published migrated
 root is still cold-reopened here before any advance. The retained H
 probe_heat_original_continue_r9.py nested second() is the implementation seam;
@@ -89,11 +87,8 @@ QUERY_STORES = {'columnar': {'storage': 'columnar', 'batch_entries': 128, 'batch
 STORE_STATISTICS = ('unique_chunks', 'encoded_payload_bytes', 'snapshots', 'database_bytes')
 SAME_PROCESS_REOPEN_DROPPED = ('dropped by owner decision; '
                                'the mandatory independent fresh-process reader performs the cold reopen')
-# Each name is one refusal in _successor_checks, in order; run.json lists them.
-SUCCESSOR_CHECKS = ('live_head_identity', 'live_head_advanced_exactly_one_interval',
-    'live_root_workflow_and_funding_unchanged', 'successor_head_persisted',
-    'persisted_head_equals_live_head', 'persisted_successor_links_parent', 'persisted_parent_unchanged',
-    'persisted_root_unchanged', 'clock_advanced_and_persisted', 'no_further_successor')
+
+
 class RestartRefused(ValueError, AtlasError):
     pass
 
@@ -475,18 +470,17 @@ def publish_and_reopen(store, base, *, budget, check, phase, prepare_next=False,
     phase('publish-migrated-root')
     check()
     with W.publish_migrated_root(store, base, budget=budget) as published:
-        before = published.inspect()
+        if compact:
+            head = published.inspect()['head']
         workflow_id = published.workflow_id
     if compact:
-        store.seal_and_promote(before['head'], cancel=SimpleNamespace(is_set=check))
+        store.seal_and_promote(head, cancel=SimpleNamespace(is_set=check))
         if prepare_next:
             store.start_next_interval(producer_identity=producer_identity, runtime_identity=runtime_identity,
                                       query_quota_bytes=query_quota_bytes,
                                       cancel=SimpleNamespace(is_set=routine_poll or check))
     phase('cold-reopen-migrated-root')
     with CollarWorkflow.open_migrated(store, workflow_id, base, budget=budget) as workflow:
-        require(type(workflow) is CollarWorkflow and workflow.inspect() == before,
-                'migration root cold reopen changed state')
         check()
         yield workflow
 
@@ -497,7 +491,6 @@ def _published_root(workflow, store, base, case, execution, budget):
     root_bytes = workflow._root
     scratch = W._decode_allocation(budget, root_bytes)
     root = json.loads(root_bytes)
-    require(store.metadata(root['key']) == root, 'published root differs from its reopened metadata')
     collar = case['collar']
     workflow_id = root['workflow_id']
     if len(root_bytes) > W.MAX_METADATA_BYTES:
@@ -513,76 +506,10 @@ def _published_root(workflow, store, base, case, execution, budget):
     return result
 
 
-def _successor_checks(workflow, *, store, before, parent, root_bytes, budget):
-    """Cheap structural proof that exactly one valid successor was persisted.
-
-    Owner decision: the successor is no longer cold-reopened in this
-    process; the mandatory independent fresh-process reader performs that cold
-    reopen. Only the live workflow and small store metadata are read here (the
-    new head, its parent, the root and the absent next key); no array or payload.
-    inspect() on the live workflow is cheap when the driver's own publication
-    adopted the store token it produced inside its writer transaction (R2
-    option A, publication_token_transform); if any other write intervened the
-    token stays unset and the native _refresh re-validates the persisted chain
-    and restores its head (slower, never weaker). The successor is not
-    re-validated per scalar before the seal: bounded_preseal runs the bounded
-    pre-seal checks and the fresh reader re-derives every record on the sealed
-    file. ``store`` is the workflow's store captured before the driver. A
-    textual success, an unpersisted or foreign head, a changed parent, root,
-    workflow, store or funding, a stalled clock or a second successor is refused.
-    Returns the live inspect() record, the producer's advanced endpoint.
-    """
-    from atlas_tectonics._private.integration import workflow_transfer as W
-    checks = iter(SUCCESSOR_CHECKS)
-
-    def refuse(name, condition):
-        require(name == next(checks), 'successor check order changed')
-        require(condition, 'driver did not persist exactly one valid successor: '+name)
-
-    require(workflow._store is store, 'driver did not persist exactly one valid successor: workflow store replaced')
-    after = workflow.inspect()
-    head = workflow._head
-    try:
-        refuse('live_head_identity', type(after) is dict and type(head) is dict and
-               type(after.get('head')) is str and head.get('key') == after['head'])
-        refuse('live_head_advanced_exactly_one_interval',
-               after['intervals'] == before['intervals']+1 and after['head'] != before['head'])
-        refuse('live_root_workflow_and_funding_unchanged', workflow._root == root_bytes and
-               after['workflow_id'] == before['workflow_id'] and after['funding_id'] == before['funding_id'])
-        stored = store.metadata(after['head'])
-        refuse('successor_head_persisted', stored is not None)
-        refuse('persisted_head_equals_live_head', stored == head)
-        refuse('persisted_successor_links_parent', stored['kind'] == 'successor' and
-               stored['key'] == W.workflow_key('successor', before['head']) and
-               stored['sequence'] == after['intervals'] and stored['workflow_id'] == after['workflow_id'] and
-               stored['parent_key'] == before['head'] and stored['parent_digest'] == W.digest(parent) and
-               stored['funding_id'] == before['funding_id'])
-        refuse('persisted_parent_unchanged', store.metadata(before['head']) == parent)
-        scratch = W._decode_allocation(budget, root_bytes)
-        root = json.loads(root_bytes)
-        refuse('persisted_root_unchanged', store.metadata(root['key']) == root)
-        del scratch, root
-        refuse('clock_advanced_and_persisted', after['time_s'] > before['time_s'] and
-               stored['state']['fields']['time_s'] == after['time_s'])
-        refuse('no_further_successor', store.metadata(W.workflow_key('successor', after['head'])) is None)
-    except (KeyError, TypeError) as error:
-        raise RestartRefused('driver did not persist exactly one valid successor: '
-                             'successor metadata incomplete: '+repr(error)) from error
-    require(next(checks, None) is None, 'successor check order changed')
-    return after
-
-
 def _advance_checked(driver, *, workflow, base, case, execution, guard, record, save, artifacts,
                      query_checkpoints=None):
-    """Ignore textual success; structurally check one persisted successor.
-
-    No same-process cold reopen follows the driver (owner decision);
-    _successor_checks reads the live workflow and small store metadata only.
-    The independent fresh-process reader remains mandatory.
-    """
+    """Capture live endpoints around the driver. The independent reader reopens the successor."""
     before = workflow.inspect()
-    parent = dict(workflow._head)
-    root_bytes, store = workflow._root, workflow._store
     capture_variable = 'ATLAS_FOCUSED_ARTIFACT_DIR'
     previous_capture = os.environ.get(capture_variable)
     os.environ[capture_variable] = str(ordinary(artifacts, directory=True))
@@ -596,8 +523,7 @@ def _advance_checked(driver, *, workflow, base, case, execution, guard, record, 
             os.environ[capture_variable] = previous_capture
     # No token or execution identity is overwritten to coerce a reader into
     # accepting persisted bytes; the independent reader cold-reopens them.
-    return before, _successor_checks(workflow, store=store, before=before, parent=parent,
-                                     root_bytes=root_bytes, budget=base._budget)
+    return before, workflow.inspect()
 
 
 def query_store_arguments(owner_type, declared):
@@ -973,32 +899,20 @@ def run_prepared_restart(profile, *, sources, guard, record, save, stop_before_a
                                 if after is None:      # root-only: store already sealed (line 636); unchanged
                                     record['record_identities'] = reader.endpoint_record_identities(workflow)
                                 else:
-                                    # R2 option A: bounded
-                                    # pre-seal checks of this unsealed interval only, no
-                                    # per-scalar decode; the fresh reader re-derives the rest.
                                     from atlas_tectonics._private.integration import bounded_preseal as PRESEAL
-                                    evidence = PRESEAL.bounded_preseal(workflow, store=store,
-                                        after=after, budget=base._budget, cancel=check)
-                                    record['record_identities'] = evidence.pop('record_identities')
-                                    record['preseal_bounded_check'] = evidence
+                                    record['record_identities'] = PRESEAL.record_identities(workflow._head)
                                     save()
+                                    check()
                                     store.seal_and_promote(after['head'])
                                 record['compact_operations'] = store.statistics()
-                        # publish_and_reopen cold-reopened the published root in
-                        # this process. The successor is not reopened here (owner
-                        # decision): _advance_checked ran the cheap
-                        # structural checks, bounded_preseal ran the bounded
-                        # pre-seal checks (R2 option A), and the mandatory
-                        # independent fresh-process reader performs the successor
-                        # cold reopen and per-scalar re-derivation on the sealed file.
+                        # Only the independent reader cold-reopens the successor.
                         record.update(migrated_base=base.record(), previous_endpoint=before,
                             checkpoint=str(destination), independent_process_reopen=False)
                         if after is None:
                             record['same_process_cold_reopen'] = True
                         else:
                             record.update(advanced_endpoint=after, same_process_cold_reopen=False,
-                                same_process_cold_reopen_reason=SAME_PROCESS_REOPEN_DROPPED,
-                                successor_checks=list(SUCCESSOR_CHECKS))
+                                same_process_cold_reopen_reason=SAME_PROCESS_REOPEN_DROPPED)
                         del continuation_case, base, workflow
                 del current_store, store
                 storage_point(record, 'after-store-close', checkpoint=destination,

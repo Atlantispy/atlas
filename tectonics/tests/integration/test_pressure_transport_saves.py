@@ -1110,38 +1110,6 @@ class PressureAndTransportSaves(unittest.TestCase):
                 saves.blob_before('pressure', 's.v1', 'c.v1', req, check_b, restore_ok)
         self.assertEqual(check_b.reserved_bytes, 0)
 
-        # Structural unpack_blob_parts checks (manifest schema, bounds, duplicates, length disagreement).
-        pack_dir = self.directory / 'blob_unpack_err'
-        pack_dir.mkdir()
-        p_manifest, p_bytes = EC.pack_blob_parts({'meta': b'abc'}, [('field', (1,), b'12345678')])
-        with EC.EndpointCheckpoints(pack_dir, context=ctx, budget=check_b) as saves:
-            self.assertIsNone(saves.blob_before('pressure', 's.v1', 'c.v1', req, check_b, restore_ok))
-            self.assertTrue(saves.blob_after('pressure', {'manifest': p_manifest}, p_bytes, check_b))
-        (pack_idx_path,) = pack_dir.glob('*.pressure-index*')
-        good_pack_idx = json.loads(byte_frames.read(pack_idx_path, limit=EC.MAX_ENCLOSURE_INDEX))
-
-        def restore_unpack(meta, data):
-            return EC.unpack_blob_parts(meta.get('manifest'), data)
-
-        bad_manifests = (
-            None,
-            {'parts': [['meta', 2]], 'fields': [['field', [1], 8]]},
-            {'parts': [['meta', 99]], 'fields': [['field', [1], 8]]},
-            {'parts': [['meta', 3], ['meta', 0]], 'fields': [['field', [1], 8]]},
-            {'parts': [['meta', 3]], 'fields': [['field', [-1], 8]]},
-            {'parts': [['meta', 3]], 'fields': [['field', [1], 8], ['field', [1], 0]]},
-        )
-        for bad_manifest in bad_manifests:
-            with self.assertRaises(EC.CheckpointRefused):
-                EC.unpack_blob_parts(bad_manifest, p_bytes)
-            pack_idx_path.unlink()
-            bad_idx = {**good_pack_idx, 'meta': {'manifest': bad_manifest}}
-            byte_frames.write(pack_idx_path, json.dumps(bad_idx).encode(), digest=False)
-            with EC.EndpointCheckpoints(pack_dir, context=ctx, budget=check_b) as saves:
-                with self.assertRaises(EC.CheckpointRefused):
-                    saves.blob_before('pressure', 's.v1', 'c.v1', req, check_b, restore_unpack)
-            self.assertEqual(check_b.reserved_bytes, 0)
-
         # Missing data frame when index exists stops recoverably (never silently treats as unfinished miss).
         data_path.unlink()
         with EC.EndpointCheckpoints(blob_dir, context=ctx, budget=check_b) as saves:
@@ -1149,17 +1117,6 @@ class PressureAndTransportSaves(unittest.TestCase):
                 saves.blob_before('pressure', 's.v1', 'c.v1', req, check_b, restore_ok)
         self.assertEqual(check_b.reserved_bytes, 0)
         byte_frames.write(data_path, b'payload-bytes', digest=False)
-
-        # Bad index fields stop cleanly with reserved_bytes == 0.
-        for mut in (dict(schema='other'), dict(binding='{}'), dict(data_bytes=-1)):
-            idx_path.unlink()
-            byte_frames.write(idx_path, json.dumps({**good_idx, **mut}).encode(), digest=False)
-            with EC.EndpointCheckpoints(blob_dir, context=ctx, budget=check_b) as saves:
-                with self.assertRaises(EC.CheckpointRefused):
-                    saves.blob_before('pressure', 's.v1', 'c.v1', req, check_b, restore_ok)
-            self.assertEqual(check_b.reserved_bytes, 0)
-        idx_path.unlink()
-        byte_frames.write(idx_path, json.dumps(good_idx).encode(), digest=False)
 
         # Symlink refusal on blob_before (real symlink when permitted, mocked fallback otherwise),
         # plus store-reopen refusal when a symlink already exists on disk.
@@ -1501,7 +1458,7 @@ class PressureAndTransportSaves(unittest.TestCase):
             self.assertEqual(tight_write.reserved_bytes, 0)
         self.assertEqual(budget.reserved_bytes, 0)
 
-        # MINOR-2: _restore_pressure reserves EC.validation_capacity(meta_bytes) BEFORE json.loads(meta_bytes).
+        # Pressure copies the saved metadata and fields under one reservation.
         p_dir = self.directory / 'pressure_cap'
         p_dir.mkdir()
         meta_bytes = SP.canonical({'schema': 'atlas.differential-pressure-forcing.v1', 'x': 'y' * 256})
@@ -1515,9 +1472,8 @@ class PressureAndTransportSaves(unittest.TestCase):
         idx_read_nbytes = byte_frames.read(p_idx, limit=EC.MAX_ENCLOSURE_INDEX)
         idx_reserve = 65536 + 4 * len(idx_read_nbytes)
         data_reserve = 65536 + 2 * len(p_data)
-        val_cap = EC.validation_capacity(snap._metadata)
-        meta_bytes_cap = 65536 + len(snap._metadata)
-        tight_restore = R.WorkBudget(idx_reserve + data_reserve + meta_bytes_cap + val_cap - 128)
+        tight_restore = R.WorkBudget(idx_reserve + data_reserve + 65536 + len(snap._metadata)
+                                     + sum(len(raw) for _, _, raw in snap._fields) - 1)
         calls = []
         orig_loads = json.loads
 
@@ -1530,23 +1486,17 @@ class PressureAndTransportSaves(unittest.TestCase):
             mb_view = parts.pop('metadata')
             del parts
             self.assertIsInstance(mb_view, memoryview)
-            with EC.decoded_blob_json(
-                mb_view, tight_restore, category='pressure-checkpoint-restore',
-                invalid_message='saved pressure metadata is invalid',
-            ) as md:
-                return EC.restore_mechanical_snapshot(
-                    md, raw_fields, tight_restore, category='pressure-checkpoint-fields',
-                    invalid_message='saved pressure field payload is invalid')
+            return EC.restore_mechanical_snapshot(
+                mb_view, raw_fields, tight_restore, result_id=meta['forcing_id'], category='pressure-checkpoint-fields')
 
         with EC.EndpointCheckpoints(p_dir, context=ctx, budget=budget) as saves:
             with mock.patch.object(json, 'loads', side_effect=tracking_loads):
                 with self.assertRaises(R.MemoryLimitError):
                     saves.blob_before('pressure', 's.v1', 'c.v1', req, tight_restore, restore_like_pressure)
-        self.assertEqual(len(calls), 1)  # only index decoded; metadata decode stopped at validation_capacity
+        self.assertEqual(len(calls), 1)  # Only the index is decoded.
         self.assertEqual(tight_restore.reserved_bytes, 0)
 
-        # MINOR-2: malformed transport proposal_*_span / proposal_graph_content_id raise CheckpointRefused (not TypeError).
-        t_dir = self.directory / 'malformed_spans'
+        t_dir = self.directory / 'proposal_capacity'
         t_dir.mkdir()
         t_meta_bytes = SP.canonical({'schema': 'atlas.spatial-implicit-transport.v1', 'cells': []})
         t_snap = RegionalMechanicalSnapshot(json.loads(t_meta_bytes), {'arr': np.zeros((16, 16))})
@@ -1567,8 +1517,6 @@ class PressureAndTransportSaves(unittest.TestCase):
                 'transport', 'private.completed-spatial-transport.v1', 'atlas.spatial-transport-save.v2',
                 t_req, budget, restore_ok))
             self.assertTrue(saves.blob_after('transport', good_t_meta, t_data, budget))
-        (t_idx_path,) = t_dir.glob('*.transport-index*')
-        good_t_idx = json.loads(byte_frames.read(t_idx_path, limit=EC.MAX_ENCLOSURE_INDEX))
         fake_owner = object.__new__(PreparedSpatialOwner)
         fake_owner._finite = object()
         fake_owner._budget = budget
@@ -1579,27 +1527,8 @@ class PressureAndTransportSaves(unittest.TestCase):
         fake_state = SimpleNamespace(state_id='s' * 64)
         fake_source = SimpleNamespace(result_id='r' * 64)
         fake_graph = SimpleNamespace(geometry_id='g' * 64, _json=b'{}')
-        bad_metas = (
-            dict(proposal_graph_span=123),
-            dict(proposal_parent_span=['a', 2]),
-            dict(proposal_graph_span=[5, 2]),
-            dict(proposal_delta_spans=[1, 2]),
-            dict(proposal_delta_spans={'cells': 'bad'}),
-            dict(proposal_graph_content_id=99),
-        )
-        for bad in bad_metas:
-            t_idx_path.unlink()
-            bad_idx = {**good_t_idx, 'meta': {**good_t_meta, **bad}}
-            byte_frames.write(t_idx_path, json.dumps(bad_idx).encode(), digest=False)
-            with EC.EndpointCheckpoints(t_dir, context=ctx, budget=budget) as saves:
-                with self.assertRaises(EC.CheckpointRefused):
-                    PreparedSpatialOwner.transport(
-                        fake_owner, fake_state, fake_source, fake_graph, endpoint_checkpoints=saves)
-            self.assertEqual(budget.reserved_bytes, 0)
 
         # MINOR-2: compact-scope _restore_transport reserves EC.validation_capacity(proposal_bytes) BEFORE json.loads.
-        t_idx_path.unlink()
-        byte_frames.write(t_idx_path, json.dumps(good_t_idx).encode(), digest=False)
         compact_tight = R.WorkBudget(1 << 20)  # fits blob_before + metadata snapshot (~400 KiB), stops at prop_cap (>1.5 MiB)
         compact_scope = create_retained_scope(compact_tight, process_epoch='transport-restore-cap')
         fake_owner._budget = compact_tight

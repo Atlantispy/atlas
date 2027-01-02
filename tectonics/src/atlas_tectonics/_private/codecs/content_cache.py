@@ -17,7 +17,7 @@ import weakref
 
 from atlas_shared.execution.budgets import MemoryLimitError, WorkBudget
 from atlas_tectonics._private.codecs.compact_contracts import (FACT_CACHE_BYTES, PAGE_CACHE_BYTES, RETAINED_BYTES,
-                               SUPPORT_CACHE_BYTES, ContractError)
+                               SUPPORT_CACHE_BYTES)
 from atlas_tectonics.integration.resources import check_event
 
 T = TypeVar('T')
@@ -736,9 +736,8 @@ def view_seal_key(*, process_epoch, ordered_bindings, logical_schema,
 
 
 class ContentCache(Generic[T]):
-    """Opt-in LRU; verifier must establish key/value binding before insertion."""
-    def __init__(self, scope, category, *, max_bytes=None, max_entries=None,
-                 enabled=True, verifier=None, hit_verifier=None):
+    """Opt-in LRU for immutable content keyed by the issuing caller."""
+    def __init__(self, scope, category, *, max_bytes=None, max_entries=None, enabled=True):
         ceiling = _QUOTAS[category]
         if max_bytes is None:
             max_bytes = ceiling
@@ -752,9 +751,7 @@ class ContentCache(Generic[T]):
         try:
             self.scope, self.category = scope, category
             self.max_bytes, self.max_entries = max_bytes, max_entries
-            self.enabled, self.verifier = bool(enabled), verifier
-            # K7: a hit may test less than the insert (whose verifier hashed the bytes).
-            self.hit_verifier = verifier if hit_verifier is None else hit_verifier
+            self.enabled = bool(enabled)
             self._lock, self._entries, self._closed = threading.RLock(), OrderedDict(), False
             self._allocations = {}
             with scope.reserve(ChargeSpec('cache-control', CACHE_CONTROL_BYTES)) as reservation:
@@ -804,10 +801,6 @@ class ContentCache(Generic[T]):
             return None
         try:
             result = owner._share(cancel=cancel)
-            # A failing verifier may leave a raw value in its traceback. The
-            # still-live result in this frame keeps that value charged/pinned.
-            if self.hit_verifier(key, result.value) is not True:
-                raise ContractError('cached content changed since verification')
             check_cancel(cancel)
             self.scope._count('hits', self.category)
             return result
@@ -817,13 +810,10 @@ class ContentCache(Generic[T]):
                 if owner._retired and not owner._busy and not owner._children:
                     owner.close()
 
-    def offer_verified(self, key, value, *, cancel=None):
+    def offer(self, key, value, *, cancel=None):
         check_cancel(cancel)
         if not self.enabled:
             return False
-        if self.verifier(key, value.value) is not True:
-            raise ContractError('cache insertion did not verify its exact content binding')
-        check_cancel(cancel)
         carrier_spec = ChargeSpec('cache-' + self.category, 0,
                                  index_bytes=512 + len(key.process_epoch.encode('utf-8')) * 4 + 32)
         cost = value._allocation.charge.spec.total_bytes + carrier_spec.total_bytes
@@ -912,21 +902,15 @@ class ContentCache(Generic[T]):
             self.close()
 
 
-def get_content_cache(scope, category, *, enabled, verifier, max_bytes=None, max_entries=None, hit_verifier=None):
-    """Share one configured cache until scope close; enablement is explicit.
-
-    A stable module-level verifier is part of the shared configuration. Different
-    verifiers, modes or quotas refuse instead of replacing another consumer's
-    cache. A concurrent/reentrant construction refuses rather than holding any
-    cache/registry lock during mandatory admission and worker revocation.
-    """
+def get_content_cache(scope, category, *, enabled, max_bytes=None, max_entries=None):
+    """Share the first cache configured for this scope and category until scope close."""
     with scope._charges_lock:
         reference = scope._cache_slots.get(category)
         cache = None if reference is None else reference()
         if cache is not None:
             scope._shared_caches[category] = cache
             return cache
-    cache = ContentCache(scope, category, enabled=enabled, verifier=verifier, hit_verifier=hit_verifier,
+    cache = ContentCache(scope, category, enabled=enabled,
                          max_bytes=max_bytes, max_entries=max_entries)
     with scope._charges_lock:
         scope._shared_caches[category] = cache

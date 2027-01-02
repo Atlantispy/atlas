@@ -58,7 +58,6 @@ class EarthWorld(unittest.TestCase):
             definition, state = owner.descriptor(), owner.initial_state
             record, arrays, identity = saved(state.record()), state.arrays(), state.state_id
             owner_id = definition.pop('owner_id')
-            record.pop('state_id', None)
             with PreparedSpatialOwner.from_saved(self.case['funding'], self.case['collar'], saved(definition),
                                                  budget=self.budget) as again:
                 state = again.restore(record, arrays)

@@ -174,8 +174,7 @@ def width(value, ordinary):
 
 
 def graph_hash(value, ordinary):
-    restored = L.VALIDATION.proposal_identity(value)  # restore: the audit's exact-dict proposal
-    return L.graph_identity(value, ordinary) if restored is None else restored
+    return L.graph_identity(value, ordinary)
 
 
 def dual_copy(record):

@@ -3,8 +3,7 @@
 Called only after CollarWorkflow's unchanged complete lineage walk. It rereads
 the committed immediate parent/head, restores native typed states and physical
 mesh, then authenticates the saved heat CAS through RestoredHeatBinding. The
-returned owner is borrowed only during native validate_exchange. Closing it
-leaves the independently restored workflow endpoint, not an injected heat call.
+returned owner holds the recovered binding until the caller closes it.
 
 The declared target is recovered verbatim from the committed full heat plan,
 whose hash is independently bound by the original heat CAS. No default target,

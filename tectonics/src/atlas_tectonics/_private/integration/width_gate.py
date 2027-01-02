@@ -389,6 +389,12 @@ def collecting():
     return _PROOFS.get() is not None
 
 
+def evaluate_gate(parent_widths, current):
+    """Apply gate() for interval 1 (v1) or gate_next() for interval N >= 2 (v2)."""
+    previous = WidthTable.from_wire(parent_widths)
+    return gate(previous, current) if current.interval == 1 else gate_next(previous, current)
+
+
 def gate(root, interval1):
     """The approved pre-interval-2 gate: one row per interval-1 field."""
     before, after = root.widths(), interval1.widths()

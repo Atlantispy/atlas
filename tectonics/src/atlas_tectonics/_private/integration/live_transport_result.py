@@ -63,7 +63,7 @@ class CompactTransportSnapshot:
         raise ContractError('compact transport metadata requires an owned record view')
 
 
-def make_snapshot(metadata, arrays, budget, ordinary, check=None):
+def make_snapshot(metadata, arrays, budget, ordinary, check=None, *, result_id=None):
     scope = LIVE.active_scope(budget)
     if scope is None:
         return ordinary(metadata, arrays)
@@ -75,7 +75,7 @@ def make_snapshot(metadata, arrays, budget, ordinary, check=None):
         fields = reservation.commit(tuple((name, tuple(value.shape), _own_field(value, scope))
                                           for name, value in sorted(arrays.items())))
     result = CompactTransportSnapshot(record, fields, '')
-    object.__setattr__(result, 'result_id', identity(result, budget))
+    object.__setattr__(result, 'result_id', identity(result, budget) if result_id is None else result_id)
     return result
 
 

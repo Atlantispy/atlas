@@ -1,13 +1,7 @@
 """Bounded compact inputs for the unchanged spatial acceptance equations.
 
-These opt-in helpers do not edit a frozen runtime. Graphs
-never become dictionaries: their identity is streamed and their cells are
-visited one charged row at a time. r2: a transport, dual audit or stock
-object wider than LAZY_MIN_BYTES is streamed (_Lazy/_Vector), its snapshot
-identity hashed from canonical bytes; smaller ones keep the explicit 32 MiB
-(transport) or 4 MiB whole export. Legacy dictionaries keep their routes.
-
-This component does not claim full cold-checkpoint compatibility by itself.
+Packed inputs expose their cells one charged row at a time. Larger objects
+use lazy accessors while small fields can be exported whole.
 """
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -36,11 +30,6 @@ _STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"')
 _TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[\[\]{},]')
 _STRIP = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"')
 _NUMBER = re.compile(rb'-?[0-9][0-9.eE+-]*')
-
-
-def is_record(value):
-    return type(value) is dict or isinstance(value, _Object) or (
-        isinstance(value, RecordRef) and value.kind == 'object')
 
 
 def is_state_record(value):
@@ -91,8 +80,7 @@ class _Object:
     def _convert(self, key, child):
         kind = child.kind
         if key in _GRAPH_FIELDS and kind == 'object':
-            view = _Object(child, self.stack)
-            return _proposal(self, view) if key == 'finite_proposal' and type(self) is _Object else view
+            return _Object(child, self.stack)
         if key == 'cells' and kind == 'array':
             return _Rows(child)
         # Subclasses outside this module (live_spatial_patch) keep the r1
@@ -161,9 +149,6 @@ class _Lazy(_Object):
     def __init__(self, ref, stack):
         super().__init__(ref, stack)
         self._names = None
-        # W3 (Decision 3): (arrays head bytes, snapshot identity) teed from the
-        # exchange identity stream; snapshot() uses it only on an equal head.
-        self._tee = None
 
     def _convert(self, key, child):
         kind = child.kind
@@ -816,321 +801,6 @@ def content_identity(value, ordinary_hash):
             _CONTENT_IDS.pop(next(iter(_CONTENT_IDS)))
         known = _CONTENT_IDS[key] = digest.hexdigest()
     return known
-
-
-def excluded_identity(value, excluded, ordinary_hash):
-    ref = _reference(value)
-    if not isinstance(ref, RecordRef):
-        return ordinary_hash({k: v for k, v in value.items() if k not in excluded})
-    selected = ref.without(excluded)
-    try:
-        return selected.identity().sha256
-    finally:
-        selected.close()
-
-
-_PROPOSAL_FIELDS = ('owner_id', 'proposal_id', 'transport_parent_id', 'source_stage_id', 'parent', 'graph', 'stocks')
-_ALTERED = object()  # equals no stored id: the audit then refuses with its own message
-
-
-def _proposal(exchange, view):
-    """The fields the unchanged reservoir audit reads, as the exact dict its type test admits.
-
-    integration_spatial_reservoir.validate_saved is outside this folder and keeps its bytes. Every value is the
-    view's own field; graph and large stocks stay streamed. proposal_identity answers the audit's hash.
-    """
-    record = {key: view[key] for key in _PROPOSAL_FIELDS if key in view}
-    graph = record.get('graph')
-    if type(graph) is not _Object:
-        return view  # not a proposal: the audit's own type test refuses it, as before
-    graph.proposal = [view, tuple(record), exchange]
-    exchange.stack.callback(graph.__dict__.pop, 'proposal', None)
-    return record
-
-
-def proposal_identity(value):
-    """Stored identity, less proposal_id, of the dict _proposal issued; None for a value that is not one.
-
-    A dict that carries the issued graph but is not, field for field, the view's own answers _ALTERED.
-    """
-    issued = getattr(value.get('graph'), 'proposal', None) if type(value) is dict else None
-    if issued is None:
-        return None
-    view, keys, exchange = issued[:3]
-    if set(value) != set(keys)-{'proposal_id'} or any(value[key] is not view[key] for key in value):
-        return _ALTERED
-    if len(issued) == 3:  # the audit's compact workspace (finite_workspace's terms), held to the scope's end
-        issued.append(_RV.T.Scratch(view.ref.scope.run_budget, 12*_measure(view.ref, ('parent',)) +
-            400*_measure(view.ref, ('graph', 'cells'), size=True) +
-            64*_measure(exchange.ref, ('transport', 'cell_ids'), size=True)))
-    return excluded_identity(view, ('proposal_id',), None)
-
-
-def _arrays_head(fields):
-    """The '{"arrays":...}' bytes snapshot() hashes first, from (key, shape, raw)."""
-    from hashlib import sha256
-    return json.dumps({'arrays': {key: {'shape': shape, 'sha256': sha256(raw).hexdigest()}
-                                  for key, shape, raw in fields}},
-                      sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii')
-
-
-def _speculative_head(audit_arrays):
-    """Arrays head of the transport fields as given, or None (W3, Decision 3).
-
-    Only plain C-contiguous binary64 arrays are described; anything else
-    leaves the snapshot to its unchanged streamed route. snapshot() compares
-    this head with the one built from the native snapshot's own fields, so a
-    difference only costs the second stream, never an identity.
-    """
-    import numpy as np
-    if type(audit_arrays) is not dict:
-        return None
-    fields = []
-    for key, value in audit_arrays.items():
-        if type(key) is not str or not key.startswith('spatial-transport:'):
-            continue
-        if type(value) is not np.ndarray or value.dtype != np.float64 or not value.flags.c_contiguous:
-            return None
-        fields.append((key.removeprefix('spatial-transport:'), list(value.shape),
-                       b'' if value.size == 0 else value))
-    return _arrays_head(fields) if fields else None
-
-
-def _feed(digests, ref):
-    with ref.iter_json() as stream:
-        for block in stream:
-            with block:
-                for digest in digests:
-                    digest.update(block.value)
-
-
-def _feed_key(digests, at, name):
-    from atlas_tectonics._private.codecs import record_tables as tables
-    for digest in digests:
-        if at:
-            digest.update(b',')
-        for part in tables.string_parts(name):
-            digest.update(part)
-        digest.update(b':')
-
-
-def transport_effort(schema='atlas.spatial-implicit-transport.v1'):
-    """A-15: the transport's counts of work leave result_id; all are top-level members."""
-    from atlas_tectonics.regional.execution import RESULT_EFFORT
-    paths = RESULT_EFFORT[schema]
-    if any(len(path) != 1 for path in paths):
-        raise ContractError('transport effort paths must be top-level members')
-    return tuple(path[0] for path in paths)
-
-
-def _child_transport_effort(ref):
-    from atlas_tectonics.regional.execution import RESULT_EFFORT
-    try:
-        field = ref.field('schema')
-    except KeyError:
-        return transport_effort()
-    try:
-        if field.kind != 'scalar':
-            return transport_effort()
-        with field.scalar() as owned:
-            return transport_effort(owned.value) if owned.value in RESULT_EFFORT else ()
-    finally:
-        field.close()
-
-
-def _tee_transport(child, exchange_digest, snapshot_digest):
-    """Feed the transport's canonical bytes once into both digests.
-
-    The exchange digest receives every member; the snapshot digest receives
-    the transport without result_id, exactly as ref.without(('result_id',))
-    streams it ('{' + sorted members + '}').
-    """
-    effort = ('result_id', *_child_transport_effort(child))
-    with child.keys() as names:
-        exchange_digest.update(b'{')
-        snapshot_digest.update(b'{')
-        kept = 0
-        for at, name in enumerate(names.value):
-            _feed_key((exchange_digest,), at, name)
-            if name in effort:
-                targets = (exchange_digest,)
-            else:
-                _feed_key((snapshot_digest,), kept, name)
-                kept += 1
-                targets = (exchange_digest, snapshot_digest)
-            with child.field(name) as member:
-                _feed(targets, member)
-        exchange_digest.update(b'}')
-        snapshot_digest.update(b'}')
-
-
-def exchange_identity(value, state_id, ordinary_hash, audit_arrays=None):
-    ref = _reference(value)
-    if not isinstance(ref, RecordRef):
-        body = {k: v for k, v in value.items() if k not in ('state_id', 'result_id')}
-        return ordinary_hash(dict(state_id=state_id, exchange=body))
-    # A public LogicalExchange may be an overlay. The explicit projection also
-    # handles a full persisted record and preserves missing/extra-field checks.
-    from hashlib import sha256
-    from atlas_tectonics._private.codecs import record_tables as tables
-    # W3 (Decision 3): a streamed transport that snapshot() hashes again is fed
-    # once into both digests. The exchange bytes are unchanged: the body
-    # projection streams '{' + sorted members + '}' exactly as fed here.
-    lazy = value.cache.get('transport') if isinstance(value, _Object) else None
-    head = _speculative_head(audit_arrays) if isinstance(lazy, _Lazy) else None
-    body = ref.without(('state_id', 'result_id'))
-    try:
-        digest = sha256(b'{"exchange":')
-        if head is None:
-            _feed((digest,), body)
-        else:
-            snapshot_digest = sha256(head[:-1]+b',"metadata":')
-            teed = False
-            with body.keys() as names:
-                digest.update(b'{')
-                for at, name in enumerate(names.value):
-                    _feed_key((digest,), at, name)
-                    with body.field(name) as child:
-                        if name == 'transport' and child.kind == 'object':
-                            _tee_transport(child, digest, snapshot_digest)
-                            teed = True
-                        else:
-                            _feed((digest,), child)
-                digest.update(b'}')
-            if teed:
-                snapshot_digest.update(b'}')
-                lazy._tee = (head, snapshot_digest.hexdigest())
-        digest.update(b',"state_id":'+tables.canonical(state_id)+b'}')
-        return digest.hexdigest()
-    finally:
-        body.close()
-
-
-def native_width(value, ordinary_width):
-    # All compact exports above are already reserved by their ownership scope.
-    # Native equation workspaces and numerical output reservations stay intact.
-    return 0 if isinstance(_reference(value), RecordRef) else ordinary_width(value)
-
-
-def _measure(ref, path, size=False):
-    """Logical width (or element count) of a nested compact field; 0 if absent."""
-    held = []
-    try:
-        node = ref
-        for name in path:
-            if node.kind != 'object':
-                return 0
-            node = node.field(name)
-            held.append(node)
-        return node.size if size else node._logical_length()
-    except KeyError:
-        return 0
-    finally:
-        for node in reversed(held):
-            node.close()
-
-
-def native_workspace(exchange, ordinary_width):
-    """validate_exchange workspace: legacy 3*_width for dictionaries.
-
-    For a compact exchange (r2) every container export is already owned by
-    its scope and the transport snapshot identity is streamed, so this books
-    only the native objects the unchanged equations still build: the
-    prior-geometry rational map, the transport cell position map, the heat
-    snapshot encode, and the whole-export snapshot encode of a small transport
-    (measured in test_wp6_streamed_validation; real <= booked).
-    """
-    ref = _reference(exchange)
-    if not isinstance(ref, RecordRef):
-        return 3*ordinary_width(exchange)
-    transport = _measure(ref, ('transport',))
-    return (65536+3*_measure(ref, ('dual_measure_audit', 'prior_geometry_m3'))+
-            64*_measure(ref, ('transport', 'cell_ids'), size=True)+
-            4*_measure(ref, ('joined_heat',))+
-            (4*transport if transport <= LAZY_MIN_BYTES else 0))
-
-
-def finite_workspace(values, ordinary_width):
-    """validate_saved workspace: legacy 8*_width for every dictionary input.
-
-    Compact proposals (r2) book the native parent copy, its encode and hash
-    plus the graph end-volume map; compact transports book the cell position
-    map (a small whole-export transport also books its decoded copy).
-    """
-    total = 0
-    for value in values:
-        ref = _reference(value)
-        if not isinstance(ref, RecordRef):
-            total += 8*ordinary_width(value)
-            continue
-        cells = _measure(ref, ('cell_ids',), size=True)
-        width = ref._logical_length()
-        total += (12*_measure(ref, ('parent',))+400*_measure(ref, ('graph', 'cells'), size=True)+
-                  64*cells+(8*width if width <= LAZY_MIN_BYTES else 0))
-    return total
-
-
-def snapshot(metadata, arrays, native):
-    """RegionalMechanicalSnapshot result for a transport without result_id.
-
-    Dictionaries keep the exact native construction. A streamed transport
-    hashes '{"arrays":...,"metadata":<canonical stream>}', the same bytes as
-    _hash({'metadata': ..., 'arrays': ...}); the native class still validates
-    and freezes the arrays.
-    """
-    if not isinstance(metadata, _Lazy):
-        return native({k: v for k, v in metadata.items() if k != 'result_id'}, arrays)
-    from hashlib import sha256
-    from types import SimpleNamespace
-    fields = native({}, arrays)._fields
-    head = _arrays_head(fields)
-    tee, metadata._tee = metadata._tee, None
-    if tee is not None and tee[0] == head:
-        # W3 (Decision 3): the same head over the same immutable transport
-        # bytes, already streamed once by exchange_identity.
-        return SimpleNamespace(result_id=tee[1])
-    digest = sha256(head[:-1]+b',"metadata":')
-    body = metadata.ref.without(('result_id', *_child_transport_effort(metadata.ref)))
-    try:
-        with body.iter_json() as stream:
-            for block in stream:
-                with block:
-                    digest.update(block.value)
-    finally:
-        body.close()
-    digest.update(b'}')
-    return SimpleNamespace(result_id=digest.hexdigest())
-
-
-def field_equals(value, key, expected):
-    """value.get(key) == expected for dictionaries and every compact form.
-
-    RecordRef.get returns an owned wrapper for scalars, which never compares
-    equal to a string; compact exchanges compare the decoded scalar here.
-    """
-    if isinstance(value, _Object):
-        return value.get(key) == expected
-    ref = _reference(value)
-    if not isinstance(ref, RecordRef):
-        return value.get(key) == expected
-    try:
-        child = ref.field(key)
-    except KeyError:
-        return expected is None
-    try:
-        if child.kind != 'scalar':
-            return False  # A decoded container never equals a scalar.
-        owned = child.scalar()
-    finally:
-        child.close()
-    try:
-        return owned.value == expected
-    finally:
-        owned.close()
-
-
-def encoding_capacity(value, budget, ordinary_capacity):
-    return (0, 0) if isinstance(_reference(value), RecordRef) else ordinary_capacity(value, budget)
 
 
 def codec_scope(value, budget, cancel, ordinary_codec):

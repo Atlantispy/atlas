@@ -386,18 +386,3 @@ The heat result remains private; this is not whole-method resource admission.
                 check=lambda: R.check(cancel), balance_inputs=balance_inputs)
             del balance_inputs, exterior_totals, saved_audit, exchange, spatial_graph, transported
             return result
-
-
-def validate_saved_exchange(owner, state, exchange, audit_arrays, checkpoint_owner, *,
-                            collar_state=None, cancel=None):
-    """Explicit saved seam; an absent authentic recovery context fails closed."""
-    with _SV.access(exchange) as exchange:
-        value = checkpoint_owner.value
-        # Cold source-context successor is a distinct type, never an I12 call or
-        # result. Its independently reviewed module is imported only at this seam.
-        if type(value).__module__ == 'atlas_tectonics._private.integration.heat.restored_binding':
-            value.validate_for(owner, state, collar_state, exchange, audit_arrays=audit_arrays, cancel=cancel)
-            return exchange['joined_heat_id']
-        value.validate_live_call(cancel=cancel)
-        return value.result_id
-from atlas_tectonics._private.integration.geometry import spatial_validation_patch as _SV  # compact validation r1
