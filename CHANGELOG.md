@@ -3,6 +3,17 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev872 - 2027-01-02
+
+### Documentation
+
+- Explain when Atlas calculates regional forces and what an accepted interval establishes about its endpoint.
+- Describe how separate spreading ridges draw on their own material stocks.
+- Clarify how moving contacts retain heat history and how far the basal error calculation extends.
+- Show when moving geometry rules out transfer throughout an interval.
+- Distinguish routine reads from full checks of saved results.
+- Explain what a restart preview can establish and which unfinished calculations an upgrade can invalidate.
+
 ## 0.1.0.dev871 - 2027-01-02
 
 ### Tectonics

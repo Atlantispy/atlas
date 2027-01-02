@@ -3292,6 +3292,15 @@ The test requires an `interface-exclusion-paths` reservation. It releases
 that reservation before charging 256 work units for a proof or continuing
 to integration on a miss. The scheduler counts a proof as a shortcut.
 
+The [single-cut fallback](../../src/atlas_tectonics/integration/geometry/interface_exclusion.py)
+can also exclude a face using a rigid cutting plane with a phase offset or
+a plane spanned by two rays turning about the same axis. It bounds both
+generators against one signed half-space throughout the interval. With
+both outside or on its boundary and at least one strictly outside throughout,
+the allowed part of the cone has zero area. A missed proof leaves the
+ordinary calculation available. The [projection bound](../../../docs/SYSTEMS_REFERENCE.md#when-geometry-can-rule-out-a-transfer)
+explains why matching signs at the two endpoints would be insufficient.
+
 Interface save contract v4 supersedes v3 individual contact saves. Enclosure
 and interval solution contracts v2 supersede v1, so upgrading during an
 interval repeats those stages even for one ridge. Matching v1 endpoint

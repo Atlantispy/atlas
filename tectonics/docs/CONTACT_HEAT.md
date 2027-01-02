@@ -67,6 +67,12 @@ In interval 2, [early wall work](../src/atlas_tectonics/_private/integration/hea
 
 Distinguish repeatability from accuracy when comparing wall results. [Two processor dispatches](../../CHANGELOG.md#010dev823---2027-01-01) agreed on the tested strips after the calculation began summing rounded products with `math.fsum`. Relative to the earlier SkylakeX result the x+ transfer fell by 1/256 J for the interval and 2/256 J since birth. The error estimates were unchanged. These are fixture results. They do not establish agreement across all processors or the accuracy of an interval.
 
+**Which work can overlap?** In interval 2, once all walls have assignments and enough temporary memory remains, the parent can evaluate the contact between polls for wall results. An eligible late worker starts before the far-wall reservation. If profile growth requires releasing field memory, booking comes first and the parent skips that early work. An overlap saves elapsed time only to the extent that useful calculation fits inside a wait.
+
+**How deep is the error calculation?** The [later far-wall calculation](../src/atlas_tectonics/_private/integration/heat/contact_later_far_walls.py) uses a continuation depth of `2,500 × √N` metres for N intervals. At two intervals this is about 3,536 m. On patches touching the base, a change in plate velocity must be allowed for across that full depth. Using only the first 2,500 m could understate the error. The [correction](../../CHANGELOG.md#010dev852---2027-01-01) can increase the local bound without changing the calculated heat.
+
+Separately, the interior and rim share the first-order term and its homogeneous Volterra solution. A successful split pair needs three solves instead of four. The drift integral visits stages overlapping the travel window, keeping adjacent stages where rounding could move a boundary. Jump integrals share displacement calculations at a given quadrature node. These operation counts alone give no whole-interval timing.
+
 ## What survives a restart
 
 The [moving fixture](../src/atlas_tectonics/_private/integration/heat/contact_history.py#L159) starts from recorded plate temperatures and a centred collar of 2 × 2 × 2 cells. The trench opens around that box and the blocks below it. The first interval needs an explicit wall solution. A contact's age counts from its birth.

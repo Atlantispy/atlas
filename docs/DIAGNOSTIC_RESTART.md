@@ -52,6 +52,10 @@ The bookings for `interval3` and `reader-interval3` are the highest main-process
 
 A finished save taken as data can be extended on a newer Atlas, from a checkout or a packaged install. The finished intervals stay as they are and the new ones run on the new build. The journal records the change as `cross_version_upgrade` and marks the run as not scientifically permissible. The source profile must be diagnostic. On an upgrade, the journal also records whether the code that decides memory and worker counts could be compared with the earlier run's. The issue record must be `REVIEWED`. Changes to a checkout's `shared/src` are not detected. With `--earlier-package-root` the change is recorded file by file instead; that also needs the names of the people who read it and a first affected step after the finished intervals. To revisit an adopted interval, use the restart route. The driver accepts positive interval counts. Execution budgets and scientific limits still apply.
 
+## What a preview can establish
+
+Use the preview to locate the first unfinished step. The chain [no longer rehearses every remaining command](../CHANGELOG.md#010dev861---2027-01-02). An incompatible option or booking can first fail when the affected step launches. Earlier completed intervals remain available. After correcting the problem and resuming, check the scientific permission recorded for that attempt before using its results.
+
 ## Checkpoint files
 
 After each step the driver writes `<step>.checkpoint.json` beside the journal, so that a restart can tell which files changed since. The first in a journal folder lists every file in the attempt, store and queries folders with its size. Each later one lists only what changed since the one before, and names that one with its SHA-256. The last one of a finished run is a full list again, so adding intervals to that run needs only that file. A run finished on `0.1.0.dev745` to `0.1.0.dev769` has a short last file, so adding intervals to it still needs them all. A restart of a stopped run, or one that repeats earlier steps, needs all of them back to the first, so keep the whole journal folder. If one it needs is missing, the restart stops and names it. Each is looked for only in the folder of the one that names it. In a save that was moved or copied, or is taken as data, every checkpoint file must also be an ordinary file inside the save, with no link on the way. Earlier saves, where every file is a full list, open as before. An Atlas from before `0.1.0.dev745` can't continue a save that has the shorter files.
@@ -68,7 +72,7 @@ Final receipts and guard records request durable renames. The reader publishes `
 
 | Saved work | How the producer uses it |
 | --- | --- |
-| Root measurements | The diagnostic measurement option controls reuse separately. |
+| Root measurements | Only an interrupted diagnostic root can resume its initial measurements. Interval 1 restores the saved starting state. |
 | Completed queries and moving interfaces | Eligible work can survive a failed producer. The next producer checks its own interface log when it opens it, and trims a last write that was cut off; interface logs from other runtimes or contracts are only counted and left untouched (`endpoint_checkpoints.py`). If the restart discards leftovers, the log is cut back to its size at the last reused step and the rest is set aside as `queries/<log name>.tail`. The same trimming applies to older shared query logs and caches. Imported saves need an independent copy of each log or cache to be trimmed. The restart stops before trimming a hard-linked file. |
 | Pressure, trace, partition support and transport | Committed units allow the producer to resume within the calculation. Trace and partition support can commit in groups. An unfinished group can require further work. |
 | Enclosure and solution | A saved final trace and exact closure can supply the solution and closed graph. Their reuse follows the enclosure choice. |
@@ -80,6 +84,15 @@ Stopping before it can mean repeating the solve even when preceding geometry is 
 The direct route uses one worker. A fully restored predictor route can also report
 a width of one when every advance had a pair or issue and no pool call ran.
 Use the recorded route and restore counts to distinguish the two.
+
+### Why an upgrade can repeat part of a step
+
+An endpoint volume describes how much space a component occupies at one instant. A moving-interface result describes transfer over a span of time. A change in the transfer calculation can invalidate the latter while leaving the former usable.
+
+- From [dev871](../CHANGELOG.md#010dev871---2027-01-02), individual interface results use contract v4 and enclosure and solution saves use v2. The new producer repeats those stages for earlier contracts, even on a single ridge. Eligible endpoint volume queries still use v1.
+- For a thermal mesh interrupted across [dev839](../CHANGELOG.md#010dev839---2027-01-01), Atlas remeasures component volumes lacking the new marker. Only a diagnostic run can reuse a completed mesh with the earlier ranges and identity.
+
+These rules apply to intermediate work that the restart policy retained. They do not require recalculating an already adopted interval.
 
 ### How to tell what was reused
 

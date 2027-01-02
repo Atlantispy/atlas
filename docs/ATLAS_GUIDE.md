@@ -130,6 +130,8 @@ Ocean floor generally cools and sinks as it moves away from a ridge. Atlas can c
 
 ### The sides pull apart
 
+Imagine two ridges opening at the same time. Both receive basalt, but each has a limited supply. If one ridge runs short, it cannot quietly use the other ridge's allocation just because the rock has the same name. Atlas tracks the supply separately for each ridge, side and layer.
+
 Fault movement and stretching can thin the continent. A weak connection can still contain rock. Atlas treats loss of mechanical influence, material separation and the creation of oceanic crust as different events. Each needs its own evidence. In the spreading models, newly formed rock starts hot. Its cooling age begins when it forms. Cooling changes its density and the support it gives the surface.
 
 [Extension](../tectonics/docs/W05_REGIONAL_EXTENSION.md) · [Breakup](../tectonics/docs/I01_BREAKUP_CLOSURE.md) · [Sea-floor spreading](../tectonics/docs/W06_SPREADING.md) · [Ocean cooling](../tectonics/docs/W06_COOLING.md)
@@ -164,10 +166,15 @@ An interval is a span of simulated time. Root is the starting point. IV1, IV2 an
 | Propose | Which motion and time span are being tried? | Forces, geometry or numerical limits rule out the proposal. |
 | Move and exchange | Which pieces touch, and what crosses each boundary? | A small contact cannot be resolved to the required precision. |
 | Update | What now occupies each region, and how much heat does it hold? | Transfers disagree with available material or allowed temperatures. |
-| Store and read back | Can another reader reconstruct the required result? | A candidate is incomplete or its accounts disagree. |
+| Balance and save | Do the mass and heat accounts close? | An unexplained difference stops Atlas sealing the interval. |
+| Read the result | Is the save complete, and what did the reader examine? | A missing record can stop the reader. A routine read can leave damage elsewhere undiscovered. |
 | Adopt | Which state is allowed to become the next starting point? | An unfinished candidate still exists, but the earlier adopted state remains the reference. |
 
 This is the order of dependencies. Calculations can feed back into one another within a step. The regional demonstration, the assembled component workflow and the long-term goal of evolving a whole planet have different scopes. [Check which combinations have actually run](CURRENT_STATE.md#current-delivery-and-acceptance).
+
+**What does an accepted step tell me?** In the joined regional calculation, Atlas solves for motion, moves the rock and updates the heat. If you continue, it works out the next motion using the changed rock and the new forces. If you stop, the last map shows where the rock ended up. Atlas has yet to solve how it would move from there.
+
+For a saved interval, the [reader's report](INTERVAL_RESULTS.md) tells you whether it used the balance already calculated or independently reconstructed the result. The ordinary reader uses the saved figures when available. Request the [full reader](../tectonics/docs/how-it-works/06-physical-integration.md#request-a-full-fresh-reader-proof) if the experiment calls for an independent calculation.
 
 ### Can a moving boundary cross a cell between two snapshots?
 
@@ -179,7 +186,7 @@ To estimate how much of a box a curved piece of rock occupies, Atlas can draw a 
 
 Yes. Imagine two flat sheets crossing along a line. They touch, but that line has no area through which material can flow. Sometimes the rules defining a moving boundary squeeze the possible contact onto just such a line. The sheets might even line up for an instant. A single instant contributes no lasting transfer at a finite flow rate.
 
-Atlas can skip the detailed calculation when it proves this for the whole interval. If the sheets could remain aligned for part of the interval, the argument fails and Atlas still has to work out the transfer.
+Atlas can skip the detailed calculation when it proves this for the whole interval. Imagine a fan and a straight edge turning about the same pin. If both arms of the fan stay on the excluded side of the edge, with at most one just touching, none of the space between them can cross it. Atlas applies a [three-dimensional version of this test](SYSTEMS_REFERENCE.md#when-geometry-can-rule-out-a-transfer). If the test cannot settle the question, Atlas continues the calculation.
 
 There is a catch when a plate changes its axis of rotation. A corner on today's axis can have moved yesterday. Using the motion of one corner for the whole edge could make a real overlap look like a touch. Atlas keeps the two corners' separate movements whenever one rotation would misrepresent either of them.
 
@@ -255,6 +262,8 @@ One interval ends at the instant the next begins. Suppose Atlas established that
 
 A checkpoint is a place from which some work can be recovered. A summary is a report. Sharing a summary does not give its recipient the data needed to resume a simulation.
 
+**What if the power went off?** Keep the last accepted state and the unfinished work together. Atlas can often reuse part of a step. For example, after an update it may still know how much rock was present at the end of the step but need to work out again how much crossed a moving boundary along the way. [The restart guide](DIAGNOSTIC_RESTART.md#what-survives-a-stop) explains which results survive.
+
 **Move the whole save folder.** Modern Atlas versions write a complete file list when a chain finishes. To extend that chain, Atlas needs only the last list **and the data it refers to**. An interrupted run may still need earlier lists. If the computer stopped suddenly, `CHAIN-JOURNAL.events.jsonl` can contain the only journal entries for earlier finished intervals. Leave it beside `CHAIN-JOURNAL.json`.
 
 While a step is in progress, Atlas keeps intermediate results so a restart can reuse them. Once it accepts the interval, it clears temporary files it owns and keeps the end measurements that can help start the next step. Leave that cleanup to Atlas. Some older saves use the extension `.log` for calculation data.
@@ -271,7 +280,9 @@ Yes, for compatible saves. Suppose you made a world on Monday, updated Atlas on 
 
 The same distinction matters when a long job stops. If three outputs were saved and the fourth was interrupted, a new-world job or an assembled tectonics job can pick up at the fourth output. A column project continues from the last step it committed. Keep the original save and the [record of which build did each part](SYSTEMS_REFERENCE.md#continuing-across-builds). A fresh run made entirely with Tuesday’s software could give a different answer.
 
-For a [diagnostic interval chain](DIAGNOSTIC_RESTART.md#stage-an-unfinished-diagnostic), point your own Atlas installation at the saved journal. By default it reads the save as data and uses your local software. You can preview where work would resume without launching it. Atlas marks this kind of import as diagnostic only.
+For a [diagnostic interval chain](DIAGNOSTIC_RESTART.md#stage-an-unfinished-diagnostic), point your own Atlas installation at the saved journal. By default it reads the save as data and uses your local software. Atlas marks this kind of import as diagnostic only. An imported copy gets checked as it is used. An in-place restart using the original software can trust previously completed steps and miss later file damage.
+
+You can preview where work would resume. The preview cannot promise that every later step will run. For example, a later interval may need more memory than you have allowed. Atlas reports that problem when it reaches the interval and keeps the steps already completed.
 
 You can extend a compatible finished chain after updating Atlas. You can also change the processor or memory budget for the remaining work without repeating finished steps. The [restart guide](DIAGNOSTIC_RESTART.md) explains how to distinguish extending the history from deliberately recalculating part of it.
 
