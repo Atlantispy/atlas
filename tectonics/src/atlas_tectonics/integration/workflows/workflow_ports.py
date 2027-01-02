@@ -270,8 +270,7 @@ def _w06(out, port):
     state = out.state
     if type(state) in (SpreadingThermalState, HistoryThermalState):
         # v2 (R7): the column-list form of the two ocean matrices changed, so the
-        # published route names changed with it. assembly.publish_workflow_output
-        # names the same two routes for its native-owner requirement.
+        # published route names changed with it.
         route = 'w06-constant.v2' if type(state) is SpreadingThermalState else 'w06-history.v2'
         md = _ocean(state, port)
     elif type(state) is MarginSupportResult:

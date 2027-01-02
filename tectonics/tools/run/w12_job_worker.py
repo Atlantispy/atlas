@@ -91,19 +91,19 @@ class _GraphPlan:
 
     def run(self, output_index=None):
         product = self._plan.run(output_index, cancel=self._cancel)
-        self._completed(product)            # verifies the commit before it is published
+        self._completed(product)            # reports the finished save
         return product
 
 
 def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -> dict:
     """Execute three declared outputs and the existing final graph synchronously.
 
-    Only verified completed commits produce report/progress references. Prefix
+    Only finished saves produce report/progress references. Prefix
     reports remain immutable; graph success adds its own final report. Reports
     are consumable after this function closes its store, including on cancellation.
-    Case construction, native verification and graph inspection have no callback
+    Case construction, native loading and graph inspection have no callback
     inside every operation; cancellation therefore has no wall-clock latency bound.
-    Native restored counts count visits, including prefix visits in later outputs.
+    Native restored counts count saved outputs reused, again on each later call.
     """
     if type(resume) is not bool or not callable(cancelled) or not callable(progress):
         raise TypeError('boolean resume and callable cancellation/progress are required')
@@ -153,10 +153,10 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
                     nonlocal last_report, last_product, completed_outputs, statistics
                     statistics = plan.statistics()
                     prefix = dict(report, **extra, status='PASS_SUPPORTED_NATIVE_PREFIX',
-                        execution_path='committed native prefix; final graph not yet verified',
+                        execution_path='committed native prefix; final graph not yet run',
                         product=product, plan_statistics=statistics, storage=store.statistics(),
                         seconds=time.perf_counter()-started,
-                        timing_scope='worker dependency loading, case construction, native execution and verification through this commit; excludes store close and report serialisation',
+                        timing_scope='worker dependency loading, case construction and native execution through this commit; excludes store close and report serialisation',
                         resources_at_commit=budget.statistics())
                     name = _write_report(directory, prefix)
                     last_product = deepcopy(product) if copy_product else product
@@ -177,7 +177,7 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
                     index = product['output_index']
                     if last_product is None or last_product['product_id'] != product['product_id']:
                         publish_prefix(product, index)
-                    # Completion wins a late cancellation after the graph verified.
+                    # Completion wins a late cancellation after the graph finished.
                     terminal = 'completed'
                 finally:
                     statistics = plan.statistics()
@@ -186,7 +186,7 @@ def execute(directory: Path, *, cells: int, resume: bool, cancelled, progress) -
             execution_path='captured R11 contract / R24 executor / R12 graph cache',
             product=last_product, graph_result=graph_result, plan_statistics=statistics,
             storage=storage, seconds=time.perf_counter()-started,
-            timing_scope='worker dependency loading, case construction, native/graph execution, verification and store close; excludes interpreter startup and report serialisation',
+            timing_scope='worker dependency loading, case construction, native/graph execution and store close; excludes interpreter startup and report serialisation',
             released_resources=budget.statistics())
         last_report = _write_report(directory, final)
     except CancelledError:

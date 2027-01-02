@@ -37,13 +37,7 @@ def _source_records():
 
 class _Binding:
     def __init__(self, plan, snapshot):
-        for name in ('run', 'verify', 'verify_product', 'read_fields', 'statistics'):
-            if not callable(getattr(plan, name, None)):
-                raise ValueError('supported assembly plan method required: '+name)
-        plan.verify()
-        self.plan, self.snapshot = plan, snapshot
-        self.plan_id = snapshot.digest(plan.plan_id)
-        self.context = deepcopy(snapshot.context(plan.context))
+        self.plan_id, self.context = plan.plan_id, plan.context
         self.sources = _source_records()
         self.record = dict(schema='atlas.w12-public-graph-binding.v1',
             plan_id=self.plan_id, context=self.context, sources=self.sources,
@@ -52,24 +46,14 @@ class _Binding:
                          byteorder=sys.byteorder))
         self.identity = snapshot.sha(self.record)
 
-    def verify(self):
-        self.plan.verify()
-        if self.plan.plan_id != self.plan_id or self.plan.context != self.context:
-            raise ValueError('assembly plan identity/context changed during graph invocation')
 
-
-def _field_inventory(plan, product, snapshot):
+def _field_inventory(plan, product):
     """Consume the actual immutable arrays, without constructing terrain."""
     fields = plan.read_fields(product)
     inventory = {}
     for name, array in sorted(fields.items()):
-        snapshot.text(name)
         view = memoryview(array)
-        dtype = getattr(array, 'dtype', None)
-        if (not view.readonly or not view.c_contiguous or dtype is None
-                or getattr(dtype, 'hasobject', True)):
-            raise ValueError('immutable contiguous non-object tectonics array required')
-        inventory[name] = dict(dtype=dtype.str, shape=list(view.shape),
+        inventory[name] = dict(dtype=array.dtype.str, shape=list(view.shape),
             nbytes=view.nbytes, sha256=hashlib.sha256(view.cast('B')).hexdigest())
     return inventory
 
@@ -78,9 +62,8 @@ def run_graph(plan, *, graph_cache_root=None):
     """Run the identified current producer and an explicit read-only consumer.
 
     A cache root opts into the retained local JSON cache. Native arrays
-    remain in the plan's own store: every restored producer or consumer product
-    revalidates those bytes before the graph releases its dependency. No retained
-    R31 registry, old scientific binding or native R5 restart is loaded.
+    remain in the plan's own store. No retained R31 registry, old scientific
+    binding or native R5 restart is loaded.
     """
     snapshot, executor, Store = _components()
     binding = _Binding(plan, snapshot)
@@ -93,18 +76,14 @@ def run_graph(plan, *, graph_cache_root=None):
     producer_inputs = dict(plan_id=binding.plan_id, output='final')
 
     def produce(context, inputs, incoming):
-        if context != binding.context or inputs != producer_inputs or incoming:
-            raise ValueError('exact assembly plan inputs and context required')
         value = plan.run(output_index=None)
         return snapshot.emission(context, {'tectonics': product_port}, {'tectonics': value},
             evidence='Current supported assembly; physical owners and limitations remain in its product',
             source_status='WORKING NON-CANON', status='MODELLED')
 
     def inspect(context, inputs, incoming):
-        if context != binding.context or inputs or set(incoming) != {'tectonics'}:
-            raise ValueError('exact typed tectonics dependency required')
         value = incoming['tectonics']
-        inventory = _field_inventory(plan, value, snapshot)
+        inventory = _field_inventory(plan, value)
         inspection = dict(schema='atlas.w12-field-inspection.v1', source_product=value,
             source_product_sha256=snapshot.sha(value), fields=inventory,
             scope='Read-only field inspection; no downstream physics')
@@ -113,11 +92,10 @@ def run_graph(plan, *, graph_cache_root=None):
             source_status='WORKING NON-CANON', status='MODELLED')
 
     registry = {}
-    verify = binding.verify
     for name, operation, port in ((PRODUCER, produce, product_port),
                                   (INSPECTOR, inspect, inspection_port)):
         registry[name] = dict(sha256=snapshot.sha(dict(binding=binding.identity,
-            operation=name, port=port)), run=operation, verify=verify)
+            operation=name, port=port)), run=operation)
 
     def stage(ident, operation, inputs, dependencies, outputs):
         return dict(stage_id=ident, category='plate_tectonics', producer_id=operation,
@@ -133,20 +111,10 @@ def run_graph(plan, *, graph_cache_root=None):
                     {'inspection': inspection_port})], required_categories=['plate_tectonics'],
         evidence='Public W12 current producer and explicit read-only downstream dependency')
 
-    def restore(ident, record):
-        values = record['row']['product']['values']
-        if ident == 'tectonics':
-            plan.verify_product(values['tectonics'])
-        elif ident == 'inspect':
-            plan.verify_product(values['inspection']['source_product'])
-        else:
-            raise ValueError('unregistered W12 graph stage')
-
     cache = None if graph_cache_root is None else Store(
         Path(graph_cache_root), binding.identity, max_bytes=32 << 20)
     statistics = {}
-    graph = executor.run(snapshot, recipe, registry, store=cache,
-                         on_restore=restore, stats=statistics, shared_verify=verify)
+    graph = executor.run(snapshot, recipe, registry, store=cache, stats=statistics)
     rows = graph['state']['rows']
     return dict(schema='atlas.w12-public-graph-result.v1', source_status='WORKING NON-CANON',
         graph=graph, product=deepcopy(rows['tectonics']['product']['values']['tectonics']),

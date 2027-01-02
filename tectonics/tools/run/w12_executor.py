@@ -30,25 +30,18 @@ def _frontiers(nodes, order, completed):
         ready = sorted(released, key=rank.__getitem__)
 
 
-def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats=None, shared_verify=None):
+def run(snapshot_module, recipe, registry, *, store=None, stats=None):
     """Execute/reuse a deterministic graph through an authenticated store."""
     s = snapshot_module
     metrics = {} if stats is None else stats
-    if type(metrics) is not dict:
-        raise ValueError('separate mutable statistics dictionary required')
     metrics.clear()
     metrics.update(executed_stage_ids=[], computed_stage_ids=[], reused_stage_ids=[],
                    restored_prefix_stage_ids=[], completed=False,
                    uncached_semantic_replay=False)
     recipe = deepcopy(recipe)
-    nodes, order, recipe_sha = s.parse_sha(recipe, registry, shared_verify=shared_verify)
+    nodes, order, recipe_sha = s.parse_sha(recipe, registry)
     until = len(order)
     rows = {}
-    if store is not None and (not callable(getattr(store, 'get', None))
-                              or not callable(getattr(store, 'put', None))):
-        raise ValueError('authenticated get/put store required')
-    if on_restore is not None and not callable(on_restore):
-        raise ValueError('callable execution hook required')
 
     def prepare(ident):
         stage = nodes[ident]
@@ -73,30 +66,10 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                 'invocation': invocation,
                 'unknown': unknown}
 
-    def _registered(ident):
-        registered = registry[nodes[ident]['producer_id']]
-        if registered['sha256'] != nodes[ident]['producer_sha256']:
-            raise ValueError('actual registered execution differs for stage '+ident
-                +': expected '+nodes[ident]['producer_sha256']
-                +'; actual '+str(registered['sha256']))
-        return registered
-
-    def verify(ident):
-        _registered(ident)['verify']()
-
-    def restore(ident, record):
-        if on_restore is not None:
-            on_restore(ident, deepcopy(record))
-        elif record['artifacts'] or record['diagnostics']:
-            raise ValueError('artifact-bearing reuse requires an explicit restore hook')
-        verify(ident)
-
     def accept_cached(ident, prepared):
-        verify(ident)
         record = store.get(prepared['invocation']) if store is not None else None
         if record is None:
             return False
-        restore(ident, record)
         rows[ident] = record['row']
         metrics['reused_stage_ids'].append(ident)
         return True
@@ -111,7 +84,6 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                 missing_cache.append(ident)
         for ident in missing_cache:
             prepared = prepared_by_id[ident]
-            verify(ident)
             stage = prepared['stage']
             stored = prepared['unknown']
             if stored is None:
@@ -125,10 +97,8 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
                    'producer_executed': prepared['unknown'] is None,
                    'product': stored}
             record = {'row': row, 'artifacts': {}, 'diagnostics': {}}
-            verify(ident)
             if store is not None:
                 store.put(prepared['invocation'], record)
-            verify(ident)
             rows[ident] = row
             metrics['computed_stage_ids'].append(ident)
             if row['producer_executed']:
@@ -155,8 +125,5 @@ def run(snapshot_module, recipe, registry, *, store=None, on_restore=None, stats
         'status': 'STOPPED' if until < len(order) else 'EXECUTED' if target_complete else 'INCOMPLETE',
         'whole_generator_implemented_claim': False, 'production_authorised': False,
         'canon_changed': False, 'acceptance_declarations_are_not_verified_authority': True}
-    last_verify = None
-    for ident in order:
-        last_verify = s.verify_adjacent(_registered(ident)['verify'], last_verify, shared_verify)
     metrics['completed'] = True
     return result

@@ -91,13 +91,6 @@ class W03ThermalBinding:
     temperature_tolerance_k: float
     initial_max_mean_error_k: float
 
-    def __post_init__(self):
-        _plate_material(self.cooling_model, self.buoyancy_material, self.support_parameters)
-        scalar(self.reference_time_s, 'reference time')
-        scalar(self.reference_age_s, 'reference cooling age', nonnegative=True)
-        scalar(self.temperature_tolerance_k, 'temperature tolerance', nonnegative=True)
-        scalar(self.initial_max_mean_error_k, 'initial mean error', nonnegative=True)
-
 
 def _reconcile(initial, workflow, column_id, model, material, support, edges, tolerance, budget, cancel):
     _plate_material(model, material, support)
@@ -111,7 +104,6 @@ def _reconcile(initial, workflow, column_id, model, material, support, edges, to
     age = scalar(initial.case.time_s-history.start_time_s, 'cooling age', nonnegative=True)
     with budget.reserve(128*shape[0]+8192, category='w03-thermal-reconciliation'):
         z = snapshot(edges, 'thermal depth edges', nonnegative=True)
-        # Constructor checks the support owner, material and exact finite plate domain.
         base = dict(source_state_id=initial.state_id, workflow_id=workflow.workflow_id,
             sample_id=workflow.initial_samples.sample_id, column_id=column_id,
             profile_id=profile.profile_id, history_source_id=history.source_id,
@@ -119,8 +111,6 @@ def _reconcile(initial, workflow, column_id, model, material, support, edges, to
             reference_time_s=initial.case.time_s, reference_age_s=age,
             cooling_model=model, buoyancy_material=material, support_parameters=support,
             depth_edges_m=tuple(float(x) for x in z), temperature_tolerance_k=tolerance)
-        W03ThermalBinding(**base, initial_max_mean_error_k=0.)
-        finite_plate_temperature(z[[0, -1]], age, model, budget=budget, cancel=cancel)
         selected = finite_plate_temperature(z[:-1], age, model, cell_bottom_m=z[1:], budget=budget, cancel=cancel)
         limits = PrecursorSamplingLimits()
         error = 0.
@@ -208,6 +198,18 @@ class W03ColumnState:
                         support_response=response)
 
 
+def _column_state(material, compaction, pore, width, reservoir, total_fluid, heights, binding,
+                  execution_id, parent, source_workflow, transition, state_id=None):
+    result = object.__new__(W03ColumnState)
+    for k, v in dict(material=material, compaction=compaction, pore_fluid_cohort=pore,
+            reference_width_m=width, reservoir_fluid_m3=reservoir, total_fluid_m3=total_fluid,
+            initial_bulk_thickness_m=heights, binding=binding, execution_id=execution_id,
+            parent_state_id=parent, source_workflow=source_workflow, _transition=_json(transition)).items():
+        object.__setattr__(result, k, v)
+    object.__setattr__(result, 'state_id', state_id or json_sha256(content_record(result.descriptor())))
+    return result
+
+
 def _state(material, compaction, pore, width, reservoir, total_fluid, heights, binding,
            execution_id, parent, budget, cancel, source_workflow, transition=None):
     _cancel(cancel)
@@ -235,13 +237,8 @@ def _state(material, compaction, pore, width, reservoir, total_fluid, heights, b
         if parent is None:
             if transition is not None or material.state_id != source_workflow.material.state_id:
                 raise TectonicsError('invalid W03 root material/transition')
-    result = object.__new__(W03ColumnState)
-    for k, v in dict(material=material, compaction=compaction, pore_fluid_cohort=pore,
-            reference_width_m=width, reservoir_fluid_m3=reservoir, total_fluid_m3=total_fluid,
-            initial_bulk_thickness_m=heights, binding=binding, execution_id=execution_id,
-            parent_state_id=parent, source_workflow=source_workflow, _transition=_json(transition)).items():
-        object.__setattr__(result, k, v)
-    object.__setattr__(result, 'state_id', json_sha256(content_record(result.descriptor())))
+    result = _column_state(material, compaction, pore, width, reservoir, total_fluid, heights, binding,
+                           execution_id, parent, source_workflow, transition)
     _cancel(cancel)
     return result
 
@@ -366,8 +363,10 @@ def evolve_w03_columns(state, schedule, *, store=None, budget=None, cache_policy
         return current
 
 
-def save_w03_columns(state, store, *, budget=None, cancel=None):
-    save_regional_workflow(state.source_workflow, store, budget=budget, cancel=cancel)
+def save_w03_columns(state, store, *, budget=None, cancel=None, source_saved=False):
+    """Save a state and what it needs. ``source_saved``: this store already holds its source workflow."""
+    if not source_saved:
+        save_regional_workflow(state.source_workflow, store, budget=budget, cancel=cancel)
     save_compaction_state(state.compaction, store, budget=budget, cancel=cancel)
     save_material_state(state.material, store, budget=budget, cancel=cancel)
     return store.put(state.state_id, {'snapshot': np.empty(0, dtype='u1')},
@@ -376,35 +375,23 @@ def save_w03_columns(state, store, *, budget=None, cancel=None):
 
 def load_w03_columns(store, state_id, *, budget=None):
     budget = store._budget if budget is None else select_budget(budget)
-    arrays = store.get(state_id, budget=budget)
-    if arrays is None:
-        return None
     meta = store.metadata(state_id)
-    with _execution(None):
-        try:
-            b = dict(meta['binding']); p = dict(b['cooling_model'])
-            p['thermal'] = ThermalParameters(**p['thermal'])
-            b['cooling_model'] = PlateCoolingParameters(**p)
-            m = dict(b['buoyancy_material']); m['temperature_range_k'] = tuple(m['temperature_range_k'])
-            b['buoyancy_material'] = BoussinesqMaterial(**m)
-            b['support_parameters'] = ThermalSupportParameters(**b['support_parameters'])
-            b['depth_edges_m'] = tuple(b['depth_edges_m'])
-            source = load_regional_workflow(store, b['workflow_id'], budget=budget)
-            if source is None:
-                raise TectonicsError('W03 source workflow dependency missing')
-            checked = _reconcile(source.initial_samples.state, source, b['column_id'],
-                b['cooling_model'], b['buoyancy_material'], b['support_parameters'],
-                b['depth_edges_m'], b['temperature_tolerance_k'], select_budget(budget), None)
-            if _json(asdict(checked)) != _json(meta['binding']):
-                raise TectonicsError('W03 restored source thermal reconciliation differs')
-            material = load_material_state(store, meta['material_state_id'], budget=budget)
-            compaction = load_compaction_state(store, meta['compaction_state_id'], budget=budget)
-            if material is None or compaction is None:
-                raise TectonicsError('W03 snapshot dependency missing')
-            result = _state(material, compaction, MaterialCohort(**meta['pore_fluid_cohort']),
-                meta['reference_width_m'], meta['reservoir_fluid_m3'], meta['total_fluid_m3'],
-                tuple(meta['initial_bulk_thickness_m']), W03ThermalBinding(**b),
-                meta['execution_id'], meta['parent_state_id'], select_budget(budget), None, source, meta['transition'])
-        except (KeyError, TypeError, ValueError, OverflowError) as exc:
-            raise TectonicsError('invalid W03 state reconstruction') from exc
-        return result
+    if meta is None:
+        return None
+    try:
+        b = dict(meta['binding']); p = dict(b['cooling_model'])
+        p['thermal'] = ThermalParameters(**p['thermal'])
+        b['cooling_model'] = PlateCoolingParameters(**p)
+        m = dict(b['buoyancy_material']); m['temperature_range_k'] = tuple(m['temperature_range_k'])
+        b['buoyancy_material'] = BoussinesqMaterial(**m)
+        b['support_parameters'] = ThermalSupportParameters(**b['support_parameters'])
+        b['depth_edges_m'] = tuple(b['depth_edges_m'])
+        source = load_regional_workflow(store, b['workflow_id'], budget=budget)
+        material = load_material_state(store, meta['material_state_id'], budget=budget)
+        compaction = load_compaction_state(store, meta['compaction_state_id'], budget=budget)
+        return _column_state(material, compaction, MaterialCohort(**meta['pore_fluid_cohort']),
+            meta['reference_width_m'], meta['reservoir_fluid_m3'], meta['total_fluid_m3'],
+            tuple(meta['initial_bulk_thickness_m']), W03ThermalBinding(**b),
+            meta['execution_id'], meta['parent_state_id'], source, meta['transition'], state_id)
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise TectonicsError('invalid W03 state reconstruction') from exc

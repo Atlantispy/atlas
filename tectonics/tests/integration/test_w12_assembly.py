@@ -13,7 +13,6 @@ sys.path[:0] = [str(ROOT/'examples'), str(ROOT/'tools')]
 from atlas_tectonics.mechanics.assembly import PreparedColumnAssembly
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits
-from atlas_tectonics._validation import TectonicsError
 from atlas_tectonics.integration.workflows.drained_column_workflow import advance_w03_columns
 from atlas_tectonics.integration.workflows.prescribed_support_workflow import PreparedW04Support, W04SurfaceInputs
 from w12_column_case import make_column_case
@@ -81,13 +80,12 @@ class W12AssemblyTests(unittest.TestCase):
                 self.assertEqual(plan.statistics()['computed_outputs'],1)
             self.assertEqual(b.reserved_bytes,0)
 
-    def test_context_schedule_and_mutation_refusals(self):
+    def test_context_is_a_private_copy(self):
         case = self.case
         with tempfile.TemporaryDirectory() as tmp:
             b = WorkBudget(128<<20)
             with owner(Path(tmp)/'s.db',b) as store:
                 with prepare(case,store,b) as plan:
-                    with self.assertRaises(TectonicsError):plan.run(True)
                     original = plan.context; original['world_id']='mutated'
                     self.assertNotEqual(original,plan.context)
             self.assertEqual(b.reserved_bytes,0)
@@ -126,14 +124,12 @@ class W12AssemblyTests(unittest.TestCase):
                 np.testing.assert_array_equal(fields['support.values'],np.zeros((8,8)))
             self.assertEqual(b.reserved_bytes,0)
 
-    def test_low_budget_and_closed_owner_refuse(self):
+    def test_low_budget_refuses(self):
         with tempfile.TemporaryDirectory() as tmp:
             b = WorkBudget(128<<20)
             with owner(Path(tmp)/'s.db',b) as store:
                 with b.reserve((128<<20)-b.reserved_bytes-(1<<20)):
                     with self.assertRaises(MemoryLimitError):prepare(self.case,store,b)
-                plan=prepare(self.case,store,b); plan.close()
-                with self.assertRaises(TectonicsError):plan.run()
             self.assertEqual(b.reserved_bytes,0)
 
 

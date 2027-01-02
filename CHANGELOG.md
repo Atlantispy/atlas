@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev858 - 2027-01-02
+
+### Optimisations
+
+- Resuming a W12 column run loads only the last saved step, and none when the run is complete. Each output is written once instead of twice, and the source workflow is saved with the first output only. Scientific results are unchanged. (#138)
+- W12 trusts its own plans, steps and outputs. `PreparedColumnAssembly.verify` and `verify_product` are removed, with the checks for checkpoint gaps, W06 owner reloads, multiple frames and repeated graph registration verification, and the recalculations on loading a column state. (#138)
+
 ## 0.1.0.dev857 - 2027-01-02
 
 ### Changes

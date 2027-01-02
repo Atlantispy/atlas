@@ -47,11 +47,6 @@ class Plan:
         self.plan_id = 'a' * 64
         self.context = dict(zip(s.FRAME_FIELDS, ('w', 's', 'c', 'f', 'd', 'x'), strict=True))
 
-    def verify(self):
-        pass
-
-    run = verify_product = read_fields = statistics = verify
-
 
 if __name__ == '__main__':
     unittest.main()

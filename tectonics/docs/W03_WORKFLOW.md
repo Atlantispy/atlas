@@ -117,12 +117,9 @@ worker pool, library or lossy compression was introduced.
 
 `save_w03_columns` uses the existing deduplicated `ArrayStore`, saving the actual
 W01/W02 source workflow, compaction history, W02 material, reservoir and combined
-binding. `load_w03_columns` checks dependency identities and current execution,
-restores the source workflow without re-running geological intersections, and
-rechecks initial thermal reconciliation against that source. It does not trust
-only a saved error scalar or silently repin a source change. Parent IDs retain
-lineage; earlier W03 outputs need not be retained to decode the current snapshot.
-Restore verifies the current state/accounts, not an unretained complete trajectory.
+binding. `load_w03_columns` restores the source workflow without re-running
+geological intersections, and the saved thermal binding with it. Parent IDs retain
+lineage. Earlier W03 outputs need not be retained to decode the current snapshot.
 
 ## Papers and software checked
 

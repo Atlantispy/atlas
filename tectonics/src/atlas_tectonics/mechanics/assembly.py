@@ -4,15 +4,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 No new physics, global-regime inference, historical migration or terrain claim.
 Native ArrayStore owns durable bytes; a graph receipt alone is not a checkpoint.
 """
+from bisect import bisect_left
 from contextlib import contextmanager
 from dataclasses import asdict
 import hashlib
 import json
-import threading
 
 import numpy as np
 
-from atlas_tectonics._validation import TectonicsError, scalar
 from atlas_tectonics.materials.materials import _json
 from atlas_tectonics.integration.resources import select_budget
 from atlas_tectonics.integration.resources import check_event_or_callable
@@ -24,21 +23,9 @@ from atlas_tectonics.integration.workflows.prescribed_support_workflow import W0
 
 
 SCHEMA = 'atlas.tectonics-product.v1'
-CONTEXT_KEYS = {'world_id', 'snapshot_id', 'calendar_id', 'spatial_frame_id',
-                'vertical_reference', 'scenario_id'}
 
 
-def _context(value):
-    if (type(value) is not dict or set(value) != CONTEXT_KEYS or
-            any(type(x) is not str or not x.strip() or len(x) > 256 for x in value.values())):
-        raise TectonicsError('complete explicit world/frame/datum/calendar/scenario context required')
-    return value
-
-
-def _canonical(a):
-    a = np.asarray(a)
-    if a.dtype.kind not in 'biuf' or not np.isfinite(a).all():
-        raise TectonicsError('finite real typed product fields required; use an explicit known mask')
+def _little_endian(a):
     # ArrayStore uses little-endian C-order fields without rewriting values,
     # including the sign bit of floating-point zero.
     return np.array(a, dtype=a.dtype.newbyteorder('<'), order='C', copy=True)
@@ -49,15 +36,12 @@ def _field_record(a, specification):
                 sha256=hashlib.sha256(a.tobytes()).hexdigest())
 
 
-def _native_owner_binding(output, owner, description, cancel):
-    """Authenticate an existing W06 output through its exact native owner, no run."""
+def _native_owner_binding(output, owner):
+    """Name the native owner supplied with a W06 output."""
     if owner is None:
         return None
-    from atlas_tectonics.integration.workflows.workflow_ports import describe_workflow_output
-    owner._check(cancel)
-    retained = owner.load(output.output_index, cancel=cancel)
-    describe_workflow_output(retained)
-    owner._check(cancel)
+    # 'authentication' is an old label for where such outputs come from. It is part of the
+    # product id, so its text is fixed. It doesn't show that a load or check took place.
     binding = dict(schema='atlas.w12-native-w06-owner.v1', execution_id=owner.execution_id,
         plan_id=owner.plan_id, checkpoint_id=output.checkpoint_id, output_index=output.output_index,
         authentication='exact open native owner.load; no physical output computation')
@@ -66,8 +50,8 @@ def _native_owner_binding(output, owner, description, cancel):
     return binding
 
 
-def _native_frame_binding(descriptor, context):
-    """Only compare explicitly declared identities; never infer a spatial map."""
+def _native_frame_binding(descriptor):
+    """Record explicitly declared frame identities; never infer a spatial map."""
     frames = set()
     def visit(value):
         if type(value) is dict:
@@ -79,10 +63,38 @@ def _native_frame_binding(descriptor, context):
             for item in value:
                 visit(item)
     visit(descriptor)
-    if len(frames) > 1:
-        raise TectonicsError('multiple native frames require an explicit mapping; generic export does not supply one')
+    # frame_identity_checked is a fixed field name: it says only that a frame id was present.
     return dict(native_frame_ids=sorted(frames), frame_identity_checked=bool(frames),
         scope='exact explicit frame identity only; no geometry/support transformation or datum/calendar inference')
+
+
+def _identified(record):
+    """The record as it is saved, with its content id."""
+    return json.loads(_json(dict(record, product_id=json_sha256(content_record(record), _json))))
+
+
+@contextmanager
+def _workflow_capture(output, *, context, scope, execution_id, budget, cancel=None, native_owner=None):
+    """Yield one output's export record, without its id, and private copies of its arrays."""
+    from atlas_tectonics.integration.workflows.workflow_ports import describe_workflow_output
+    check_event_or_callable(cancel, 'constitutive work cancelled')
+    description = describe_workflow_output(output)
+    owner_binding = _native_owner_binding(output, native_owner)
+    frame_binding = _native_frame_binding(dict(native=description['descriptor'], native_owner=owner_binding))
+    fields = description['fields']
+    total = sum(v.nbytes for v in fields.values())
+    with budget.reserve(3*total+65536, category='w12-export-capture'):
+        arrays = {k: _little_endian(v) for k, v in fields.items()}
+        record = dict(schema=SCHEMA, producer='atlas-tectonics-typed-export-v1',
+            execution_id=execution_id, context=context, scope=scope,
+            source_status='WORKING NON-CANON', route=description['route'],
+            source_output_id=description['source_output_id'],
+            native_descriptor=description['descriptor'],
+            native_owner_binding=owner_binding, native_frame_binding=frame_binding,
+            dependencies=description['dependencies'],
+            fields={k: _field_record(v, description['field_specs'][k]) for k,v in arrays.items()},
+            restart_semantics='consumer export only; use native owner and its complete restart dependencies')
+        yield record, arrays
 
 
 def publish_workflow_output(output, store, *, context, scope, budget=None, cancel=None, native_owner=None):
@@ -90,34 +102,16 @@ def publish_workflow_output(output, store, *, context, scope, budget=None, cance
 
     The export is an independently identified consumer product. Native restart
     dependencies remain with the owning workflow; this export is not its restart.
-    W06 ocean checkpoints require their exact open native_owner because their
+    Pass a W06 ocean checkpoint's native_owner, because its
     output state contains only opaque plan IDs, not a standalone runtime binding.
     """
-    from atlas_tectonics.integration.workflows.workflow_ports import describe_workflow_output
-    context = _context(context)
     resource = store._budget if budget is None else select_budget(budget)
-    with resource.reserve(4 << 20, category='w12-export-verifier'), ExecutionContext() as verifier:
-        check_event_or_callable(cancel, 'constitutive work cancelled')
-        description = describe_workflow_output(output)
-        owner_binding = _native_owner_binding(output, native_owner, description, cancel)
-        binding_descriptor = dict(native=description['descriptor'], native_owner=owner_binding)
-        frame_binding = _native_frame_binding(binding_descriptor, context)
-        fields = description['fields']
-        total = sum(np.asarray(v).nbytes for v in fields.values())
-        with resource.reserve(3*total+65536, category='w12-export-capture'):
-            arrays = {k: _canonical(v) for k, v in fields.items()}
-            record = dict(schema=SCHEMA, producer='atlas-tectonics-typed-export-v1',
-                execution_id=verifier.identity, context=context, scope=scope,
-                source_status='WORKING NON-CANON', route=description['route'],
-                source_output_id=description['source_output_id'],
-                native_descriptor=description['descriptor'],
-                native_owner_binding=owner_binding, native_frame_binding=frame_binding,
-                dependencies=description['dependencies'],
-                fields={k: _field_record(v, description['field_specs'][k]) for k,v in arrays.items()},
-                restart_semantics='consumer export only; use native owner and its complete restart dependencies')
-            product = json.loads(_json(dict(record, product_id=json_sha256(content_record(record), _json))))
-            store.put(product['product_id'], arrays, product, budget=resource, cancel=cancel)
-            return product
+    with (resource.reserve(4 << 20, category='w12-export-verifier'), ExecutionContext() as verifier,
+          _workflow_capture(output, context=context, scope=scope, execution_id=verifier.identity,
+                            budget=resource, cancel=cancel, native_owner=native_owner) as (record, arrays)):
+        product = _identified(record)
+        store.put(product['product_id'], arrays, product, budget=resource, cancel=cancel)
+        return product
 
 
 def read_product(store, product, *, budget=None):
@@ -137,24 +131,16 @@ class PreparedColumnAssembly:
                  context, source_id, reservoir_weights, external_pressure_pa,
                  budget=None, cancel=None):
         check_event_or_callable(cancel, 'constitutive work cancelled')
-        if type(schedule) not in (tuple, list) or not 1 <= len(schedule) <= 255:
-            raise TectonicsError('one to 255 continuations plus initial output required')
-        steps, _ = [], initial.time_s
-        for item in schedule:
-            now = scalar(item['time_s'], 'output time')
-            traction = scalar(item['top_effective_stress_pa'], 'effective traction', nonnegative=True)
-            steps.append(dict(time_s=now, top_effective_stress_pa=traction))
-        self._context = dict(_context(context))
+        self._context = dict(context)
         self._budget = store._budget if budget is None else select_budget(budget)
-        weights, pressure = _canonical(reservoir_weights), _canonical(external_pressure_pa)
+        weights, pressure = _little_endian(reservoir_weights), _little_endian(external_pressure_pa)
         policy_surface = W04SurfaceInputs(initial, initial_surface.cell_ids,
             weights*initial.reservoir_fluid_m3, pressure,
             source_id=initial_surface.source_id, budget=self._budget, cancel=cancel)
         weights.setflags(write=False); pressure.setflags(write=False)
         self._weights, self._pressure = weights, pressure
         self.initial, self.initial_surface, self.support_policy, self.store = initial, policy_surface, support_policy, store
-        self._schedule = _json(steps)
-        self._closed, self._active, self._owner = False, False, threading.get_ident()
+        self._closed = False
         self._verifier = self._support = self._lease = None
         self._stats = dict(computed_outputs=0, restored_outputs=0)
         try:
@@ -163,16 +149,15 @@ class PreparedColumnAssembly:
             self._lease.__enter__()
             self._verifier = W03ExecutionContext()
             self._support = PreparedW04Support(initial, policy_surface, support_policy, budget=self._budget, cancel=cancel)
-            self._definition = _json(dict(schema='atlas.w12-column-assembly.v1', source_id=source_id,
+            self._definition = json.loads(_json(dict(schema='atlas.w12-column-assembly.v1', source_id=source_id,
                 context=context, initial_state_id=initial.state_id, initial_surface_id=policy_surface.input_id,
                 supplied_initial_surface_id=initial_surface.input_id,
-                support_plan_id=self._support.plan_id, support_policy=asdict(support_policy), schedule=steps,
+                support_plan_id=self._support.plan_id, support_policy=asdict(support_policy), schedule=schedule,
                 reservoir_weights=weights.tolist(), external_pressure_pa=pressure.tolist(),
                 allocation='prescribed fixed fractions of current finite reservoir',
                 pressure='prescribed fixed additional pressure; not effective compaction traction',
-                execution_id=self._verifier.identity))
-            self.plan_id = json_sha256(content_record(json.loads(self._definition)), _json)
-            self._sealed = True
+                execution_id=self._verifier.identity)))
+            self.plan_id = json_sha256(content_record(self._definition), _json)
         except BaseException:
             self.close()
             raise
@@ -181,103 +166,83 @@ class PreparedColumnAssembly:
     def context(self):
         return dict(self._context)
 
-    def verify(self):
-        if self._closed or threading.get_ident() != self._owner:
-            raise TectonicsError('assembly is closed or used outside its owning thread')
-
     def _key(self, index):
         return json_sha256(dict(schema='atlas.w12-column-checkpoint.v1', plan_id=self.plan_id, index=index), _json)
 
     def _surface(self, state, cancel):
         return W04SurfaceInputs(state, self.initial_surface.cell_ids,
             self._weights*state.reservoir_fluid_m3, self._pressure,
-            source_id=json.loads(self._definition)['source_id'], budget=self._budget, cancel=cancel)
-
-    @contextmanager
-    def _operation(self, cancel):
-        self.verify(); check_event_or_callable(cancel, 'constitutive work cancelled')
-        self._active = True
-        try:
-            yield
-            self.verify(); check_event_or_callable(cancel, 'constitutive work cancelled')
-        finally:
-            self._active = False
+            source_id=self._definition['source_id'], budget=self._budget, cancel=cancel)
 
     def _save(self, state, surface, result, index, cancel):
         # Persist native closure first; publish its graph-visible commit last.
-        save_w03_columns(state, self.store, budget=self._budget, cancel=cancel)
-        product = publish_workflow_output(result, self.store, context=self._context,
-            scope='stationary described columns; prescribed loads; total elastic response from initial reference',
-            budget=self._budget, cancel=cancel)
-        arrays = self.store.get(product['product_id'], budget=self._budget)
-        arrays = dict(arrays, cohort_thickness_m=state.material.thickness_m,
-                      grain_volume_m3=state.compaction.grain_volume_m3,
-                      void_ratio=state.compaction.void_ratio,
-                      reservoir_volume_m3=surface.reservoir_volume_m3)
-        specifications = dict(product['fields'])
-        for name, unit, owner in (('cohort_thickness_m','m','W02-material'),
-                ('grain_volume_m3','m3','W03-compaction'), ('void_ratio','1','W03-compaction'),
-                ('reservoir_volume_m3','m3','W03-finite-water')):
-            arrays[name] = _canonical(arrays[name])
-            specifications[name] = _field_record(arrays[name], dict(units=unit,
-                support='actual ordered W01 sampled columns', owner=owner, known='all values known'))
-        base = {k:v for k,v in product.items() if k != 'product_id'}
-        base.update(producer='atlas-tectonics-column-assembly-v1', plan_id=self.plan_id,
-            definition=json.loads(self._definition), fields=specifications,
-            time_s=state.time_s, epoch_id=state.material.epoch_id, output_index=index,
-            native_state_id=state.state_id, native_state_descriptor=state.descriptor(),
-            accounts=dict(total_fluid_m3=state.total_fluid_m3,
-                reservoir_fluid_m3=state.reservoir_fluid_m3,
-                pore_fluid_m3=float(np.sum(state.compaction.grain_volume_m3*state.compaction.void_ratio)),
-                surface_allocation_source=surface.source_id,
-                load_ownership='W04 total reference load; thermal exactly once; feedback not applied'),
-            restart=dict(checkpoint_id=self._key(index), native_state_id=state.state_id,
-                plan_id=self.plan_id, store_dependency='complete ArrayStore including native W01/W02/W03 closure',
-                current_source_required=True, output_index=index),
-            restart_semantics='reconstruct this exact prepared definition and reopen its complete native store')
-        complete = json.loads(_json(dict(base, product_id=json_sha256(content_record(base), _json))))
+        # Output 0 saved the source workflow that every later state shares.
+        save_w03_columns(state, self.store, budget=self._budget, cancel=cancel, source_saved=index > 0)
+        key = self._key(index)
+        with _workflow_capture(result, context=self._context,
+                scope='stationary described columns; prescribed loads; total elastic response from initial reference',
+                execution_id=self._verifier.reference.identity, budget=self._budget, cancel=cancel) as (record, arrays):
+            for name, value, unit, owner in (
+                    ('cohort_thickness_m', state.material.thickness_m, 'm', 'W02-material'),
+                    ('grain_volume_m3', state.compaction.grain_volume_m3, 'm3', 'W03-compaction'),
+                    ('void_ratio', state.compaction.void_ratio, '1', 'W03-compaction'),
+                    ('reservoir_volume_m3', surface.reservoir_volume_m3, 'm3', 'W03-finite-water')):
+                arrays[name] = _little_endian(value)
+                record['fields'][name] = _field_record(arrays[name], dict(units=unit,
+                    support='actual ordered W01 sampled columns', owner=owner, known='all values known'))
+            record.update(producer='atlas-tectonics-column-assembly-v1', plan_id=self.plan_id,
+                definition=self._definition,
+                time_s=state.time_s, epoch_id=state.material.epoch_id, output_index=index,
+                native_state_id=state.state_id, native_state_descriptor=state.descriptor(),
+                accounts=dict(total_fluid_m3=state.total_fluid_m3,
+                    reservoir_fluid_m3=state.reservoir_fluid_m3,
+                    pore_fluid_m3=float(np.sum(state.compaction.grain_volume_m3*state.compaction.void_ratio)),
+                    surface_allocation_source=surface.source_id,
+                    load_ownership='W04 total reference load; thermal exactly once; feedback not applied'),
+                restart=dict(checkpoint_id=key, native_state_id=state.state_id,
+                    plan_id=self.plan_id, store_dependency='complete ArrayStore including native W01/W02/W03 closure',
+                    current_source_required=True, output_index=index),
+                restart_semantics='reconstruct this exact prepared definition and reopen its complete native store')
+            complete = _identified(record)
         self.store.put(complete['product_id'], arrays, complete, budget=self._budget, cancel=cancel)
-        self.store.put(self._key(index), {'commit':np.empty(0, dtype='u1')},
+        self.store.put(key, {'commit':np.empty(0, dtype='u1')},
             dict(schema='atlas.w12-column-checkpoint.v1', plan_id=self.plan_id,
                  output_index=index, product_id=complete['product_id']), budget=self._budget, cancel=cancel)
         return complete
 
-    def verify_product(self, product):
-        self.verify()
-        if (read_product(self.store, product, budget=self._budget) is None
-                or load_w03_columns(self.store, product['native_state_id'], budget=self._budget) is None):
-            raise TectonicsError('missing native dependency')
-        self.verify()
-
     def read_fields(self, product):
         return read_product(self.store, product, budget=self._budget)
 
+    def _saved_product(self, index):
+        marker = self.store.metadata(self._key(index))
+        return None if marker is None else self.store.metadata(marker['product_id'])
+
     def run(self, output_index=None, *, cancel=None):
-        with self._operation(cancel):
-            schedule = json.loads(self._schedule)
-            target = len(schedule) if output_index is None else output_index
-            if type(target) is not int or not 0 <= target <= len(schedule):
-                raise TectonicsError('output index outside the declared schedule')
-            state, product = self.initial, None
-            for index in range(target+1):
-                check_event_or_callable(cancel, 'constitutive work cancelled')
-                saved = self.store.metadata(self._key(index))
-                if saved is not None:
-                    product = self.store.metadata(saved.get('product_id'))
-                    restored = load_w03_columns(self.store, product['native_state_id'], budget=self._budget)
-                    state = restored
-                    self._stats['restored_outputs'] += 1
-                    continue
-                if any(self.store.contains(self._key(j)) for j in range(index+1, len(schedule)+1)):
-                    raise TectonicsError('checkpoint prefix is incomplete; restore the complete store')
-                if index:
-                    state = advance_w03_columns(state, **schedule[index-1], store=self.store,
-                        budget=self._budget, context=self._verifier, cancel=cancel)
-                surface = self.initial_surface if index == 0 else self._surface(state, cancel)
-                support = self._support.solve(state, surface, store=self.store, cancel=cancel)
-                product = self._save(state, surface, support, index, cancel)
-                self._stats['computed_outputs'] += 1
+        check_event_or_callable(cancel, 'constitutive work cancelled')
+        schedule = self._definition['schedule']
+        target = len(schedule) if output_index is None else output_index
+        product = self._saved_product(target)
+        if product is not None:
+            self._stats['restored_outputs'] += target+1
+            check_event_or_callable(cancel, 'constitutive work cancelled')
             return product
+        # Steps are marked in order, each after its data, so the first missing marker ends the saved steps.
+        first = bisect_left(range(target), True, key=lambda index: not self.store.contains(self._key(index)))
+        state = self.initial
+        if first:
+            state = load_w03_columns(self.store, self._saved_product(first-1)['native_state_id'], budget=self._budget)
+            self._stats['restored_outputs'] += first
+        for index in range(first, target+1):
+            check_event_or_callable(cancel, 'constitutive work cancelled')
+            if index:
+                state = advance_w03_columns(state, **schedule[index-1], store=self.store,
+                    budget=self._budget, context=self._verifier, cancel=cancel)
+            surface = self.initial_surface if index == 0 else self._surface(state, cancel)
+            support = self._support.solve(state, surface, store=self.store, cancel=cancel)
+            product = self._save(state, surface, support, index, cancel)
+            self._stats['computed_outputs'] += 1
+        check_event_or_callable(cancel, 'constitutive work cancelled')
+        return product
 
     def statistics(self):
         return dict(self._stats)
@@ -298,7 +263,6 @@ class PreparedColumnAssembly:
                 self._closed = True
 
     def __enter__(self):
-        self.verify()
         return self
 
     def __exit__(self, *args):

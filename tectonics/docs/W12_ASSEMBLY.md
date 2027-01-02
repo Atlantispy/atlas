@@ -84,14 +84,16 @@ containing only `atlas_tectonics` does not include that graph CLI.
 **Continuing a save made by another version (0.1.0.dev428).** A W12 save made by
 an earlier or later Atlas is read, viewed and continued by the installed build:
 `read_tectonics.py`, `view_tectonics.py`, `run_tectonics.py --resume`, the managed
-worker and `tectonics_job.py resume`. Completed-output commit metadata, saved fields and
-W03 native state are read from the store (with `ArrayStore` payload checksums); `case.json`
+worker and `tectonics_job.py resume`. Resuming a part-finished run reads the completion
+markers and the last finished output's native state. The reader and viewer read the
+fields and native state of the output they show (with `ArrayStore` payload checksums).
+`case.json`
 and a managed job's `request.json` are never rewritten, and earlier outputs and reports stay
 byte-identical. The first unfinished output is computed by the installed build. Two
 examples from September 2026, before the first published versions, are refused, because
-their record digests include the build that made them. Digests have left the build out
-since 0.1.0.dev52 at the latest. This
-needs a compatible plan: completed outputs are found by plan and output index, so a
+their record digests include the build that made them. Plan, state and marker keys
+have left the build out since 0.1.0.dev52 at the latest. A product id still includes it.
+Continuation needs a compatible plan. Completed outputs are found by plan and output index, so a
 changed policy or schedule gives another plan, and the earlier outputs are then not
 found. A source change while a managed job is running still fails with `SOURCE_MISMATCH`.
 Saved build labels (`execution_id`, source digests) name historical builds without
@@ -114,13 +116,13 @@ this one, so a result made by another version can be drawn.
 
 A stop after an output's native records are written but before its
 completed-output marker (index 1 or later) recovers on the first attempt under a
-build with a changed execution identity: the product and completion identities
-include the computing build's execution identity, so the new build writes distinct
-keys and its own marker. The
+build with a changed execution identity. The product identity includes the
+computing build's execution identity, so the new build writes its own product
+and the marker. The
 earlier build's product record(s) stay in the store untouched and unreferenced by
 any checkpoint marker. This needed no change to `codecs/storage.py` or
 `mechanics/assembly.py`. Before output 0, a stop before any conflicting write may
-still proceed; a conflicting dependency or product refuses cleanly (earlier
+still proceed. A conflicting dependency refuses cleanly (earlier
 non-conflicting dependencies or prefix reports may be written first), and
 already-committed outputs, markers and reports are kept.
 
@@ -239,16 +241,18 @@ envelope. No result is available while the worker owns its native store.
 
 Job states are preparing/running/finalising, cancelling, completed, cancelled,
 failed and interrupted. A cancellation request is not an acknowledged stop.
-The callback uses existing native checks; case construction and final graph
-verification have uninterruptible sections. A verified final completion wins a
-late cancellation. `completed_outputs / total_outputs` counts the three declared
-dated commits; it is not a percentage of remaining execution time. Restored-output
-statistics count native visits, not unique outputs.
+The callback uses existing cancellation points. Case construction and the final
+graph have uninterruptible sections. A final completion wins a late cancellation.
+`completed_outputs / total_outputs` counts the three declared dated commits.
+It is not a percentage of remaining execution time. Restored-output statistics
+count saved outputs reused, again on each later call. A call for the complete
+final output counts all three without opening a native state. A reused graph
+can skip that call.
 
-The worker saves reader-compatible immutable reports after verified native
-commits and a separate final graph report. Cancellation/failure keeps those
-records. Resume validates the original request and case and verifies native
-dependencies, then computes missing work only; a job made by another version is
+The worker saves reader-compatible immutable reports after each finished native
+save and a separate final graph report. Cancellation/failure keeps those records.
+Resume validates the original request and case, reuses finished outputs and
+computes missing work only. A job made by another version is
 continued (see the cross-version note above). Older reports
 remain untouched. A repeated run ID cannot launch a second calculation; different
 inputs under that ID refuse. Browser draft Save is still not checkpoint saving.
@@ -267,7 +271,7 @@ previously active status without a live lock is reported as interrupted. Reopeni
 the UI does not launch it automatically. Shutdown first requests cancellation
 and reaps the owned child; if an owner must terminate an unresponsive process,
 it must not call it cleanly cancelled or delete checkpoints. Subsequent resume
-performs normal native verification. Missing or invalid control files refuse.
+continues from the last finished output. Missing or invalid control files refuse.
 
 **Submission and control files (R4 repair, 30 September 2026).**
 This is the implemented source behaviour; delivery and acceptance status are kept
@@ -367,7 +371,7 @@ outputs. All field specifications/hashes and the final product identity match;
 the original prefix report is byte-unchanged. Repeating the same run ID and
 resuming an already completed job perform no new work. The complete diagnostic
 sequence took 48.808049 s including reads/no-ops; these are operational timings,
-not a controlled speedup comparison.
+not a controlled speedup comparison. Later versions no longer reload earlier steps.
 
 The first native attempt exposed the existing Windows 259-UTF-16-unit graph-cache
 path limit. Shortening the new cache leaf to `g` and preflighting the full hashed
@@ -404,7 +408,7 @@ entry does not load arrays or W03 native state.** Selecting a time loads the
 selected payload arrays, W03 native state and observed commit marker (reusing
 the marker observed in the catalogue so the snapshot manifest is not read
 twice; store checksums guard payloads) before any calculated geometry is returned.
-Missing future outputs stay unavailable; internal checkpoint gaps refuse.
+Missing future outputs stay unavailable.
 
 The section uses the **ordered compaction parcels**, not alphabetically sorted
 material-cohort totals. For each parcel and cell, its saved grain volume times
@@ -456,31 +460,28 @@ Backend evidence does not substitute for the UI owner's browser-rendering check.
 
 ### Native consumer APIs
 
-The APIs live in `atlas_tectonics.assembly` and
-`atlas_tectonics.workflow_ports`. `describe_workflow_output(output)` is a
+The APIs live in `atlas_tectonics.mechanics.assembly` and
+`atlas_tectonics.integration.workflows.workflow_ports`. `describe_workflow_output(output)` is a
 read-only typed description. `publish_workflow_output(...)` saves a consumer
 product into an existing `ArrayStore`; `read_product(...)` loads the stored
 arrays by `product_id` under the active work budget (relying on `ArrayStore` payload
-checksums; `PreparedColumnAssembly.verify_product` checks that the assembly is open
-and used by its owning thread before and after native loads).
+checksums).
 
 Supply the six explicit Atlas context strings: `world_id`, `snapshot_id`,
 `calendar_id`, `spatial_frame_id`, `vertical_reference`, `scenario_id`, plus an
 honest physical `scope`. Native metadata remains authoritative for spatial
 support, time, units, constitutive choices and source ownership. Supplying six
 strings is not a coordinate transform or an arbitrary scientific compatibility
-check. An explicit single native frame must match; multiple native frames refuse
-until an explicit mapping is supplied by a supported owner. The product records
-whether a native frame identity was available to check. The column assembly also
-explicitly matches the actual source datum; generic exports do not infer a datum
-or calendar mapping from a label.
+check. The product lists every native frame its output declares and supplies no
+mapping between them. `frame_identity_checked` says only that a frame id was present.
+Generic exports do not infer a datum or calendar mapping from a label.
 
-W06 constant/history ocean outputs additionally require
+For W06 constant/history ocean outputs pass
 `native_owner=the_open_PreparedW06Workflow`. Their native states contain opaque
-plan IDs rather than a standalone runtime binding. Publishing authenticates the
-already retained/stored output using `owner.load`, compares its complete fields
-and metadata, and records the owner identity. It never calls `run` to manufacture
-missing work. A missing, different or closed required owner refuses.
+plan IDs rather than a standalone runtime binding, so publishing records the
+owner's identity. It never calls `run`. The `authentication` text in that record
+is an old label, kept because it is part of the product id. It is not evidence
+that a load or check took place.
 
 Every field has a dtype, shape, content hash, units and support/owner information.
 Exports use little-endian, C-order array bytes while preserving every native
@@ -534,32 +535,30 @@ and hashes the actual arrays; it is **not a new downstream physics model**.
 
 ## What the graph and recovery actually do
 
-`tools/w12_graph.py` uses the W12 graph kernel beside it: the R11 graph contract
+`tools/run/w12_graph.py` uses the W12 graph kernel beside it. The R11 graph contract
 (`w12_snapshot.py`), the R24 serial executor (`w12_executor.py`) and the R12
-authenticated graph cache (`w12_store.py`), extracted in #111, with an explicitly
-registered current producer and read-only field inspector. It authenticates the
-executed adapter bytes and binds the kernel bytes once into the binding identity
-(the cache namespace) and the job source set.
+authenticated graph cache (`w12_store.py`) were extracted in #111. The adapter
+registers the current producer and read-only field inspector. The adapter and
+kernel bytes contribute to the binding identity (the cache namespace) and the
+job source set.
 It does not load R31's scientific registry, redirect its old tectonics recipe,
 clone a new set of scientific globals or relabel a historical R5 checkpoint.
 
-The prepared column identity includes the original W01/W02-backed state, source,
-thermal/compaction history, W04 policy, output schedule, source/runtime identity,
-and explicit fixed reservoir-allocation/extra-pressure policies. Every interval
+The prepared column definition records the original W01/W02-backed state, source,
+thermal/compaction history, W04 policy, output schedule, source/runtime identity
+and explicit fixed reservoir-allocation/extra-pressure policies. The plan id
+leaves out the build label. Every interval
 uses the current finite reservoir. Elastic displacement is the **total response
 from the initial reference**, never repeatedly added to an earlier deflection.
-Preparation rejects an initial surface whose pressure or reservoir allocation
-contradicts these policies. Reservoir allocation admits only floating-point
-roundoff (32 binary64 epsilons relative, no absolute allowance); the fixed
-reference and output zero then use the exact policy allocation, calculated once.
+Output zero uses the reservoir allocation and pressure set by these policies, calculated once.
 The supplied surface identity remains in the definition alongside the effective
 surface identity, with its original source and ordered cell IDs preserved.
 
 The native W03 checkpoint closure is saved first, the consumer arrays second,
-and a completed-output marker last. Resume authenticates the completed prefix
-and computes only missing outputs. A gap or a missing native dependency refuses;
-graph-cache hits also validate the native product on both producer and consumer
-restoration. A small graph receipt cannot replace missing physical data.
+and a completed-output marker last. A marker means that save finished, and so
+did every earlier one. Resume loads only the last finished step and computes
+the missing outputs. A complete run loads no native state. Graph-cache hits
+reuse saved results. A small graph receipt cannot replace missing physical data.
 
 For recovery, keep the complete closed native store and case definition
 together; since 0.1.0.dev428 an installed later build continues them. Keeping the graph cache avoids repeated
@@ -591,7 +590,8 @@ guards checked afterwards; no full regression replay is implied by these counts.
 
 The final products and full field inspections match across fresh, interrupted and
 warm runs. Warm reopening restores both graph stages, not native continuation
-steps, while checking their native dependencies. Its single measured comparison
+steps, while checking their native dependencies. Later versions don't recheck
+native dependencies on a warm reopening. The original single measured comparison
 saves **11.847501 s / 66.11%**; this is saved-work reuse, not a solver speedup or
 a repeated controlled benchmark. Timings include case construction, execution,
 verification and store closure, but exclude interpreter/import startup and report

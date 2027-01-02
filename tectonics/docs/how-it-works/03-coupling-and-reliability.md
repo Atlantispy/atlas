@@ -873,7 +873,7 @@ W01/W02-backed material state to W03 cooling/compaction and W04 elastic support.
 Its inputs include the schedule, fixed reference, finite reservoir, allocation
 and pressure policies, physical context and resource limits. Each interval uses
 the current reservoir; support is the total response from the initial reference.
-Initial surfaces inconsistent with the declared policies refuse.
+Output zero uses the reservoir allocation and pressure set by these policies, calculated once.
 
 [The W12 graph adapter](../../tools/run/w12_graph.py) registers this producer and a
 read-only field consumer through the retained R11 contract, R24 executor and R12
@@ -887,8 +887,8 @@ tractions carry the same arbitrary pressure constant, so all of them are marked
 the normal tractions were exported as ordinary known values.)
 
 The native checkpoint is saved first, consumer arrays next, completion marker
-last. Resume validates the committed prefix and computes missing outputs only;
-gaps or missing dependencies refuse, including on graph-cache hits.
+last. A marker means the save finished. Resume loads the last finished step
+and computes missing outputs only.
 [Assembly](../../tests/integration/test_w12_assembly.py) and
 [graph tests](../../tests/integration/test_w12_graph.py) compare complete direct, assembled,
 clean and resumed results. The [assembly receipt](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w12-assembly-r1.json)
@@ -904,8 +904,8 @@ forms, three W07 forms, joined W08, and three direct plus three dated-history
 forms. Exports preserve arrays, units, support, owners, masks and provenance.
 They require explicit world, snapshot, calendar, spatial frame, vertical reference
 and scenario identities. Matching names do not transform coordinates or reconcile
-incompatible physics. Ocean outputs additionally require their exact open native
-owner for authentication.
+incompatible physics. For ocean outputs pass their open native owner, so that
+its identity is recorded.
 
 Where a table lists its columns by name, it does so in one way on every route:
 an ordered list with one name-and-unit row per column. Until the R7 repair
@@ -918,7 +918,7 @@ route name must ask for the new names. The
 check the row form wherever such a list appears.
 
 [Publishing tests](../../tests/integration/test_w12_publishing.py) check full fields, native
-bindings, frame refusal and value bits. A consumer export supports inspection and
+bindings and value bits. A consumer export supports inspection and
 exchange; native restart also requires original inputs, policies, schedule,
 producer and checkpoint dependencies. The
 [supported-route matrix](../W12_ASSEMBLY.md#supported-route-matrix) does not supply
@@ -927,7 +927,7 @@ the missing heterogeneous W06→W07 connection or W09 feedback.
 ### Manage jobs and view only saved physical states
 
 [Managed jobs](../../tools/run/tectonics_job.py) wrap the same bounded column case
-with immutable requests, process locks, cooperative cancellation and verified
+with immutable requests, process locks, cooperative cancellation and
 resume. Repeating an ID cannot start duplicate work; altered inputs refuse.
 A new job appears all at once: its request and first status are written into a
 dot-named staging folder and renamed to the job ID, so a status or cancel call made
@@ -941,7 +941,7 @@ created. Control files are compact JSON, refused before writing if they would
 exceed the 64 KiB their own reader accepts
 ([managed-run rules](../W12_ASSEMBLY.md#managed-local-run-cancel-and-resume)).
 A cancellation request is distinct from an acknowledged stop, and late
-cancellation can arrive after verified completion. Committed outputs survive
+cancellation can arrive after completion. Committed outputs survive
 interruption. [Worker tests](../../tests/integration/test_w12_job_worker.py) exercise these
 boundaries; the [operational record](../W12_ASSEMBLY.md#managed-local-run-cancel-and-resume)
 also preserves an actual Windows cancel/resume comparison. Its 5–64 columns,
@@ -950,7 +950,7 @@ three dates and finite budgets describe this example, not production capacity.
 [Saved-result reading](../../tools/report/read_tectonics.py) and
 [section viewing](../../tools/report/view_tectonics.py) use a temporary consistent store
 snapshot without evolving the model. The catalogue reports saved/missing times;
-selecting a time invokes full native verification. Ordered parcel grain volume
+selecting a time loads that output's saved fields and native state. Ordered parcel grain volume
 and void ratio reconstruct thickness and depth below the current sediment surface.
 Signed support curves and their masks remain separate. This is neither absolute
 topography nor interpolated history. [Section tests](../../tests/integration/test_w12_section_geometry.py)

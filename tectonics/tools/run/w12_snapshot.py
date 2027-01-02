@@ -113,14 +113,7 @@ def emission(ctx, ports, values, *, evidence, source_status='SYNTHETIC TEST', st
         'unresolved': list(unresolved)}, ctx, ports)
 
 
-def verify_adjacent(verifier, last_verify, shared_verify):
-    """Only an explicitly shared verifier can cover consecutive registrations in this pass."""
-    if shared_verify is None or verifier is not shared_verify or last_verify is not shared_verify:
-        verifier()
-    return verifier
-
-
-def _parse_bytes(recipe, registry, shared_verify=None):
+def _parse_bytes(recipe, registry):
     exact(recipe, ('schema', 'context', 'stages', 'required_categories', 'evidence'), 'snapshot recipe')
     if recipe['schema'] != 'diadem.snapshot-graph-recipe.r11':
         raise ValueError('R11 graph recipe required')
@@ -133,7 +126,6 @@ def _parse_bytes(recipe, registry, shared_verify=None):
     if type(stages) is not list or not 1 <= len(stages) <= MAX_STAGES:
         raise ValueError('bounded nonempty stage graph required')
     nodes = {}
-    last_verify = None
     for stage in stages:
         exact(stage, ('stage_id', 'category', 'producer_id', 'producer_sha256', 'inputs',
             'dependencies', 'outputs', 'missing_inputs', 'mode', 'acceptance'), 'stage')
@@ -162,10 +154,9 @@ def _parse_bytes(recipe, registry, shared_verify=None):
         if name not in registry:
             raise ValueError('no implemented registered producer: '+name)
         registered = registry[name]
-        exact(registered, ('sha256', 'run', 'verify'), 'producer registration')
-        if digest(registered['sha256']) != expected or not callable(registered['run']) or not callable(registered['verify']):
+        exact(registered, ('sha256', 'run'), 'producer registration')
+        if digest(registered['sha256']) != expected or not callable(registered['run']):
             raise ValueError('actual registered execution differs')
-        last_verify = verify_adjacent(registered['verify'], last_verify, shared_verify)
         nodes[ident] = stage
     for stage in stages:
         for dep in stage['dependencies'].values():
@@ -187,6 +178,6 @@ def parse(recipe, registry):
     return nodes, order
 
 
-def parse_sha(recipe, registry, *, shared_verify=None):
-    nodes, order, raw = _parse_bytes(recipe, registry, shared_verify)
+def parse_sha(recipe, registry):
+    nodes, order, raw = _parse_bytes(recipe, registry)
     return nodes, order, hashlib.sha256(raw).hexdigest()

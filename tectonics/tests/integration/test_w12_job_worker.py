@@ -23,7 +23,6 @@ class FakeNative:
         self.events = []
         self.saved = {}
         self.fail_output = None
-        self.fail_verify = None
         self.fail_graph = False
         self.graph_restored = False
         self.before_graph_return = lambda: None
@@ -93,14 +92,6 @@ class FakeNative:
                         self.stats['computed_outputs'] += 1
                 cancel.check()
                 return dict(self.store.outputs[target])
-
-            def verify_product(self, product):
-                index = product['output_index']
-                if index == fixture.fail_verify:
-                    raise ValueError('native commit verification failed')
-                if product != self.store.outputs[index]:
-                    raise ValueError('missing native commit')
-                fixture.events.append(('verified', index))
 
             def statistics(self):
                 return dict(self.stats)
@@ -229,7 +220,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(result['report'], 'run-00004.json')
         self.assert_closed()
 
-    def test_graph_cache_restore_still_reports_verified_final_commit(self):
+    def test_graph_cache_restore_still_reports_final_commit(self):
         self.execute()
         self.native.graph_restored = True
         result = self.execute(resume=True)

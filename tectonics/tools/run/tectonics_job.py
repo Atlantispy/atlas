@@ -335,8 +335,8 @@ def _public(directory, state, *, busy, allow_waiting=True, request=None):
         capabilities=dict(cancel=(busy or waiting) and state['state'] in ACTIVE | {'cancelling'},
             resume=not busy and state['state'] in {'cancelled', 'interrupted', 'failed'},
             inspect=not busy and state.get('report') is not None),
-        resume_validation='Original inputs and native dependencies must verify; a job made by another version of Atlas is continued.',
-        cancellation='Cooperative native checkpoints; preparation or final verification may finish first.',
+        resume_validation='Original inputs are checked; saved outputs are reused. A job made by another version of Atlas is continued.',
+        cancellation='Cooperative native checkpoints; preparation or the final graph may finish first.',
         max_seconds=MAX_SECONDS,
         source_status='WORKING NON-CANON'))
 

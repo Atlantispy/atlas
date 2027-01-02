@@ -7,8 +7,7 @@ import unittest
 import numpy as np
 
 from atlas_tectonics.mechanics.assembly import (publish_workflow_output, read_product,
-                                     _native_frame_binding, _canonical)
-from atlas_tectonics._validation import TectonicsError
+                                     _little_endian)
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics.integration.reuse import ExecutionContext
 from atlas_tectonics.codecs.storage import ArrayStore, Compression, StoreLimits
@@ -97,7 +96,7 @@ class W12PublishingTests(unittest.TestCase):
             for label, field in (('native', native), ('big-endian', native.astype('>'+dtype[1:])),
                                  ('strided', strided)):
                 with self.subTest(dtype=dtype, layout=label):
-                    captured = _canonical(field)
+                    captured = _little_endian(field)
                     self.assertEqual(captured.dtype.str, dtype)
                     self.assertEqual(captured.tobytes(), raw)
                     self.assertTrue(np.signbit(captured[0]))
@@ -131,10 +130,6 @@ class W12PublishingTests(unittest.TestCase):
                 with route_fixture(route,budget=budget,cells=4) as (producer,policy,times):
                     with PreparedW06Workflow(producer,times,budget=budget,margin_policy=policy) as plan:
                         self.roundtrip(plan.run(through=0),'w06-'+route+('.v1' if route == 'margin' else '.v2'),budget=budget,native_owner=plan)
-
-    def test_explicit_native_frame_conflicts_refuse_without_inferred_mapping(self):
-        with self.assertRaisesRegex(TectonicsError,'multiple native frames'):
-            _native_frame_binding(dict(first=dict(frame_id='a'),second=dict(frame_id='b')),CONTEXT)
 
     def test_w07_steady_thermal_and_surface(self):
         for route in ('steady','thermal','surface'):

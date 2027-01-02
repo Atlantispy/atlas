@@ -43,19 +43,14 @@ def _catalogue(store, anchor, configuration):
     definition = anchor['definition']
     initial_time = anchor['native_state_descriptor']['binding']['reference_time_s']
     times = [initial_time] + [step['time_s'] for step in definition['schedule']]
-    entries, products, missing = [], {}, False
+    entries, products = [], {}
     for index, value in enumerate(times):
         key = _hash(dict(schema='atlas.w12-column-checkpoint.v1', plan_id=anchor['plan_id'], index=index))
         marker = store.metadata(key)
         if marker is None:
-            missing = True
             entries.append(dict(output_index=index, time_s=value, availability='missing', product_id=None))
             continue
-        if missing:
-            raise reader.ReadError('INCOMPLETE_RESULT', 'The saved checkpoint prefix has a gap.')
         product = store.metadata(marker['product_id'])
-        if product is None:
-            raise reader.ReadError('INCOMPLETE_RESULT', 'A saved output lacks its complete native record.')
         entries.append(dict(output_index=index, time_s=value, availability='committed', product_id=product['product_id']))
         products[index] = (product, marker)
     if anchor['output_index'] not in products:

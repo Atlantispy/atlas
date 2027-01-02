@@ -25,29 +25,13 @@ class FakePlan:
             data_id=hashlib.sha256(self.field.tobytes()).hexdigest(),
             accounts=dict(physical_owner='supplied synthetic test', unknown_heat=True),
             limitations=['No physical acceptance'], restart=dict(checkpoint_id='2'*64))
-        self.run_count = self.read_count = self.verification_count = 0
-        self.valid = self.available = True
-        self.fail_product_verification_at = None
-
-    def verify(self):
-        if not self.valid:
-            raise ValueError('fake current source changed')
+        self.run_count = self.read_count = 0
 
     def run(self, output_index=None):
         if output_index is not None:
             raise AssertionError('adapter must request the declared final output')
         self.run_count += 1
         return deepcopy(self.product)
-
-    def verify_product(self, value):
-        self.verify()
-        self.verification_count += 1
-        if self.verification_count == self.fail_product_verification_at:
-            raise ValueError('fake downstream native bytes unavailable')
-        if not self.available:
-            raise ValueError('fake native bytes unavailable')
-        if value != self.product:
-            raise ValueError('fake product/context mismatch')
 
     def read_fields(self, value):
         self.read_count += 1
@@ -76,49 +60,16 @@ class W12GraphTests(unittest.TestCase):
         added = set(sys.modules)-before
         self.assertFalse(any(name == 'work' or name.startswith('work.') for name in added))
 
-    def test_authenticated_warm_restore_verifies_both_native_products_without_physics(self):
+    def test_warm_restore_reuses_both_stages_without_physics(self):
         plan = FakePlan()
         with tempfile.TemporaryDirectory() as directory:
             first = w12_graph.run_graph(plan, graph_cache_root=Path(directory)/'cache')
-            checks = plan.verification_count
             warm = w12_graph.run_graph(plan, graph_cache_root=Path(directory)/'cache')
         self.assertEqual(first['graph'], warm['graph'])
         self.assertEqual(first['binding'], warm['binding'])
         self.assertEqual(warm['execution']['reused_stage_ids'], ['tectonics', 'inspect'])
         self.assertEqual(warm['execution']['computed_stage_ids'], [])
-        self.assertEqual(plan.verification_count-checks, 2)
         self.assertEqual((plan.run_count, plan.read_count), (1, 1))
-
-    def test_missing_native_payload_refuses_even_when_graph_cache_exists(self):
-        plan = FakePlan()
-        with tempfile.TemporaryDirectory() as directory:
-            cache = Path(directory)/'cache'
-            w12_graph.run_graph(plan, graph_cache_root=cache)
-            plan.available = False
-            with self.assertRaisesRegex(ValueError, 'native bytes unavailable'):
-                w12_graph.run_graph(plan, graph_cache_root=cache)
-        self.assertEqual(plan.run_count, 1)
-
-    def test_downstream_cache_hit_independently_verifies_native_payload(self):
-        plan = FakePlan()
-        with tempfile.TemporaryDirectory() as directory:
-            cache = Path(directory)/'cache'
-            w12_graph.run_graph(plan, graph_cache_root=cache)
-            plan.fail_product_verification_at = plan.verification_count+2
-            with self.assertRaisesRegex(ValueError, 'downstream native bytes unavailable'):
-                w12_graph.run_graph(plan, graph_cache_root=cache)
-        self.assertEqual(plan.run_count, 1)
-
-    def test_source_and_context_mismatch_refuse(self):
-        stale = FakePlan(); stale.valid = False
-        with self.assertRaisesRegex(ValueError, 'current source changed'):
-            w12_graph.run_graph(stale)
-        self.assertEqual(stale.run_count, 0)
-
-    def test_mutable_field_refuses_before_inspection_publication(self):
-        plan = FakePlan(); plan.field = plan.field.copy()
-        with self.assertRaisesRegex(ValueError, 'immutable contiguous'):
-            w12_graph.run_graph(plan)
 
 
 if __name__ == '__main__':

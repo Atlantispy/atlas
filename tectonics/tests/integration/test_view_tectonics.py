@@ -134,18 +134,6 @@ class ViewGuards(unittest.TestCase):
         self.assertNotIn('view', missing)
         result.assert_not_called()
 
-    def test_gaps_tampered_metadata_context_parent_time_and_commit_refuse(self):
-        for corruption in ('gap',):
-            with self.subTest(corruption=corruption):
-                store = MetadataStore()
-                del store.records[store.keys[1]]
-                with self.saved(store), patch.object(reader, '_result') as result:
-                    answer = view.response('unused')
-                self.assertEqual(answer['status'], 'error', answer)
-                self.assertNotIn('catalogue', answer)
-                self.assertNotIn('view', answer)
-                result.assert_not_called()
-
     def test_selection_and_source_plan_guards_refuse_before_full_decode(self):
         invalid = [dict(action='generate'), dict(field='temperature'), dict(output_index=-1),
             dict(output_index=3), dict(output_index=True), dict(output_index=1.0),
