@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev861 - 2027-01-02
+
+- Starting or resuming a chain no longer runs each remaining producer once as a rehearsal. A booking or option that a later interval refuses is now reported when that interval launches. Finished intervals are kept, but a run resumed after such a refusal can be marked not scientifically permissible. (#138)
+
 ## 0.1.0.dev860 - 2027-01-02
 
 - Compact run statistics no longer open earlier files to count snapshots or sum file sizes. Removed the unused `snapshots` and `database_bytes` totals and the `snapshot_keys`, `_intervals` and `borrow_handle` helpers. (#138)

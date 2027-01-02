@@ -112,7 +112,7 @@ def _make_standin_package(pkg_root: Path, *, version: str = '0.1.0', runtime_tag
     at = pkg_root / 'atlas_tectonics'
     (at / 'integration').mkdir(parents=True, exist_ok=True)
     (at / '_private' / 'codecs').mkdir(parents=True, exist_ok=True)
-    (at / '_private' / 'integration').mkdir(parents=True, exist_ok=True)
+    (at / '_private' / 'integration' / 'geometry').mkdir(parents=True, exist_ok=True)
 
     # Copy pure-stdlib real codecs & admission from the repo (zero duplicated catalog parsing).
     for rel in (
@@ -133,6 +133,7 @@ def _make_standin_package(pkg_root: Path, *, version: str = '0.1.0', runtime_tag
     _write_lf(at / '_private' / '__init__.py', '')
     _write_lf(at / '_private' / 'codecs' / '__init__.py', '')
     _write_lf(at / '_private' / 'integration' / '__init__.py', '')
+    _write_lf(at / '_private' / 'integration' / 'geometry' / '__init__.py', '')
 
     _write_lf(at / 'integration' / 'reuse.py', f"""import hashlib, json
 
@@ -173,9 +174,8 @@ class ExecutionContext:
 
     pool_path = _write_lf(at / '_private' / 'pool.py', 'POOL = True\n')
     _write_lf(at / '_private' / 'integration' / 'fresh_interval_driver.py',
-              f"LOGIC_TAG = {logic_tag!r}\nclass P:\n    def configure(self, workers=None):\n        pass\n"
-              f"PARALLEL = P()\nPARALLEL.configure(workers=heat_workers)\n")
-    _write_lf(at / '_private' / 'grid_pin.py', f"GRID_SHA = '{grid_sha}'\nGRAPH_ID = '{'b' * 64}'\n")
+              f"LOGIC_TAG = {logic_tag!r}\n")
+    _write_lf(at / '_private' / 'integration' / 'geometry' / 'endpoint_factory.py', f"GRID_SHA = {grid_sha!r}\n")
     _write_lf(at / '_private' / 'codecs' / 'content_cache.py', """from dataclasses import dataclass
 
 @dataclass
@@ -305,9 +305,6 @@ def main():
     p.add_argument('--prior-legacy-family', action='append', default=[])
     p.add_argument('--diagnostic-captures', action='store_true')
     args, _ = p.parse_known_args()
-    if not args.launch:
-        print(json.dumps({{'status': 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION'}}), flush=True)
-        return 0
     profile = json.loads(Path(args.profile).read_bytes())
     if args.save_root:      # #126, as atlas_runtime: the profile where the save now is, the workspace this checkout
         from atlas_shared.execution import save_points as places
@@ -718,7 +715,6 @@ if __name__ == '__main__':
         'pool': pool_path,
         'producer': at / 'entry_producer.py',
         'reader': at / 'entry_reader.py',
-        'grid_pin': at / '_private' / 'grid_pin.py',
     }
 
 
@@ -785,8 +781,7 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
     issue = {
         'status': 'REVIEWED',
         'readers': ['reviewer'],
-        'grid': {'sha256': grid_ref['sha256'], 'graph_id': 'b' * 64, 'partition_id': 'c' * 64,
-                 'pinned_as': 'grid_pin.py:1 GRID_SHA'},
+        'grid': {'sha256': grid_ref['sha256'], 'graph_id': 'b' * 64, 'partition_id': 'c' * 64},
         'content': {
             'reduction': {'sha256': red_sha},
             'graph': {'id': 'b' * 64, 'digest': 'e' * 64, 'receipt_sha256': 'f' * 64,
@@ -795,7 +790,7 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
                           'reference_id': 'c' * 64, 'reference_digest': '1' * 64, 'reference_receipt_sha256': '2' * 64},
         },
         'pins': [{
-            'file': 'atlas_tectonics/_private/grid_pin.py', 'line': 2, 'name': 'GRAPH_ID',
+            'name': 'GRAPH_ID',
             'value': 'b' * 64, 'live_route': True,
             'issue': {'identity': '3' * 64, 'inputs': {'grid_sha256': grid_ref['sha256']}},
         }],
@@ -3559,12 +3554,6 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual([s['step'] for s in j_fail['steps'] if iv1_chain.passed_in(s)][-2:],
                          ['13-interval3-producer', '14-interval3-reader'])
 
-        # Preflight checked all 4 stages with placeholder only; actual step 13 used adopted-interval-0002.json
-        self.assertEqual(sorted(j_fail['preflight']['producers'], key=iv1_chain.stage_index),
-                         ['root', 'interval', 'interval2', 'interval3'])
-        self.assertTrue(j_fail['preflight']['producers']['interval2']['placeholder_seed'])
-        self.assertTrue(j_fail['preflight']['producers']['interval3']['placeholder_seed'])
-
         adopted2_path = env['home'] / 'store' / 'adopted-interval-0002.json'
         adopted2_sha = _sha_file(adopted2_path)
         step12 = next(s for s in j_fail['steps'] if s['step'] == '12-interval2-adopt')
@@ -3573,7 +3562,6 @@ class ChainRestartTests(unittest.TestCase):
         self.assertIn('--interval', step13['argv'])
         self.assertEqual(step13['argv'][step13['argv'].index('--interval') + 1], '3')
         self.assertEqual(step13['argv'][step13['argv'].index('--parent-adopted-sha256') + 1], adopted2_sha)
-        self.assertNotEqual(adopted2_sha, iv1_chain.PLACEHOLDER)
         runner3 = json.loads((env['home'] / 'store' / 'runner-record-interval-0003.json').read_bytes())
         self.assertEqual(runner3['parent_adopted_sha256'], adopted2_sha)
 
@@ -4058,7 +4046,6 @@ class ChainRestartTests(unittest.TestCase):
             'adopted_intervals': 3,
             'first_executed_step': '13-interval3-producer',
         })
-        self.assertEqual(list(j23['preflight']['producers']), ['interval3'])
         step13 = next(s for s in j23['steps'] if s['step'] == '13-interval3-producer')
         self.assertEqual(step13['argv'][step13['argv'].index('--parent-adopted-sha256') + 1], adopted2_sha)
         self.assertEqual(iv1_chain.complete_adopted_intervals(j23['steps']), 4)
@@ -4088,7 +4075,6 @@ class ChainRestartTests(unittest.TestCase):
         j12 = json.loads(Path(out12['journal']).read_bytes())
         self.assertNotIn('not_scientifically_permissible', j12)
         self.assertEqual(j12['resume']['reused'], list(iv1_chain.chain_steps(1)))
-        self.assertEqual(list(j12['preflight']['producers']), ['interval2'])
         self.assertEqual(j12['continued_from']['source_intervals'], 1)
         self.assertEqual(j12['continued_from']['target_intervals'], 2)
         self.assertEqual(j12['continued_from']['adopted_intervals'], 2)

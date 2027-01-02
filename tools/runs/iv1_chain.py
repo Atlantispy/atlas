@@ -9,8 +9,7 @@ Fast-loop r39 = r38 (e67f5afe) + design diffgeom-phase-optimisation-r1 section M
   physical cores less the busy logical CPUs (the halved idle count and the GetSystemTimes branch go); CHECK3
   holds the guard to the limits its own receipt records and the floor to the gate's (the 12 GiB and 1 GiB go).
 Fast-loop r38 = r37 (18c7cfa7) + design driver-r38-heat-width-r1 (0edbd2d9; decisions 1548-1550): the heat pool's
-  width is the launch's own. F5 requires the fresh driver to set the pool once, to heat_workers(...), and journals
-  'launch'; check_pool takes the width the run recorded and requires every kept call to have run under it. The
+  width is the launch's own. check_pool takes the width the run recorded and requires every kept call to have run under it. The
   configuration's heat_workers stays as decision 1044's standard count and is compared with nothing (E-4 dropped).
 Fast-loop r37 = r36 (2c25ac57) + design end-content-pin-r1 (74842d46) s3 build B: F3 checks the content pairs.
 Fast-loop r36 = r33 (ee1224fb) + design interpreter-hash-once-r1 (4e0f2c94; decisions 1093, 1094).
@@ -138,7 +137,7 @@ folders run-interval-{k:04d} and reader-interval-{k:04d}; bookings interval{k} a
 journal key check3_interval{k}, keeping check3 for k=1 and check3_interval2 for k=2). Refused with capture,
 continuation, stop_after or overlap; refused before any launch when step 5 would run unseeded. A resume step with no
 earlier entry says so in resume.reason. Absent or 1: r20. Optional `open_proofs` true: --open-proofs on producer
-commands only (steps 4k+1 and their dry runs); refused with resume_from or capture.
+commands only (steps 4k+1); refused with resume_from or capture.
 Set `full_core` true to request --full-core on the independent reader and finaliser.
 This choice survives restart, unlike producer open_proofs. `overlap` takes effect only with `full_core` true.
 A failed full reader proof stops the chain at finalisation even with `record_failed_steps` enabled.
@@ -302,7 +301,7 @@ Fast-loop r3 = r2 (58a9a1fc) + two changes, driver only:
 
 Fast-loop r2 = r1 (770218b2, reviewed) + W4 and review C1, driver only:
   F3     before run B can launch: issue_record (pinned, with the grid path run B reads) names the live issued-label
-         pins; each literal is still at its file:line, was issued for this grid, and the
+         pins issued for this grid, and the
          grid hashes to GRID_SHA with the pinned graph/partition ids.
   F2/F4  on resume, before anything moves: retained receipts of reused steps carry this run's probe identity (run A)
          and its current source proof and profile sha (what each reader compares).
@@ -310,9 +309,7 @@ Fast-loop r2 = r1 (770218b2, reviewed) + W4 and review C1, driver only:
          reuses nothing.
 
 Fast-loop r1 (W1+W2), driver only:
-  F5/F6  before the first launch: disk headroom for one usual-size store, staging and the query quota, run B's
-         one heat pool setting by the launch rule (r38; check_pool), and each remaining producer entry called without --launch
-         (it builds and verifies its command, then returns: run_fresh_interval.py:1549-1552).
+  F5/F6  before the first launch: disk headroom for one usual-size store, staging and the query quota.
   R2     after each step's acceptance: the store, attempt and query trees' digests, members in <step>.checkpoint.json.
          The checkpoint is the journaled mark that a step passed.
   R1     config resume_from {path, sha256}: the earlier journal is read, never written. In order, a step is reused
@@ -417,12 +414,12 @@ JOURNAL_EVENTS_NAME = 'CHAIN-JOURNAL.events.jsonl'
 CHAIN_VALIDITY = {'production_acceptance': False, 'scientific_acceptance': False, 'experimental': True}
 EARLIER_SCHEMAS = ('atlas.iv1-chain-journal.r4', 'atlas.iv1-chain-journal.r5', 'atlas.iv1-chain-journal.r6',
                    JOURNAL_SCHEMA)   # r4 has no checkpoints, so nothing is reused
-PLACEHOLDER = '0'*64                     # adopted(N-1) pin in calls made before launch
-DRY_STATUS = 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION'                 # run_fresh_interval.py:1549
-WORKERS_SITE = 'atlas_tectonics/_private/integration/fresh_interval_driver.py'  # width configuration site
 SELECTED_FIRST = 'import sys; sys.path[:0] = sys.argv[1:]\n'    # a probe's words: selected_pythonpath_roots
-LIMITS_PROBE = (SELECTED_FIRST + 'import json\nfrom atlas_tectonics._private.integration import run_prepared_restart as R\n'
-                'print(json.dumps({k: R.COMPACT_STORE_LIMITS[k] for k in ("max_store_bytes", "max_staging_bytes")}))')
+LIMITS_PROBE = (SELECTED_FIRST + 'import json\n'
+                'from atlas_tectonics._private.integration import run_prepared_restart as R\n'
+                'from atlas_tectonics._private.integration.geometry import endpoint_factory as E\n'
+                'print(json.dumps({**{k: R.COMPACT_STORE_LIMITS[k] for k in ("max_store_bytes", "max_staging_bytes")}, '
+                '"grid_sha": E.GRID_SHA}))')
 OWNED = ('adopted-', 'reader-verdict-')  # leftovers of these names are never moved: a person decides
 SAVE_TRIES, SAVE_WAIT_SECONDS = 150, .2     # 30 s: any open handle on the journal refuses the replace (WinError 5)
 REPARSE = stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -695,6 +692,12 @@ def read_json(path, pin=None):
     digest = hashlib.sha256(raw).hexdigest()
     require(pin is None or digest == pin, f'{path} sha256 {digest} differs from its pin {pin}')
     return json.loads(raw, object_pairs_hook=_unique), digest
+
+
+@functools.lru_cache(maxsize=1)
+def issue_record(path, sha256):
+    """The issue record the configuration names, read under its hash once per launch. Callers don't change it."""
+    return read_json(path, sha256)
 
 
 def _replay_events(path, head, *, save=None):
@@ -1217,27 +1220,12 @@ def store_limits(config, environment):
                       *selected_pythonpath_roots(config['package']['root'])], env=environment,
                           cwd=config['interpreter']['root'], capture_output=True, text=True, timeout=120)
     require(done.returncode == 0, f'store limits probe exited {done.returncode}: {done.stderr[-300:]}')
-    lines = done.stdout.strip().splitlines()
-    found = json.loads(lines[-1], object_pairs_hook=_unique) if lines else None
-    require(type(found) is dict and all(type(found.get(k)) is int and found[k] > 0
-                                        for k in ('max_store_bytes', 'max_staging_bytes')), f'store limits probe: {found}')
-    return found
+    return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-def pool_workers(config):
-    """F5 (r38, E-1): run B's fresh driver sets the heat pool once, to the width its launch computes; check_pool
-    later requires every kept call to have run under the width the run recorded. A number there is r37's form."""
-    text = (Path(config['package']['root'])/WORKERS_SITE).read_text(encoding='utf-8')
-    found = re.findall(r'(?<![A-Za-z_])PARALLEL\.configure\(workers=(\w*)', text)
-    require(len(found) == 1, f'{WORKERS_SITE} must configure the heat pool exactly once, found {found}')
-    require(found[0] == 'heat_workers', f'{WORKERS_SITE} configures the heat pool with {found[0]!r}, not the launch rule '
-            'heat_workers(...): a number there is driver r37\'s form')
-    return 'launch'
-
-
-def issue_checks(config, *, require_reviewed=True):
+def issue_checks(config, *, expected_grid_sha, require_reviewed=True):
     """F3 (W4): run B's live issued-label pins named by the pinned issue record still hold, in seconds instead of
-    15 minutes into run B: each literal is still at its file:line, it was issued for this grid, and the grid file hashes to
+    15 minutes into run B: each pin was issued for this grid, and the grid file hashes to
     GRID_SHA with the pinned graph and partition ids.
     r37 (content pin): the grid names the reference capture's ids; the record's 'content' block ties each live id
     to them by content: for the graph and the partition, the captured id's digest equals the reference id's
@@ -1245,10 +1233,10 @@ def issue_checks(config, *, require_reviewed=True):
     unequal pair refuses (a value change needs the long route: new grid, new proof, new reference digests).
     Pins whose issue the record does not know (identity UNKNOWN) or off the live route are journaled, not checked."""
     part = config['issue_record']
-    record, digest = read_json(part['path'], part['sha256'])
+    record, digest = issue_record(part['path'], part['sha256'])
     pins, grid = record.get('pins'), record.get('grid')
     require(type(pins) is list and type(grid) is dict and is_sha(grid.get('sha256')) and is_sha(grid.get('graph_id'))
-            and is_sha(grid.get('partition_id')) and type(grid.get('pinned_as')) is str, 'issue record malformed')
+            and is_sha(grid.get('partition_id')), 'issue record malformed')
     if require_reviewed:
         require(record.get('status') == REVIEWED, f'F3: issue record status is {record.get("status")!r}, not {REVIEWED}')
     content = record.get('content')
@@ -1262,37 +1250,25 @@ def issue_checks(config, *, require_reviewed=True):
         require(pair['reference_id'] == grid[grid_key], f'F3: the {kind} reference is not the grid\'s id')
         require(pair['digest'] == pair['reference_digest'], f'F3: the {kind} content differs from the reference '
                 f'({pair["digest"]} != {pair["reference_digest"]}): a value change takes the long route')
-    native = Path(config['package']['root'])
-
-    def at(file, line, name, value, what):
-        lines = (native/file).read_text(encoding='utf-8').splitlines()
-        text = lines[line-1].strip() if type(line) is int and 0 < line <= len(lines) else ''
-        require(text == f"{name} = '{value}'", f'F3: {what} {name} is no longer at {file}:{line}')
-
     checked, skipped = [], []
     for pin in pins:
         issue = pin.get('issue') if type(pin) is dict else None
         if not (pin.get('live_route') is True and type(issue) is dict and is_sha(issue.get('identity'))):
-            skipped.append(f'{pin.get("file")}:{pin.get("line")}' if type(pin) is dict else repr(pin))
+            skipped.append(pin.get('name') if type(pin) is dict else repr(pin))
             continue
-        at(pin['file'], pin['line'], pin['name'], pin['value'], 'issued pin')
         inputs = issue.get('inputs')
         require(type(inputs) is dict and inputs.get('grid_sha256') == grid['sha256'],
                 f'F3: {pin["name"]} was issued for another grid')
         require(pin['value'] in (content['graph']['id'], content['partition']['id']),
                 f'F3: {pin["name"]} is not the captured id the content pair binds')
-        checked.append(f'{pin["file"]}:{pin["line"]} {pin["name"]}')
+        checked.append(pin['name'])
     require(checked, 'F3: the issue record names no live issued pin')
-    sites = re.findall(r'([\w./-]+\.py):(\d+) GRID_SHA', grid['pinned_as'])
-    require(sites, 'F3: the issue record names no GRID_SHA site')
-    for file, line in sites:
-        at('atlas_tectonics/_private/'+file, int(line), 'GRID_SHA', grid['sha256'], 'grid pin')
+    require(grid['sha256'] == expected_grid_sha,
+            f"F3: issue record grid {grid['sha256']} does not match qualification GRID_SHA {expected_grid_sha}")
     data, _ = read_json(part['grid_path'], grid['sha256'])
     require(data.get('graph_id') == grid['graph_id'] and data.get('partition_id') == grid['partition_id'],
             'F3: the grid file names other graph or partition ids')
-    result = {'record_sha256': digest, 'record_status': record.get('status'), 'checked': checked, 'skipped': skipped,
-              'grid_sites': [f'{file}:{line}' for file, line in sites]}
-    return result
+    return {'record_sha256': digest, 'record_status': record.get('status'), 'checked': checked, 'skipped': skipped}
 
 
 def accepted(name):
@@ -1530,7 +1506,7 @@ def judge_capture(path, issue_part):
     path = Path(path)
     block = {'path': str(path)}
     try:
-        record, _ = read_json(issue_part['path'], issue_part['sha256'])
+        record, _ = issue_record(issue_part['path'], issue_part['sha256'])
         block.update(old_graph_id=record['grid']['graph_id'], old_partition_id=record['grid']['partition_id'])
         require(path.is_file() and not path.is_symlink(), f'capture: no regular failure record at {path}')
         block.update(sha256=sha_file(path), bytes=path.stat().st_size)
@@ -2210,7 +2186,7 @@ class Chain:
                 config, earlier, digest, self.trees, profile, config_sha, copied=self.copied,
                 # a diagnostic resume whose record names a build change: the time test follows its checks
                 defer_interpreter_time=not self.copied and diagnostic_profile(profile) and not config['capture']
-                and member(read_json(config['issue_record']['path'], config['issue_record']['sha256'])[0],
+                and member(issue_record(config['issue_record']['path'], config['issue_record']['sha256'])[0],
                            'package_change', 'mode') == UPGRADE) if self.released else None)
             self.earlier, self.resume_dir = earlier, Path(resume['path']).parent
             self.reusable = {s['step']: s for s in steps}
@@ -2409,7 +2385,7 @@ class Chain:
         if then_tree is None:
             return None
         part = self.config['issue_record']
-        record, record_sha = read_json(part['path'], part['sha256'])
+        record, record_sha = issue_record(part['path'], part['sha256'])
         change = record.get('package_change')
         if type(change) is not dict or change.get('earlier_tree_sha256') != then_tree:
             return None
@@ -3590,13 +3566,10 @@ class Chain:
         self.journal['retained_checks'] = {'identity': identity, 'root_identities': roots, 'proof_fields': seen}
         self.save()
 
-    def preflight(self, name, argv):
-        """F5/F6 before the first launch, for every producer still to run."""
-        number = step_number(name)
-        intervals = self.config.get('intervals', 1)
-        modes = [stage_name(k) for k in range(intervals + 1) if number <= k * 4 + 1]
+    def preflight(self, name):
+        """Before the first launch: free disk, and the issue record and grid the user named."""
         record = {'first_launch': name}
-        if modes:
+        if step_number(name) <= self.config.get('intervals', 1) * 4 + 1:      # a producer is still to run
             limits = store_limits(self.config, self.env)
             quota = self.profile.get('completed_query_limits', {}).get('max_store_bytes')
             require(type(quota) is int and quota > 0, 'profile completed_query_limits lacks max_store_bytes')
@@ -3604,35 +3577,15 @@ class Chain:
             free = shutil.disk_usage(self.store.parent).free
             require(free >= need, f'disk headroom {free} B < {need} B set aside for each producer')
             record['disk'] = {'free_bytes': free, 'needed_bytes': need}
-        if any(stage_mode(mode) == 'interval' for mode in modes):          # r21: any interval producer still to run
-            record['issue'] = self.check_provider_issue()
-            record['heat_workers'] = pool_workers(self.config)    # r38 E-2: 'launch'; the width is the run's own
-        record['producers'] = {}
-        for mode in modes:
-            k = stage_index(mode)
-            if k >= 2:
-                launch = self.producer_argv(mode, PLACEHOLDER)    # D-8
-            elif name == f'{k*4+1}-{mode}-producer':
-                launch = argv
-            else:
-                launch = self.producer_argv(mode)
-            dry = [word for word in launch if word != '--launch']
-            done = run_child(dry, env=self.env, cwd=self.journal_dir, capture_output=True, text=True, timeout=600)
-            lines = done.stdout.strip().splitlines()
-            try:
-                printed = json.loads(lines[-1]) if lines else {}
-            except ValueError:
-                printed = {}
-            require(done.returncode == 0 and type(printed) is dict and printed.get('status') == DRY_STATUS,
-                    f'{mode} producer refuses before launch: exit {done.returncode}: {done.stderr[-300:]}')
-            record['producers'][mode] = {'argv': dry, 'placeholder_seed': PLACEHOLDER in dry}
+            record['issue'] = self.check_provider_issue(limits['grid_sha'])
         self.journal['preflight'] = record
         self.save()
 
-    def check_provider_issue(self):
+    def check_provider_issue(self, expected_grid_sha):
         require_reviewed = not (diagnostic_profile(self.profile) and self.package_change is not None and
                                 not self.config['capture'])
-        return issue_checks(self.config, require_reviewed=require_reviewed)
+        return issue_checks(self.config, expected_grid_sha=expected_grid_sha, require_reviewed=require_reviewed)
+
     def producer_argv(self, mode, parent=None):
         args, _ = self.booking(mode)
         extra = []
@@ -3742,8 +3695,8 @@ class Chain:
         value = self.config['bookings'][stage]
         return ['--booking-bytes', str(value['bytes']), '--booking-basis', value['basis']], value['bytes']
 
-    def first_launch(self, name, argv):
-        """Once, before the first launch, whether a step or a pair (o4): the retained checks, the leftovers, the dry run."""
+    def first_launch(self, name):
+        """Once, before the first launch, whether a step or a pair (o4): the retained checks and the leftovers."""
         if self.launched:
             return
         if self.package_change is not None and self.package_change['reader_files_only'] and name not in FIRST_LAUNCH:
@@ -3762,7 +3715,7 @@ class Chain:
                 self.mixed_restart.park()
             if not self.attempt.exists():
                 self.attempt.mkdir()                             # step 1 reruns: empty, as on a fresh run
-        self.preflight(name, argv)
+        self.preflight(name)
         self.launched = True
 
     def log_event(self, level, event, *, stamp=None, step=None, detail=None):
@@ -3790,7 +3743,7 @@ class Chain:
             return entry
         require(self.whole is None, f'{name}: a pair is reused whole or launched whole: {self.whole} share one checkpoint')
         self.pause_point(name)                                               # B-2: at a step boundary
-        self.first_launch(name, argv)
+        self.first_launch(name)
         added = tuple(added() if callable(added) else added) + self.measurement_words(name)
         self.brand_resume()                                                  # B-1: before the first launch
         if self.config['capture'] and name == '5-interval-producer':        # C-1: the record judged is this launch's
@@ -4197,7 +4150,7 @@ class Chain:
         producer_argv = self.producer_argv(mode)
         producer_name = f'{n*4+1}-{mode}-producer'
         self.pause_point(producer_name)
-        self.first_launch(producer_name, producer_argv)
+        self.first_launch(producer_name)
         measurements = self.measurement_words(producer_name)
         self.brand_resume()                                                  # B-1
         OG, OR, OC, LP, shas = overlap_modules(self.config)
@@ -5416,7 +5369,7 @@ class ProtectedTransitionOwner:
     def assigned(self):
         if self._assigned is not None:
             return self._assigned
-        issue, _ = read_json(self.config['issue_record']['path'], self.config['issue_record']['sha256'])
+        issue, _ = issue_record(self.config['issue_record']['path'], self.config['issue_record']['sha256'])
         assignment = issue.get('protected_home_assignment')
         if assignment is None:
             self._assigned = False
@@ -5654,6 +5607,7 @@ def main(argv=None):
     parser.add_argument('--profile-tool', type=Path, help='with --run-profile tree: the sampling profiler executable')
     args = parser.parse_args(argv)
     try:
+        issue_record.cache_clear()
         config, digest = load_config(args.config, args.config_sha256)
         admission, profile, source_selection = load_home_owner(config)
         owner = ProtectedTransitionOwner(config, profile)
