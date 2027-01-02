@@ -3739,7 +3739,7 @@ temperature table. From the surface to 7 km depth the temperature rises by
 1 K to 1473 K in the west and 1573 K elsewhere. Below that it stays constant
 to 660 km. The radial volume integral sets one mean per band. The box and
 its basal reserve draw from the deeper band. Each ridge side starts with
-two separate stocks at 1523 K. Their physical heat and admission rounding
+two separate stocks at 1523 K. With several ridges, each has its own. Their physical heat and admission rounding
 are accounted for separately. Initial volume measurements resolve both bands.
 The thermal mesh cannot combine all pieces of one thin component into a
 single star-shaped cell. Three inner faces and one outer face require

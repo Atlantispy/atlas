@@ -3,6 +3,15 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev853 - 2027-01-01
+
+### Fixes
+
+- Give each ridge its own finite stocks by side and layer, even when supply names coincide. A single ridge keeps its stock IDs, physical values and save format. Profiles still support only two or three plates. (#138)
+- Saved starts skip the initial finite rows, trench exports, basal appends and material quadrature copies. They keep the collar state for first-interval pressure and actuated successor workloads. Plan-only preparation defaults to `initial_finite_rows=False`.
+- Build `finite_birth_stocks` from the registry append order and one funding descriptor. Carry trench boundaries into exports. Share `declared_areal_heat` with lazy weights and replace `ComponentRegistry.field_names` with `field_names`, skipping names when there are no supplies or sinks. Release birth scratch before exports and field names before basal rows and quadrature copies.
+- The spatial owner reuses the exterior remainder and component registry from the funding descriptor. It reads tracer names without loading arrays or rebuilding the registry. The remaining `ComponentRegistry.from_record` round trip uses issued component IDs directly.
+
 ## 0.1.0.dev852 - 2027-01-01
 
 ### Fixes

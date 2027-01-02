@@ -359,7 +359,7 @@ class FixtureRoutes(unittest.TestCase):
             p0, grad, origin, source = reservoir_pressure_inputs(case, case['funding'], case['collar'], case['budget'])
             self.assertEqual((p0, grad, origin), (Q(15_539_040_000), (Q(-32373), Q(0), Q(0)), (Q(5_891_000), Q(0), Q(0))))
             self.assertEqual(source, 'E1-D2 Option B hydrostatic affine basal reservoir pressure')
-            self.assertEqual(case['birth_columns'][case['supplies'][0].source].surface_temperature_k, 1523.0)
+            self.assertEqual(case['finite_rows'][0]['lineage']['birth_column']['surface_temperature_k'], 1523.0)
             self.assertEqual(case['material'].reference_temperature_k, 1523.0)
             self.assertEqual(case['supplies'][0].enthalpy_per_area_j_m2, 0.0)  # declared_areal_heat at T_ref=1523 K
             r0 = case['finite_rows'][0]['exact']
@@ -415,7 +415,7 @@ class FixtureRoutes(unittest.TestCase):
             self.assertEqual(len(births), 4)
             self.assertEqual([s.side for s in case['supplies']], ['left', 'right'])
             for side, supply in enumerate(case['supplies']):
-                column = case['birth_columns'][supply.source]
+                column = RF.M.BirthColumn.from_record(births[2*side]['lineage']['birth_column'])
                 source_id = RF.birth_source_id(supply, column)
                 self.assertEqual(column.radial_depths_m, (0., h, bottom))
                 for j, thickness in enumerate((upper, lower)):

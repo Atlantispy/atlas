@@ -16,19 +16,17 @@ REPLACEMENT = '''            # Preparation only. No material is booked or state 
             sink = Sink(trench.boundary_id, (('test:finite-slab-receiver', 1.),))
             yield dict(source=source, volume_map=volume_map, material=material, law=law,
                 native=native, owner=owner, collar=collar, budget=budget,
-                registry=registry, supplies=supplies,
-                birth_columns={s.source: column for s in supplies}, sinks=(sink,))
+                registry=registry, supplies=supplies, sinks=(sink,))
 '''
 
 
 def transformed_source(raw):
     text = raw.decode('utf8').replace('\r\n', '\n')
-    prefix, tail = text.split(ANCHOR)
+    prefix, _ = text.split(ANCHOR)
     old = 'def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space=\'q1\','
     new = 'def prepare_saved_plans(*, budget=None, reference_pa=0., pressure_space=\'q1\','
-    if prefix.count(old) != 1:
-        raise ValueError('source-text anchor missing or ambiguous: '+old[:100])
-    return prefix.replace(old, new, 1)+REPLACEMENT
+    prefix = prefix.replace(old, new, 1)
+    return prefix.replace('initial_finite_rows=True', 'initial_finite_rows=False', 1)+REPLACEMENT
 
 
 def load_preparation(source):

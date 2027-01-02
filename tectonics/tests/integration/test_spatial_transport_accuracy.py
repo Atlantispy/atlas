@@ -2228,12 +2228,13 @@ class Stage2Saves(unittest.TestCase):
                 descriptor=lambda: dict(
                     source=dict(kind='synthetic'), time_s=0.0,
                     component_keys=[['p', 0]], native_initial_state_id='2' * 64,
+                    exterior_remainder=[dict(
+                        patch_id='p', sublayer=0,
+                        stocks=dict(volume_m3=_enc(Q(1)), mass_kg=_enc(Q(1)),
+                                    enthalpy_j=_enc(Q(0)), source_kappa_mass_kg=_enc(Q(0))),
+                    )],
                 ),
-                exterior_remainder=lambda: [dict(
-                    patch_id='p', sublayer=0,
-                    stocks=dict(volume_m3=_enc(Q(1)), mass_kg=_enc(Q(1)),
-                                enthalpy_j=_enc(Q(0)), source_kappa_mass_kg=_enc(Q(0))),
-                )],
+                _snapshot=SimpleNamespace(array_names=('component_mass_kg', 'tracer:source_kappa')),
                 arrays=lambda: {'tracer:source_kappa': np.zeros(1), 'component_mass_kg': np.zeros((1, 0))},
             )
             collar = SimpleNamespace(

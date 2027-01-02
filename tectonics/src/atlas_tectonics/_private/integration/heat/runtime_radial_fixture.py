@@ -31,7 +31,7 @@ from atlas_tectonics.materials.constitutive import BoussinesqMaterial, Diffusive
 from atlas_tectonics.integration.coupling.basal_inventory import carve_basal_inventory
 
 from atlas_tectonics.integration.coupling.regional_inventory import (HaloReservoir, ComponentRegistry,
-    birth_source_id, finite_birth_stocks, finite_export_stocks)
+    birth_source_id, _birth_source_id, _width, field_names, finite_birth_stocks, finite_export_stocks)
 
 from atlas_tectonics.integration.transfer import Supply, Sink
 
@@ -167,18 +167,27 @@ def capture_ale_replay(path, *, partition, interval, native, projection, directe
 
 @contextmanager
 def radial_differential_fixture(*, budget=None, reference_pa=0., pressure_space='q1',
-                                material_quadrature=False, capture_birth=False):
-    """Prepare a fresh source; dual admission is explicit, never a save migration."""
+                                material_quadrature=False, capture_birth=False,
+                                initial_finite_rows=True):
+    """Prepare a fresh source; dual admission is explicit, never a save migration.
+
+    When initial_finite_rows is False (saved starts), case['state'] is retained
+    for advancing consumers and only finite_rows (birth stocks,
+    finite_export_stocks, basal row appends, and material_quadrature copies)
+    and birth construction scratch are skipped.
+    """
     budget = WorkBudget(256 << 20) if budget is None else budget
     original = list(F.physical_source(budget))
     original[-1] = (-.5, 1., -2.)
     yield from _build_differential_fixture(original, budget=budget, reference_pa=reference_pa,
-        pressure_space=pressure_space, material_quadrature=material_quadrature, capture_birth=capture_birth)
+        pressure_space=pressure_space, material_quadrature=material_quadrature, capture_birth=capture_birth,
+        initial_finite_rows=initial_finite_rows)
 
 
 @contextmanager
 def differential_fixture_for_world(world, *, budget=None, reference_pa=0., pressure_space='q1',
-                                   material_quadrature=False, preset=None, capture_birth=False):
+                                   material_quadrature=False, preset=None, capture_birth=False,
+                                   initial_finite_rows=True):
     """The fixture's preparation on a validated seeded world instead of the fixed radial-differential source."""
     budget = WorkBudget(256 << 20) if budget is None else budget
     physics = _preset_physics(preset, world)
@@ -186,7 +195,8 @@ def differential_fixture_for_world(world, *, budget=None, reference_pa=0., press
     with F.seeded_physical_source(world, budget, **source_kwargs) as (source, layout):
         yield from _seeded_fixture(world, source, layout, budget=budget, reference_pa=reference_pa,
                                    pressure_space=pressure_space, material_quadrature=material_quadrature,
-                                   physics=physics, capture_birth=capture_birth)
+                                   physics=physics, capture_birth=capture_birth,
+                                   initial_finite_rows=initial_finite_rows)
 
 
 def _seeded_fixture(world, source, layout, physics=None, **options):
@@ -229,7 +239,8 @@ def _below(value):
 
 def _build_differential_fixture(original, *, budget, reference_pa, pressure_space, material_quadrature,
                                 cells=(2, 2, 2), radius_m=10., depth_range_m=(0., 3.), plate_ids=('A', 'B'),
-                                reservoir_depth_m=Q(1, 4), seeded=None, physics=None, capture_birth=False):
+                                reservoir_depth_m=Q(1, 4), seeded=None, physics=None, capture_birth=False,
+                                initial_finite_rows=True):
     # plan_preparation.load_preparation cuts this text at the initial funding line; keep that line verbatim.
     nx, ny, nz = cells
     top, bottom = depth_range_m
@@ -281,7 +292,6 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
     patches = {p.patch_id: p for p in sphere.material.support.patches}
     keys = sorted((p.patch_id, j) for p in patches.values()
                   for j in range(len(source[1].cohort(p.cohort_id).sublayers)))
-    ridges = [b for b in sphere.network.boundaries if b.kind == 'ridge']
     # These are explicit NEW birth declarations, not resampled inherited heat.
     # The fixture uses common shell cuts. Each ridge side needs one stock per band.
     depths = moving.cohorts[0].radial_depths_m
@@ -290,15 +300,22 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
     column = M.BirthColumn(birth_profile_id, birth_note,
         born_layers, t_born_f, t_born_f, volume_convention='physical_radial_shell',
         reference_radius_m=radius_m, radial_depths_m=depths)
-    factor = sum(M.volume_per_area(column, budget=budget), Q(0))
+    shells = M.layer_geometry(column, budget=budget)
+    weights = tuple(g.volume_per_area_m for g in shells)
+    factor = sum(weights, Q(0))
+    relative = M.declared_areal_heat(column, t_ref_f, budget=budget, shells=shells, weights=weights)
+    booked_relative = tuple(Q(float(v)) for v in relative)
     # Match the per-layer binary64 booking used by finite_birth_stocks.
-    heat = sum((Q(float(v)) for v in M.declared_areal_heat(column, t_ref_f, budget=budget)), Q(0))
+    booked_sum = sum(booked_relative, Q(0))
     # A two-plate world has only its transform: no ridge supply and no trench sink.
-    supplies = tuple(Supply(ridge.boundary_id, side, supply_prefix+side,
+    supply_specs = [(ridge, side, Supply(ridge.boundary_id, side, supply_prefix+side,
         mat_id, supply_note, (('crust', float(rho_q*factor)),),
-        (('crust', float(factor)),), float(heat), birth_history, True)
-        for ridge in ridges for side in ('left', 'right'))
+        (('crust', float(factor)),), float(booked_sum), birth_history, True))
+        for ridge in sphere.network.boundaries if ridge.kind == 'ridge' for side in ('left', 'right')]
+    supplies = tuple(supply for _, _, supply in supply_specs)
     capacity = len(keys)+len(supplies)*len(born_layers)
+    birth_values = (weights, relative, booked_relative, booked_sum) if initial_finite_rows and supply_specs else None
+    del shells, weights, relative, booked_relative, booked_sum
     pattern = {s: ('traction',)*3 if s == 'z0' else ('velocity',)*3 for s in SIDES}
     with threadpool_limits(1), PreparedRegionalEvolution3D(cells, source[4], material, None,
             diff_scales, mech_scales, pattern, composition_values=(0.,)*capacity,
@@ -317,16 +334,30 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
                 patch_id=patch_id, sublayer=j), plate_id=sphere.network.face_plate(patch.face_id),
                 material_id=layer.material_id, creep_law_id=layer.creep_law_id,
                 composition_value=0., profile=profile))
-        for supply in supplies:
-            source_id = birth_source_id(supply, column)
-            plate = ridges[0].left_plate_id if supply.side == 'left' else ridges[0].right_plate_id
+        column_record = column.record() if supply_specs else None
+        birth_plans = [] if initial_finite_rows else None
+        ordinal_counts = {} if initial_finite_rows else None
+        for ridge, side, supply in supply_specs:
+            supply_record = supply.record()
+            source_id = _birth_source_id(supply_record, column_record)
+            plate = ridge.left_plate_id if side == 'left' else ridge.right_plate_id
+            if initial_finite_rows:
+                comp_start = len(rows)
+                ord_start = ordinal_counts.get(supply.source, 0)
+                ordinal_counts[supply.source] = ord_start+len(born_layers)
+                birth_plans.append((supply, supply_record, ridge, plate, source_id, comp_start, ord_start))
+            del supply_record
             for j, layer in enumerate(born_layers):
                 rows.append(dict(lineage=dict(kind='finite-supply', source_id=source_id,
                     supply_id=supply.source, sublayer=j), plate_id=plate,
                     material_id=layer.material_id, creep_law_id=layer.creep_law_id,
                     composition_value=0., profile=profile))
+        del ordinal_counts, supply_specs
+        if not initial_finite_rows:
+            column_record = None
         registry = ComponentRegistry(rows, budget=budget, max_components=capacity,
                                      initial_source_plate_ids=tuple(sorted(sphere.network.plate_ids)))
+        del rows
         with O.PreparedRegionalOwner(native, sphere, source[1], source[2], plate_ids=plate_ids,
             creep_match=dict(creep_law_id=creep_id, law=law.record()),
             volume_map=volume_map,
@@ -341,24 +372,68 @@ def _build_differential_fixture(original, *, budget, reference_pa, pressure_spac
             funding = carve_basal_inventory(initial_funding, *source[:2], collar, reservoirs,
                                            budget=budget, compartment_kind='reservoir')
             state = collar.initial_state_from_funding(funding, owner)
-            # Ridge swept area grows as R**2: 1 m**2 at the fixture's R=10, so seeded worlds keep the same headroom.
-            finite_rows = [r for supply in supplies for r in finite_birth_stocks(registry, supply, column,
-                native=native, sphere=sphere, finite_area_m2=(Q(radius_m)/10)**2,
-                enthalpy_reference_k=t_ref_f, budget=budget)]
-            sinks = tuple(Sink(trench.boundary_id, ((sink_id, 1.),))
-                          for trench in sphere.network.boundaries if trench.kind == 'trench')
-            for sink in sinks:
-                finite_rows += finite_export_stocks(registry, sink, native=native, sphere=sphere,
-                                                   funding=funding, budget=budget)
-            finite_rows += funding.descriptor()['basal_inventory']['stocks']
-            if material_quadrature:
-                # Fresh B is each actual source's booked volume, including the
-                # empty export. Copy rows: immutable funding keeps its original
-                # physical fields, debits and geometry unchanged.
-                finite_rows = [dict(row, exact=dict(row['exact'],
-                    material_quadrature_m3=row['volume_m3'])) for row in finite_rows]
+            sink_specs = tuple((trench, Sink(trench.boundary_id, ((sink_id, 1.),)))
+                               for trench in sphere.network.boundaries if trench.kind == 'trench')
+            sinks = tuple(sink for _, sink in sink_specs)
+            extra = {}
+            if initial_finite_rows:
+                # Ridge swept area grows as R**2: 1 m**2 at the fixture's R=10, so seeded worlds keep the same headroom.
+                funding_record = funding.descriptor()
+                basal_stocks = funding_record['basal_inventory']['stocks']
+                decoded_registry = funding_record['component_registry'] if birth_plans else None
+                del funding_record
+                # Hoisted outside the birth/export budget.reserve calls (not covered by those leases).
+                names = (field_names(capacity, (k for k in state.fields.array_names if k.startswith('tracer:')))
+                         if birth_plans or sink_specs else None)
+                finite_rows = []
+                if birth_plans:
+                    reg_rows = decoded_registry['rows']
+                    registry_width = _width(decoded_registry)
+                    column_width = _width(column_record)
+                    finite_area = (Q(radius_m)/10)**2
+                    finite_area_width = _width(finite_area)
+                    phase_volume = {'crust': factor}
+                    weights, relative, booked_relative, booked_sum = birth_values
+                    del birth_values
+                    last = len(birth_plans)-1
+                    for idx, (supply, supply_record, boundary, plate, source_id, comp_start, ord_start) in enumerate(birth_plans):
+                        context = dict(sphere_state_id=sphere.state_id, network_id=sphere.network.network_id,
+                            reference_radius_m=sphere.network.sphere.radius_m, boundary_id=boundary.boundary_id,
+                            boundary_kind=boundary.kind, plate_id=plate)
+                        selected = [(ord_start+j, comp_start+j, reg_rows[comp_start+j])
+                                    for j in range(len(born_layers))]
+                        if idx == last:
+                            del reg_rows, decoded_registry
+                        finite_rows += finite_birth_stocks(supply, supply_record, column, column_record,
+                            source_context=context, finite_area_m2=finite_area, enthalpy_reference_k=t_ref_f,
+                            budget=budget, source_id=source_id, selected=selected,
+                            registry_width=registry_width, column_width=column_width,
+                            finite_area_width=finite_area_width, weights=weights, relative=relative,
+                            booked_relative=booked_relative, booked_sum=booked_sum,
+                            phase_volume=phase_volume, names=names, material=profile['material'], row_count=capacity)
+                        del selected, context
+                    del weights, relative, booked_relative, booked_sum, phase_volume
+                    del registry_width, column_width, finite_area, finite_area_width
+                else:
+                    del decoded_registry, birth_values
+                del birth_plans, column_record
+                for boundary, sink in sink_specs:
+                    finite_rows += finite_export_stocks(sink, boundary, sphere=sphere, names=names, budget=budget)
+                del names
+                finite_rows += basal_stocks
+                del basal_stocks
+                if material_quadrature:
+                    # Fresh B is each actual source's booked volume, including the
+                    # empty export. Copy rows: immutable funding keeps its original
+                    # physical fields, debits and geometry unchanged.
+                    finite_rows = [dict(row, exact=dict(row['exact'],
+                        material_quadrature_m3=row['volume_m3'])) for row in finite_rows]
+                extra['finite_rows'] = finite_rows
+                del finite_rows
+            else:
+                del birth_plans, birth_values, column_record
+            del sink_specs
             yield dict(source=source, volume_map=volume_map, material=material, law=law,
                 native=native, owner=owner, collar=collar, funding=funding, state=state,
                 reservoirs=reservoirs, budget=budget, registry=registry, supplies=supplies,
-                birth_columns={s.source: column for s in supplies}, sinks=sinks, finite_rows=finite_rows,
-                **(seeded or {}))
+                sinks=sinks, **extra, **(seeded or {}))

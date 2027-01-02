@@ -28,7 +28,7 @@ from atlas_tectonics._validation import TectonicsError
 from atlas_shared.exact.exact_arithmetic import CarrySum, tree_sum
 from atlas_shared.execution.budgets import _workspace
 from atlas_tectonics.integration.heat.mimetic_heat import EXTREMUM, MimeticGeometry, PreparedMimeticHeat3D, _enc, _q
-from atlas_tectonics.integration.coupling.regional_inventory import ComponentRegistry, _width, _project
+from atlas_tectonics.integration.coupling.regional_inventory import field_names as _field_names, _width, _project
 from atlas_tectonics.integration.coupling.spatial_ale import SpatialALEGraph, close_spatial_ale
 from atlas_tectonics.integration.coupling.spatial_transport import (
     GL3, GL3_METHODS, GL3_MI, MIDPOINT, PLM_GL3 as PLM_GL3, PLM_GL3_MI, PLM_METHODS,
@@ -678,7 +678,7 @@ class PreparedSpatialOwner:
             exterior = [r for r in b['cells'] if r['kind'] == 'exterior']
             mesh_ids = {r['logical_cell_id'] for r in mesh['cells'] if r['kind'] == 'exterior'}
             allocated = {}
-            for remainder in funding.exterior_remainder():
+            for remainder in f['exterior_remainder']:
                 key = (remainder['patch_id'], remainder['sublayer'])
                 rows = sorted((r for r in exterior if tuple(r['source_key']) == key), key=lambda r: r['cell_id'])
                 stock = remainder['stocks']; total = _q(stock['volume_m3'])
@@ -748,13 +748,10 @@ class PreparedSpatialOwner:
 
     def _configure_fields(self, funding, finite_stocks):
         self._keys = tuple(map(tuple, funding['component_keys']))
-        self._registry = None
-        if 'component_registry' in funding:
-            self._registry = ComponentRegistry.from_record(funding['component_registry'], budget=self._budget)
-        self._component_count = len(self._registry.rows) if self._registry is not None else len(self._keys)
-        self._names = tuple('component_mass_kg:'+str(i) for i in range(self._component_count))
-        self._names += ('enthalpy_j',)+tuple(sorted(k for k in self._funding.arrays() if k.startswith('tracer:')))
-        self._names += (B_NAME,)
+        registry = funding.get('component_registry')
+        self._component_count = len(registry['rows']) if registry is not None else len(self._keys)
+        tracers = (k for k in self._funding._snapshot.array_names if k.startswith('tracer:'))
+        self._names = _field_names(self._component_count, tracers, suffix=(B_NAME,))
         self._nonnegative = tuple(k for k in self._names if k != 'enthalpy_j')
         self._finite = finite_stocks
 
@@ -769,8 +766,8 @@ class PreparedSpatialOwner:
             heat_capacity_j_kg_k=self._collar._native._material.heat_capacity_j_kg_k,
             source_fields='initialise once; retain every spatial field thereafter',
             scope='finite funded common-rigid exterior and actual regional grid, not arbitrary global plate evolution')
-        if self._registry is not None:
-            definition['component_registry'] = self._registry.record()
+        if 'component_registry' in funding:
+            definition['component_registry'] = funding['component_registry']
         if self._finite is not None:
             definition['finite_stocks'] = self._finite.definition()
         if self._initial_geometry is not None:
@@ -1456,7 +1453,6 @@ class PreparedSpatialOwner:
             self._initial = None
             if self._owns_finite and self._finite is not None:
                 self._finite.close()
-            self._registry = None
             if self._guard is not None:
                 self._guard.__exit__(None, None, None); self._guard = None
 

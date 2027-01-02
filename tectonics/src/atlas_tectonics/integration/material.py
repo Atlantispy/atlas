@@ -456,13 +456,16 @@ def phase_volume_per_area(record, heights=None, *, budget=None):
     return out
 
 
-def declared_areal_heat(record, reference, *, budget=None):
+def declared_areal_heat(record, reference, *, budget=None, shells=None, weights=None):
     """Exact declared heat law per outer area; preserve historical prism arithmetic."""
     if record.volume_convention == 'reference_prism':
         return tuple(Fraction(s.declared_heat_per_area(reference)) for s in record.sublayers)
+    if shells is None:
+        shells = layer_geometry(record, budget=budget)
+    pairs = ((g, g.volume_per_area_m) for g in shells) if weights is None else zip(shells, weights, strict=False)
     return tuple(Fraction(s.reference_density_kg_m3)*Fraction(s.heat_capacity_j_kg_k)*(
         g.integrate_linear_per_area(s.top_temperature_k, s.bottom_temperature_k)
-        -Fraction(reference)*g.volume_per_area_m) for s, g in zip(record.sublayers, layer_geometry(record, budget=budget)))
+        -Fraction(reference)*w) for s, (g, w) in zip(record.sublayers, pairs))
 
 
 def _thickness_ratios(record, piece, phases, *, budget=None):

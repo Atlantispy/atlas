@@ -251,7 +251,7 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
     with m.J.I.F.FUNCTIONS.PARALLEL.chosen_again(again), \
             m.ExecutionContext('reference') as reference_execution, \
             m.ExecutionContext('scipy') as heat_execution, \
-            m.radial_differential_fixture(budget=budget, **FIXTURE,
+            m.radial_differential_fixture(budget=budget, **FIXTURE, initial_finite_rows=start_state,
                 **({} if s8_footprints is None else dict(capture_birth=True))) as case:
         if not start_state:
             # Restoring bypasses initial_spatial_owner, which declares these for the joined report.

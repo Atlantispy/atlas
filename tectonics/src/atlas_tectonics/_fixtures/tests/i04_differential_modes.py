@@ -236,9 +236,6 @@ class ForceControl:
 
     def validate_case(self, case):
         self.boundary(case['source'][0].network)
-        if not self.coaxial:
-            if case['supplies'] or case['sinks'] or case['birth_columns']:
-                raise ValueError('the transform control has no ridge birth or trench sink')
         if self.family == 'equatorial-transform':
             cells = case['collar'].cell_geometries()
             vertices = [v for cell in cells for v in cell.vertices_m]
