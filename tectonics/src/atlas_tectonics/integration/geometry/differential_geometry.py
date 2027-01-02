@@ -242,12 +242,80 @@ def _memo_id(obj, slot):
         return value
 
 
+def _decoded_capacity(obj):
+    """Cached non-identity decoded-graph capacity for an immutable _json record."""
+    try:
+        return obj._decoded_capacity
+    except AttributeError:
+        from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity
+        value = _decoded_json_capacity(obj._json)
+        object.__setattr__(obj, '_decoded_capacity', value)
+        return value
+
+
+def _attach_failure_owner(error, stack):
+    """Append a live ExitStack owner to an escaping error without overwriting prior owners."""
+    from atlas_tectonics.integration.coupling.routing_views import _FailureOwner
+    owners = getattr(error, '_face_read_owners', ())
+    error._face_read_owners = (*owners, _FailureOwner(stack))
+
+
+class _OwnedDecode:
+    """Decode geometry.record() with transient workspace + one retained graph lease.
+
+    Never retains a reference to the decoded record. Returns (record, release) from __enter__;
+    after release() closes the lease early, a later error attaches nothing. On an escaping error
+    while still open, appends RV._FailureOwner to error._face_read_owners (never overwriting
+    existing owners).
+    """
+    __slots__ = ('_geometry', '_budget', '_category', '_stack')
+
+    def __init__(self, geometry, budget, category='geometry-record'):
+        self._geometry = geometry
+        self._budget = budget
+        self._category = category
+        self._stack = None
+
+    def __enter__(self):
+        from atlas_tectonics.integration.coupling.routing_views import _decode_workspace
+        stack = ExitStack()
+        geometry, budget, category = self._geometry, self._budget, self._category
+        self._geometry = self._budget = self._category = None
+        with budget.reserve(_decode_workspace(geometry._json), category='geometry-decode'):
+            stack.enter_context(budget.reserve(geometry.decoded_capacity, category=category))
+            try:
+                record = geometry.record()
+            except BaseException as error:
+                _attach_failure_owner(error, stack.pop_all())
+                raise
+        self._stack = stack
+        return record, self.release
+
+    def release(self):
+        stack = self._stack
+        if stack is not None:
+            self._stack = None
+            stack.close()
+
+    def __exit__(self, kind, error, tb):
+        stack = self._stack
+        if stack is None:
+            return False
+        self._stack = None
+        if error is None:
+            stack.close()
+        else:
+            _attach_failure_owner(error, stack.pop_all())
+        return False
+
+
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class DifferentialInterval:
     _json: bytes = field(repr=False)
     _resource: object = field(repr=False, compare=False)
     _endpoint: object = field(repr=False, compare=False)
     _interval_id: str = field(repr=False, compare=False)
+    _decoded_capacity: int = field(repr=False, compare=False)
     _EFFORT = ('_interval_id', _paths('orientation_work_units'))
 
     def __init__(self, *args, **kwargs):
@@ -256,6 +324,10 @@ class DifferentialInterval:
     @property
     def interval_id(self):
         return _effort_id(self)
+
+    @property
+    def decoded_capacity(self):
+        return _decoded_capacity(self)
 
     @property
     def endpoint_network(self):
@@ -348,13 +420,7 @@ class DifferentialSupport:
 
     @property
     def decoded_capacity(self):
-        try:
-            return self._decoded_capacity
-        except AttributeError:
-            from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity
-            value = _decoded_json_capacity(self._json)
-            object.__setattr__(self, '_decoded_capacity', value)
-            return value
+        return _decoded_capacity(self)
 
     def record(self):
         return json.loads(self._json)
@@ -365,13 +431,19 @@ class CurrentGeometry:
     """One instantaneous owned geometry; declares NO material velocity."""
     _json: bytes = field(repr=False)
     _resource: object = field(repr=False, compare=False)
+    _geometry_id: str = field(repr=False, compare=False)
+    _decoded_capacity: int = field(repr=False, compare=False)
 
     def __init__(self, *args, **kwargs):
         raise TypeError('CurrentGeometry is issued by prepare_current_geometry')
 
     @property
     def geometry_id(self):
-        return hashlib.sha256(self._json).hexdigest()
+        return _memo_id(self, '_geometry_id')
+
+    @property
+    def decoded_capacity(self):
+        return _decoded_capacity(self)
 
     def record(self):
         return json.loads(self._json)
@@ -1047,7 +1119,7 @@ def _qtext(value):
     return V._encoded(value)
 
 
-def posed_boundary(interval, boundary_id, *, endpoint, max_operator_error, budget):
+def posed_boundary(interval, record, boundary, *, endpoint, max_operator_error, budget):
     """Rational orthogonal representative of the actual accumulated boundary.
 
     Taylor quaternion remainders and orthogonal normalisation use the existing
@@ -1058,12 +1130,11 @@ def posed_boundary(interval, boundary_id, *, endpoint, max_operator_error, budge
     """
     from atlas_tectonics.integration.coupling import exterior_mesh as E
     goal = W._q(max_operator_error)
-    r = interval.record()
     static = type(interval) is CurrentGeometry
-    boundary = cast(dict, next((b for b in r.get('boundary_paths', ()) if b['boundary_id'] == boundary_id), None))
-    history = list(_history(boundary.get('prior_rotations', ())))
+    boundary_id = boundary['boundary_id']
+    history = list(_history(boundary.get('prior_rotations', ()), retain=False))
     if endpoint == 'end' and not static:
-        history.append((_load_vec(boundary['angular_velocity_rad_s']), W._decode(r['duration_s'])))
+        history.append((_load_vec(boundary['angular_velocity_rad_s']), W._decode(record['duration_s'])))
     steps = [dict(angular_velocity_rad_s=_store_vec(w), start_time_s=_qtext(Q(0)), end_time_s=_qtext(dt))
              for w, dt in history if dt and any(w)]
     with B._Arena(budget) as arena:
@@ -1072,15 +1143,15 @@ def posed_boundary(interval, boundary_id, *, endpoint, max_operator_error, budge
         chain = boundary['vertex_ids']
         if boundary['closed']:
             chain = chain+[chain[0]]
-        original = {name: r['rays']['vertex:'+name]['direction'] for name in chain}
+        original = {name: record['rays']['vertex:'+name]['direction'] for name in chain}
         result = dict(schema='atlas.differential-boundary-pose.v1',
-            interval_id=r.get('accepted_interval_id') if static else interval.interval_id,
+            interval_id=record.get('accepted_interval_id') if static else interval.interval_id,
             boundary_id=boundary_id, boundary_kind=boundary['kind'], endpoint=endpoint,
-            time_s=r[endpoint+'_time_s'], radius_m=r['radius_m'],
+            time_s=record[endpoint+'_time_s'], radius_m=record['radius_m'],
             left_plate_id=boundary['left_plate_id'], right_plate_id=boundary['right_plate_id'],
             subducting_side=boundary['subducting_side'], carrier_side=boundary['carrier_side'],
-            trajectory_id=r['accepted_trajectory_id'] if static else r['trajectory_id' if endpoint == 'end' else 'prior_trajectory_id'],
-            support_id=r['accepted_support_id'] if static else r[endpoint+'_support_id'], original_rays=original,
+            trajectory_id=record['accepted_trajectory_id'] if static else record['trajectory_id' if endpoint == 'end' else 'prior_trajectory_id'],
+            support_id=record['accepted_support_id'] if static else record[endpoint+'_support_id'], original_rays=original,
             segments=[dict(vertex_ids=[a, b], original_rays=[original[a], original[b]]) for a, b in zip(chain, chain[1:])],
             boundary_rotations=steps, representative_quaternion=_store_vec(quaternion[1:]),
             representative_quaternion_scalar=_qtext(quaternion[0]),
@@ -1093,8 +1164,8 @@ def posed_boundary(interval, boundary_id, *, endpoint, max_operator_error, budge
         result.pop('representative_quaternion_scalar')
         if static:
             result['current_geometry_id'] = interval.geometry_id
-            result['network_id'] = r['network_id']
-    return _issue(DifferentialBoundaryPose, result, budget)
+            result['network_id'] = record['network_id']
+    return _issue(DifferentialBoundaryPose, result, budget), result
 
 
 def _multiply(first, second):
@@ -1925,7 +1996,75 @@ def _query_inputs(layer, cell, max_width_m3, max_leaves, moment_polynomials, max
     return polynomials, (width, width, *moment_widths)
 
 
-def _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end, *,
+class FaceRead:
+    """Borrow one geometry's decoded record to reuse its rays, plate fans and invariant plate normals.
+
+    Borrow-only: callers own record decoding via DG._OwnedDecode. Table sizes are computed and
+    reserved BEFORE materialising fans/lists/tuples. Restored-only callers allocate zero face-table
+    lease. On escaping errors, live table leases transfer to the construction scratch stack or
+    a pressure failure owner instead of closing early.
+    """
+    __slots__ = ('geometry', 'budget', 'record', 'rays', 'plates', 'normals',
+                 '_leases', '_has_leases', '_failure_stack')
+
+    def __init__(self, geometry, budget, record, *, failure_stack=None):
+        self.geometry = geometry
+        self.budget = budget
+        self.record = record
+        self.rays = []
+        self.plates = None
+        self.normals = {}
+        self._leases = ExitStack()
+        self._has_leases = False
+        self._failure_stack = failure_stack
+
+    def unpack(self, plate_id):
+        if self.plates is None:
+            moving = self.record.get('plate_angular_velocity_rad_s')
+            plate_keys = self.record['plate_ids'] if moving is None else moving
+            edges = sum(len(row['ray_ids']) for row in self.record['ownership_fans'])
+            histories = sum(len(ray.get('prior_rotations', ())) for ray in self.record['rays'].values())
+            self._leases.enter_context(self.budget.reserve(
+                4096 * len(self.record['rays']) + 1024 * edges + 2048 * histories + 256 * len(plate_keys),
+                category='face-read-tables'))
+            self._has_leases = True
+            fans = {plate: [] for plate in plate_keys}
+            for row in self.record['ownership_fans']:
+                fans[row['plate_id']].append(tuple(row['ray_ids']))
+            self.plates = {plate: ((Q(0),)*3 if moving is None else _load_vec(moving[plate]), tuple(rows))
+                           for plate, rows in fans.items()}
+        return _unpack(self.geometry, plate_id, self.budget, _record=self.record, _rays=self.rays,
+                       _plate=self.plates[plate_id])
+
+    def fixed_hemisphere(self, plate_id, fans, rays):
+        if plate_id not in self.normals:
+            self.normals[plate_id] = _fixed_hemisphere(fans, rays)
+        return self.normals[plate_id]
+
+    def release(self):
+        self.rays.clear()
+        self.normals.clear()
+        self.record = self.plates = None
+        if self._has_leases:
+            _reset_history()
+            self._leases.close()
+            self._has_leases = False
+
+    def retain_on_error(self, error):
+        self.rays.clear()
+        self.normals.clear()
+        self.record = self.plates = None
+        if self._has_leases:
+            _reset_history()
+            stack = self._leases.pop_all()
+            self._has_leases = False
+            if self._failure_stack is not None:
+                self._failure_stack.callback(stack.close)
+            else:
+                _attach_failure_owner(error, stack)
+
+
+def _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end, *, read,
                               source_key=None, source_cones=None, moment_polynomials=(),
                               max_moment_widths=(), max_width_m3, max_leaves, budget, endpoint=None,
                               moments_only=False):
@@ -1935,17 +2074,20 @@ def _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end, *,
     FE coordinates. Coefficients may incorporate the exact affine FE map. The
     returned `met` must be true before a consumer accepts the interval.
     """
-    record, omega, rays, fans = _unpack(interval, plate_id, budget)
+    record, omega, rays, fans = read.unpack(plate_id)
     polynomials, widths = _query_inputs(layer, cell, max_width_m3, max_leaves, moment_polynomials, max_moment_widths)
     cones = None if source_cones is None else tuple(V.convex_cone_union((cone,), budget=budget) for cone in source_cones)
     face, duration = W._face(cell, axis, end), W._decode(record['duration_s'])
-    history = record.get('trajectory', {}).get('segments', [])
-    previous = history[:-1] if type(interval) is DifferentialInterval else history
-    source_prior = tuple((_load_vec(s['plate_angular_velocity_rad_s'][plate_id]),
-                         W._decode(s['end_time_s'])-W._decode(s['start_time_s'])) for s in previous)
+    if cones is None:
+        source_prior = ()
+    else:
+        history = record.get('trajectory', {}).get('segments', [])
+        previous = history[:-1] if type(interval) is DifferentialInterval else history
+        source_prior = tuple((_load_vec(s['plate_angular_velocity_rad_s'][plate_id]),
+                             W._decode(s['end_time_s'])-W._decode(s['start_time_s'])) for s in previous)
     with B._Arena(budget) as arena:
         arena.work(128+64*len(fans))
-        fixed_hemisphere = _fixed_hemisphere(fans, rays)
+        fixed_hemisphere = read.fixed_hemisphere(plate_id, fans, rays)
         if endpoint is None:
             leaf = lambda box, a, b, level: _wall_leaf(
                 layer, face, box, omega, rays, fans, cones, polynomials, a, b, level, arena,
@@ -2040,10 +2182,10 @@ def _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end, *,
     return _issue(DifferentialMeasure, result, budget)
 
 
-def enclose_current_face(current, plate_id, layer, cell, axis, end, *, moment_polynomials=(),
+def enclose_current_face(current, plate_id, layer, cell, axis, end, *, read, moment_polynomials=(),
                          max_moment_widths=(), max_leaves, budget):
     """Spatial moments before solving for rates; no physical flux is inferred."""
-    measured = _enclose_cartesian_face(current, plate_id, layer, cell, axis, end,
+    measured = _enclose_cartesian_face(current, plate_id, layer, cell, axis, end, read=read,
         moment_polynomials=moment_polynomials, max_moment_widths=max_moment_widths,
         max_width_m3=0, max_leaves=max_leaves, budget=budget, endpoint='start')
     record = measured.record()
@@ -2052,20 +2194,20 @@ def enclose_current_face(current, plate_id, layer, cell, axis, end, *, moment_po
     record.pop('inward_volume_rate_bounds_m3_s')
     record.pop('outward_volume_rate_bounds_m3_s')
     record.update(kind='current-owned-spatial-face', geometry_id=current.geometry_id,
-                  network_id=current.record()['network_id'], physical_velocity='not supplied, not inferred')
+                  network_id=read.record['network_id'], physical_velocity='not supplied, not inferred')
     return _issue(DifferentialMeasure, record, budget)
 
 
-def enclose_differential_wall(interval, plate_id, layer, cell, axis, end, *,
+def enclose_differential_wall(interval, plate_id, layer, cell, axis, end, *, read,
                               source_key=None, source_cones=None, moment_polynomials=(),
                               max_moment_widths=(), max_width_m3, max_leaves, budget):
     """Issued complete-interval sign-split physical flux and polynomial moments."""
-    return _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end,
+    return _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end, read=read,
         source_key=source_key, source_cones=source_cones, moment_polynomials=moment_polynomials,
         max_moment_widths=max_moment_widths, max_width_m3=max_width_m3, max_leaves=max_leaves, budget=budget)
 
 
-def enclose_differential_face_at(interval, plate_id, layer, cell, axis, end, *, endpoint,
+def enclose_differential_face_at(interval, plate_id, layer, cell, axis, end, *, read, endpoint,
                                  source_key=None, source_cones=None, moment_polynomials=(),
                                  max_moment_widths=(), max_rate_width_m3_s=None, max_leaves, budget):
     """Issued endpoint-owned SPATIAL moments and instantaneous volume rates.
@@ -2073,7 +2215,7 @@ def enclose_differential_face_at(interval, plate_id, layer, cell, axis, end, *, 
     This is not an interval average. The force lift may use it before the
     resulting actual angular velocity is bound to an interval trajectory.
     """
-    return _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end,
+    return _enclose_cartesian_face(interval, plate_id, layer, cell, axis, end, read=read,
         source_key=source_key, source_cones=source_cones, moment_polynomials=moment_polynomials,
         max_moment_widths=max_moment_widths, max_width_m3=0 if max_rate_width_m3_s is None else max_rate_width_m3_s,
         max_leaves=max_leaves, budget=budget, endpoint=endpoint, moments_only=max_rate_width_m3_s is None)
@@ -3245,13 +3387,26 @@ def _constraint_key(record):
         return (2, W._decode(record['snapshot_offset_s']), _load_vec(record['angular_velocity_rad_s']),
                 _constraint_key(record['constraint']))
     if kind == 'moving-ray-edge':
-        return 3, tuple(_ray_order_key(ray) for ray in record['rays'])
+        return 3, tuple(_ray_key(ray) for ray in record['rays'])
     raise V.VolumeError('an edge constraint of unknown kind has no order')
 
 
-def _ray_order_key(ray):
-    return (_load_vec(ray['direction']), _load_vec(ray['angular_velocity_rad_s']),
-            _history(ray.get('prior_rotations', ())))
+def _birth_order_keys(current, regions):
+    """The boundary and plate parts of the birth regions' order keys, each made once; None without births."""
+    births = [row for row in regions if row.get('kind') == 'birth']
+    if not births:
+        return None
+    wanted = {row['birth_boundary_id'] for row in births}
+    chains = {row['boundary_id']: ['vertex:'+name for name in row['vertex_ids']]
+              for row in current['boundary_paths'] if row['boundary_id'] in wanted}
+    fans = {row['plate_id']: [] for row in births}
+    for fan in current['ownership_fans']:
+        if fan['plate_id'] in fans:
+            fans[fan['plate_id']].append(fan['ray_ids'])
+    names = {name for rows in (chains.values(), *fans.values()) for chain in rows for name in chain}
+    rays = {name: _ray_key(current['rays'][name]) for name in names}
+    return ({key: tuple(sorted(rays[name] for name in chain)) for key, chain in chains.items()},
+            {plate: tuple(sorted(tuple(rays[name] for name in fan) for fan in rows)) for plate, rows in fans.items()})
 
 
 def _layer_order_key(layer):
@@ -3267,7 +3422,7 @@ def _support_order_key(row, constraints):
             _load_vec(row['material_angular_velocity_rad_s']), W._decode(row['duration_s']), components)
 
 
-def _region_order_key(region, current, network, grid, points=None, ray_keys=None):
+def _region_order_key(region, network, grid, points=None, birth_keys=None):
     """A chart spans real voxels; source identities retrieve but never rank it."""
     layer = _layer_order_key(region['radial_layer'])
     chart = region.get('source_constraint_chart')
@@ -3282,12 +3437,8 @@ def _region_order_key(region, current, network, grid, points=None, ray_keys=None
                                tuple(lines[j][at[j]+1] for j in range(3)), origin, basis))
         return layer, 1, signed, tuple(sorted(footprints))
     if region.get('kind') == 'birth':
-        boundary = next(row for row in current['boundary_paths']
-                        if row['boundary_id'] == region['birth_boundary_id'])
-        boundary_paths = tuple(sorted(cast(dict, ray_keys)['vertex:'+name] for name in boundary['vertex_ids']))
-        fans = tuple(sorted(tuple(cast(dict, ray_keys)[name] for name in fan['ray_ids'])
-                            for fan in current['ownership_fans'] if fan['plate_id'] == region['plate_id']))
-        return layer, 2, boundary_paths, region['birth_side'], fans
+        paths, fans = birth_keys
+        return layer, 2, paths[region['birth_boundary_id']], region['birth_side'], fans[region['plate_id']]
     face = network.face(region['source_face_id'])
     owner = (tuple(sorted(cast(dict, points)[name] for name in face.vertex_ids)),
              tuple(sorted(tuple(sorted(cast(dict, points)[name] for name in hole)) for hole in face.holes)))
@@ -3869,11 +4020,17 @@ class _SupportRows:
         arena._retain(4096*len(current['rays'])+1024*edges+2048*histories, 'partition-ray-tables')
         arena.stack.callback(_reset_history)  # retire the last query's borrowed ray histories
         start_fans, ray_pair = self.start_fans, self.ray_pair = {}, []
-        for plate in sorted({r['plate_id'] for r in regions if r.get('kind') == 'birth'}):
-            start_record, _, start_rays, _ = _unpack(geometry, plate, budget, _record=current, _rays=ray_pair)
-            arena._retain(256*edges, 'partition-start-fans')
-            other_fans = tuple(tuple(row['ray_ids']) for row in start_record['ownership_fans'] if row['plate_id'] != plate)
-            start_fans[plate] = _merged_start_fans(start_record, other_fans, start_rays, budget)
+        # Births exist only in a moving partition, so both users below are covered.
+        births = sorted({r['plate_id'] for r in regions if r.get('kind') == 'birth'})
+        owned_fans = None
+        start_rays = None
+        if births:      # decodes the assembly's rays once; no plate is asked for
+            owned_fans = [(row['plate_id'], tuple(row['ray_ids'])) for row in current['ownership_fans']]
+            start_rays = _unpack(geometry, None, budget, _record=current, _rays=ray_pair, _plate=(None, None))[2]
+            for plate in births:
+                arena._retain(256*edges, 'partition-start-fans')
+                start_fans[plate] = _merged_start_fans(
+                    current, tuple(fan for owner, fan in owned_fans if owner != plate), start_rays, budget)
         pose_cache = self.pose_cache = _PoseCache(arena)
         self.angular_cache, self.plane_identities = _AngularCache(arena), {}
         owner_fans = self.owner_fans = {}
@@ -3883,10 +4040,16 @@ class _SupportRows:
         if not self.static:
             plates = sorted({r['plate_id'] for r in regions})
             fans_by_plate = {plate: [] for plate in plates}
-            for fan_row in current['ownership_fans']:
-                bucket = fans_by_plate.get(fan_row['plate_id'])
-                if bucket is not None:
-                    bucket.append(tuple(fan_row['ray_ids']))
+            if owned_fans is not None:
+                for owner, fan in owned_fans:
+                    bucket = fans_by_plate.get(owner)
+                    if bucket is not None:
+                        bucket.append(fan)
+            else:
+                for fan_row in current['ownership_fans']:
+                    bucket = fans_by_plate.get(fan_row['plate_id'])
+                    if bucket is not None:
+                        bucket.append(tuple(fan_row['ray_ids']))
             for plate in plates:
                 posed_fans = tuple(tuple(_cached_constraint_pose(dict(kind='moving-ray-edge',
                     rays=[current['rays'][a], current['rays'][b]]), current_duration, arena, pose_cache, _with_whole=True)
@@ -3896,7 +4059,7 @@ class _SupportRows:
                 # A plate the record does not move is left to _unpack, which refuses it as before.
                 if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
                     omega, fans = _load_vec(current['plate_angular_velocity_rad_s'][plate]), tuple(fans_by_plate[plate])
-                    decoded = {name: _ray_key(current['rays'][name]) for fan in fans for name in fan}
+                    decoded = start_rays if start_rays is not None else {name: _ray_key(current['rays'][name]) for fan in fans for name in fan}
                     plate_parts[plate] = omega, fans, _earlier_turn(decoded, fans, omega)
                 owner_fans[plate] = posed_fans
         carried_planes, carried_whole = self.carried_planes, self.carried_whole = {}, {}
@@ -3962,10 +4125,10 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                     _parallel=None):
     # _parallel: (policy, context, cancel) lets workers compute missing rows of a moving partition; None is serial.
     from atlas_tectonics._private.integration.geometry.live_partition_patch import SupportBatch
-    from atlas_tectonics.integration.coupling.routing_views import _decoded_json_capacity, _decode_workspace
+    from atlas_tectonics.integration.coupling.routing_views import _decode_workspace
     with B._Arena(budget) as arena:
         with budget.reserve(_decode_workspace(geometry._json), category='partition-decode'):
-            decoded = _decoded_json_capacity(geometry._json)
+            decoded = geometry.decoded_capacity
             body._retain(decoded, 'partition-geometry')
             current = geometry.record()
         static = type(geometry) is CurrentGeometry
@@ -4001,10 +4164,9 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                        zip(sphere.network.vertex_ids, sphere.network.vertex_direction, strict=False)}
                       if any('source_constraint_chart' not in row and row.get('kind') != 'birth' for row in regions)
                       else None)
-            ray_keys = ({name: _ray_order_key(ray) for name, ray in current['rays'].items()}
-                        if any(row.get('kind') == 'birth' for row in regions) else None)
-            def order_key(row, current=current, points=points, ray_keys=ray_keys):
-                return _region_order_key(row, current, sphere.network, (lines, origin, basis), points, ray_keys)
+            birth_keys = _birth_order_keys(current, regions)
+            def order_key(row, points=points, birth_keys=birth_keys):
+                return _region_order_key(row, sphere.network, (lines, origin, basis), points, birth_keys)
             if _carried_prefixes is not None:
                 # The pruning pass already ordered the complete carried keys on
                 # this grid. Only layer/type can place a birth ahead of a carried
@@ -4040,7 +4202,7 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                 ordered_regions.sort(key=lambda item: item[0].value)
                 regions = [region for _, region in ordered_regions]
                 del ordered_regions
-            del order_key, points, ray_keys
+            del order_key, points, birth_keys
         kernel = _SupportRows(geometry, current, regions, max_components, arena, budget)
         prepared_regions = kernel.prepared
         native_voxels, excluded_cell_ids, contact_voxels = {}, {}, {}
@@ -4450,7 +4612,7 @@ def _growth_drop_empty_charts(regions, step, old_time, grid_lines, collar, budge
             fixed = base, *(V.CartesianCell.from_record(row, budget=budget) for row in excluded)
         bounds_memo = GrowthMemo(arena)
         ordered = [(_owned_order_key(region, lambda row: _region_order_key(
-            row, step, None, (lines, origin, basis)), budget), key, region) for key, region in regions.items()]
+            row, None, (lines, origin, basis)), budget), key, region) for key, region in regions.items()]
         ordered.sort(key=lambda item: item[0].value, reverse=True)
         while ordered:
             _key_owner, key, region = ordered.pop()
@@ -4518,44 +4680,32 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
     stocks = finite_record['stocks']
     birth_interval_id = None                      # hashed once, and only if a ridge row needs it
     birth_bands = None
+    from atlas_tectonics.integration.coupling.regional_inventory import boundary_stocks
+    by_boundary = boundary_stocks(stocks)
     for boundary in step['boundary_paths']:
         if boundary['kind'] != S.RIDGE:
             continue
         for side, supply in boundary['supplies'].items():
             plate = boundary[side+'_plate_id']
-            selected = [row for row in stocks if row['kind'] == 'source' and
-                row['lineage'].get('kind') == 'declared-finite-shell-birth' and
-                row['lineage'].get('supply') == supply and row['lineage'].get('plate_id') == plate]
-            if not selected:
-                raise V.VolumeError('ridge side lacks its actual retained finite birth declaration')
+            selected = [row for row in by_boundary['declared-finite-shell-birth', boundary['boundary_id']]
+                if row['lineage']['supply'] == supply and row['lineage']['plate_id'] == plate]
+            column = M.BirthColumn.from_record(selected[0]['lineage']['birth_column'])
+            layers = M.layer_geometry(column, budget=budget)
             for row in selected:
                 lineage = row['lineage']
-                context = lineage['source_context']
-                if (context['sphere_state_id'] != original['source']['sphere_state_id'] or
-                        context['network_id'] != original['source']['network_id'] or
-                        context['boundary_id'] != boundary['boundary_id'] or context['plate_id'] != plate):
-                    raise V.VolumeError('finite birth lineage belongs to another source or physical ridge side')
-                column = M.BirthColumn.from_record(lineage['birth_column'])
-                layers = M.layer_geometry(column, tuple(s.thickness_m for s in column.sublayers), budget=budget)
-                layer = layers[lineage['sublayer']]
-                layer_record = layer.record()
+                layer_record = layers[lineage['sublayer']].record()
                 if birth_bands is None:
                     birth_bands = {}
                     for owned in partition_rows(parent_partition,
                             'source_regions', fields=('radial_band', 'plate_id', 'radial_layer')):
                         region_row = owned.value
-                        birth_bands.setdefault(
-                            (region_row['plate_id'], canonical_json(region_row['radial_layer'])),
-                            set()).add(region_row['radial_band'])
-                matching = birth_bands.get((plate, canonical_json(layer_record)), ())
-                if len(matching) != 1:
-                    raise V.VolumeError('birth radial interfaces need a shared explicit source-layer subdivision')
+                        birth_bands[region_row['plate_id'], canonical_json(region_row['radial_layer'])] = region_row['radial_band']
                 if birth_interval_id is None:
                     birth_interval_id = interval.interval_id
                 key = W._hash(dict(birth_interval_id=birth_interval_id, stock_id=row['stock_id']))
                 regions[key] = dict(source_chart_id=key, kind='birth',
                     source_key=[lineage['source_id'], lineage['sublayer']], plate_id=plate,
-                    radial_band=next(iter(matching)), chart=key, radial_layer=layer_record,
+                    radial_band=birth_bands[plate, canonical_json(layer_record)], chart=key, radial_layer=layer_record,
                     finite_stock_id=row['stock_id'], stock_lineage=lineage,
                     birth_boundary_id=boundary['boundary_id'], birth_side=side)
     if not regions or (max_components is not None and len(regions) > max_components):
@@ -4564,7 +4714,7 @@ def prepare_interval_partition(parent_partition, interval, funding, sphere, coll
     final_fields = dict(finite_state_id=finite_stock_state.state_id, finite_owner_id=finite_stock_state._owner.owner_id,
         component_registry_id=finite_record['registry_id']
             if 'registry_id' in finite_record else finite_stock_state._owner._checked_registry_id())
-    del step, stocks, finite_record, old, old_owner, birth_bands
+    del step, stocks, finite_record, old, old_owner, birth_bands, by_boundary
     result = _assemble_partition(funding, sphere, interval, collar, original,
         list(regions.values()), grid_lines=grid_lines,
         max_components=max_components, budget=budget, parent_partition=parent_partition,
@@ -4696,6 +4846,7 @@ def _posed_support_data(record, support_id, *, endpoint, budget):
     """Pose every constraint of an already-decoded support record without issuing JSON."""
     time = Q(0) if endpoint == 'start' else W._decode(record['duration_s'])
     with B._Arena(budget) as arena:
+        arena.stack.callback(_reset_history)
         posed = {}
         for name, value in record['constraints'].items():
             normal, error, offset = _constraint_pose(value, time, time, 24, arena)

@@ -107,7 +107,8 @@ def ale_compute_context(_fresh_mode, /, factory):
     finally:
         _ALE_COMPUTE_CONTEXT[_fresh_mode].reset(token)
 
-def stream_allowance(partition, interval, native_cells, *, force_control=ORIGINAL_CONTROL):
+def _stream_allowance_with_duration(partition, interval, native_cells, *, force_control=ORIGINAL_CONTROL,
+                                    _interval_record=None):
     """Existing relative stream factor, declared before integrating streams.
 
     The explicit original control uses its full-shell meridian lune; the
@@ -115,15 +116,20 @@ def stream_allowance(partition, interval, native_cells, *, force_control=ORIGINA
     Cartesian cut face. Divide either predeclared physical scale by an upper
     bound on ALL directed queries, never an observed error or coarse volume.
     """
-    record = interval.record()
-    if W._decode(record['radius_m']) != Q(force_control.shell[0]):
-        raise ValueError("the analytical shell belongs to the control's declared world")
-    rates = {p: tuple(map(W._decode, row)) for p, row in record['plate_angular_velocity_rad_s'].items()}
-    count, pair_sum = G.partition_stream_query_counts(partition)
-    queries = 2*(6*count+pair_sum+6*native_cells)
-    dt = W._decode(record['end_time_s'])-W._decode(record['start_time_s'])
-    sweep = force_control.stream_reference_volume(rates, dt)
-    return sweep/Q(10**12*queries), queries
+    with (nullcontext((_interval_record, lambda: None)) if _interval_record is not None
+          else G._OwnedDecode(interval, interval._resource, category='stream-allowance-record')) as (record, _):
+        rates = {p: tuple(map(W._decode, row)) for p, row in record['plate_angular_velocity_rad_s'].items()}
+        count, pair_sum = G.partition_stream_query_counts(partition)
+        queries = 2*(6*count+pair_sum+6*native_cells)
+        dt = W._decode(record['duration_s'])
+        sweep = force_control.stream_reference_volume(rates, dt)
+        return (sweep/Q(10**12*queries), queries), dt
+
+
+def stream_allowance(partition, interval, native_cells, *, force_control=ORIGINAL_CONTROL,
+                     _interval_record=None):
+    return _stream_allowance_with_duration(partition, interval, native_cells,
+        force_control=force_control, _interval_record=_interval_record)[0]
 
 def created_tracer_bounds(transported, names):
     """Projection error and relative bound of each declared created tracer.
@@ -272,10 +278,15 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
             # the accepted-start pressure, force and subspace never change. A
             # bitwise repeated rate is already its own candidate geometry.
             for _ in range(force_control.interval_predictor_proposals):
-                candidate_width, _ = stream_allowance(proposal.partition, proposal.interval,
-                    int(np.prod(collar.cells)), force_control=force_control)
-                proposal = iteration.propose(predictors.enter_context(
-                    cast('Callable[..., Any]', predictor)(proposal.interval, proposal.partition, candidate_width)))
+                with G._OwnedDecode(proposal.interval, budget, category='proposal-interval-record') as (candidate_record, _):
+                    candidate_width, _ = stream_allowance(proposal.partition, proposal.interval,
+                        int(np.prod(collar.cells)), force_control=force_control,
+                        _interval_record=candidate_record)
+                    candidate_driver = predictors.enter_context(
+                        cast('Callable[..., Any]', predictor)(proposal.interval, proposal.partition, candidate_width,
+                            _interval_record=candidate_record))
+                    candidate_record = None
+                proposal = iteration.propose(candidate_driver)
                 fixed_point.append(proposal.force_exchange.array('omega_rad_s').tolist())
                 if fixed_point[-1] == fixed_point[-2]:
                     break
@@ -304,8 +315,8 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
                 actual_booked_source_energy_j=V._encoded(booked),
                 current_minimum_capacity_j_k=V._encoded(minimum_capacity),
                 current_cell_capacities_j_k=[V._encoded(Q(float(v))) for v in capacities.flat])
-        width, queries = stream_allowance(partition, interval, int(np.prod(collar.cells)),
-                                         force_control=force_control)
+        (width, queries), dt = _stream_allowance_with_duration(
+            partition, interval, int(np.prod(collar.cells)), force_control=force_control)
         projection = project_native_faces(measured, funding, budget=budget)
         native_leaf_limit = native_directed_max_leaves
         native_mask_leaf_limit = native_mask_max_leaves
@@ -399,19 +410,21 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
         from atlas_shared.execution import profiling as TIMING
         TIMING.checkpoint('geometry-end-bounds-enclosed')
         original_trace = driver._lift._trace
-        interval_record = interval.record()
-        dt = W._decode(interval_record['end_time_s'])-W._decode(interval_record['start_time_s'])
         moment_width = trace_moment_width(case['native'], duration_s=dt)
         try:
             def certify():
-                with T.PreparedDifferentialTrace(original_trace._native, case['volume_map'], interval,
-                        V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=original_trace._plate_ids,
-                        endpoint=None, open_side='z0', max_moment_width=moment_width,
-                        max_volume_width=width, max_leaves=final_trace_max_leaves,
-                        component_partition=partition, budget=budget,
-                        endpoint_checkpoints=endpoint_checkpoints) as final_trace:
-                    solution = iteration.certify(proposal, final_trace, bounds,
-                        **T.REPORT_ONLY_TRACE_LIMITS)
+                with G._OwnedDecode(interval, budget, category='final-interval-record') as (interval_record, release_final):
+                    with T.PreparedDifferentialTrace(original_trace._native, case['volume_map'], interval,
+                            V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget), network=network, plate_ids=original_trace._plate_ids,
+                            endpoint=None, open_side='z0', max_moment_width=moment_width,
+                            max_volume_width=width, max_leaves=final_trace_max_leaves,
+                            component_partition=partition, budget=budget,
+                            endpoint_checkpoints=endpoint_checkpoints,
+                            geometry_record=interval_record) as final_trace:
+                        solution = iteration.certify(proposal, final_trace, bounds,
+                            **T.REPORT_ONLY_TRACE_LIMITS, _interval_record=interval_record)
+                    interval_record = None
+                    release_final()
                 return solution
             solution = iteration.saved_certify(endpoint_checkpoints, proposal, bounds, [
                 str(final_trace_max_leaves), str(width), str(moment_width),

@@ -32,7 +32,6 @@ from atlas_tectonics.integration.resources import canonical_json as _canonical
 
 
 HEADER = ('interval_id', 'start_time_s', 'end_time_s')
-CONTINUATION_FIELDS = ('scope', 'interval_id', 'endpoint_network_id', 'end_time_s')
 
 
 def _routing():
@@ -925,31 +924,6 @@ class InputMap(dict):
         self._owners.append((retained, support))
         self[name] = encoded
         del scratch
-
-
-def compact_continuation_state(partition, spatial_state):
-    """Whether the continuation must read a compact partition or indexed material state."""
-    indexed = sys.modules.get('atlas_tectonics._private.integration.geometry.spatial_indexed_patch')
-    return (getattr(partition, '_compact', None) is not None or indexed is not None and
-            type(getattr(spatial_state, '_snapshot', None)) is indexed.IndexedSpatialSnapshot)
-
-
-def continuation_records(current, partition, prior, spatial_state):
-    """(geo, part, accepted, material_state, owner), read in the original order.
-
-    A compact partition yields only the four fields the continuation checks;
-    the material record is the indexed logical record (or record() as before).
-    Keep the returned owner while part is borrowed.
-    """
-    from atlas_tectonics._private.integration.geometry.spatial_indexed_patch import logical_record
-    geo = current.record()
-    if getattr(partition, '_compact', None) is None:
-        part, owner = partition.record(), None
-    else:
-        owner = P.partition_fields(partition, CONTINUATION_FIELDS)
-        part = owner.value
-    accepted = prior.record()
-    return geo, part, accepted, logical_record(spatial_state), owner
 
 
 def retain_compact_trace(number, partition, volume_map, arguments, budget, *, name, scope):

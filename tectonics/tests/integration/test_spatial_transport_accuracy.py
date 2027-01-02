@@ -15,6 +15,7 @@ from threadpoolctl import threadpool_limits
 
 from atlas_shared.execution.budgets import WorkBudget
 from atlas_tectonics._validation import TectonicsError
+from atlas_tectonics.integration.coupling import exterior_mesh as E
 from atlas_tectonics.integration.coupling import spatial_transport as ST
 from atlas_tectonics.integration.coupling.spatial_ale import _stock_physical_key
 from atlas_tectonics.integration.coupling.spatial_reservoir import PreparedFiniteStocks
@@ -1351,6 +1352,7 @@ class Stage1PLM(unittest.TestCase):
             # C. All 5 fallback reasons + V_end=0 + V_rem=0 with inflow (mixed + 1-eligible) +
             #    inactive zero-volume node next to zero-start zero-outflow receiver +
             #    positive-start nu=250 transit (excluded from S(i)) + algebraic port (V_start=V_end=0, V_out>0).
+            port_label = E._hash(dict(collar='recv0', axis=0, end=0, inward=True))
             p_cells = [
                 dict(cell_id='n_left', kind='exterior', start_volume_m3=_enc(Q(250)), end_volume_m3=_enc(Q(0))),
                 dict(cell_id='mix_rem0', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
@@ -1360,14 +1362,14 @@ class Stage1PLM(unittest.TestCase):
                 dict(cell_id='no_centre', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
                 dict(cell_id='isolated', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1, 2))),
                 dict(cell_id='inactive0', kind='exterior', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(0))),
-                dict(cell_id='recv0', kind='exterior', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(4))),
-                dict(cell_id='port0', kind='algebraic-port', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(0))),
+                dict(cell_id='recv0', kind='collar', index=0, start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(4))),
+                dict(cell_id=port_label, collar_cell_id='recv0', kind='algebraic-port', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(0))),
                 dict(cell_id='tr250', kind='exterior', start_volume_m3=_enc(Q(1)), end_volume_m3=_enc(Q(1))),
                 dict(cell_id='tr_snk', kind='exterior', start_volume_m3=_enc(Q(0)), end_volume_m3=_enc(Q(250))),
             ]
             p_transfers = [
-                dict(face_id='f_res_port', donor='res_pos', receiver='port0', volume_m3=_enc(Q(1))),
-                dict(face_id='f_port_recv', donor='port0', receiver='recv0', volume_m3=_enc(Q(1))),
+                dict(face_id='f_res_port', donor='res_pos', receiver=port_label, volume_m3=_enc(Q(1))),
+                dict(face_id='f_port_recv', donor=port_label, receiver='recv0', volume_m3=_enc(Q(1))),
                 dict(face_id='f_emp_mix', donor='empty_end0', receiver='mix_rem0', volume_m3=_enc(Q(1))),
                 dict(face_id='f_mix_mi', donor='mix_rem0', receiver='recv0', volume_m3=_enc(Q(1, 2))),
                 dict(face_id='f_mix_e1', donor='mix_rem0', receiver='recv0', volume_m3=_enc(Q(1, 4))),

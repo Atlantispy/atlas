@@ -59,18 +59,6 @@ def state_record(spatial_state):
     return _indexed_module().logical_record(spatial_state)
 
 
-def mesh_header(mesh, budget):
-    """(header fields, owner): the identical dict, or a charged compact header."""
-    if type(mesh) is dict:
-        return mesh, None
-    from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as X
-    if not X.is_compact(mesh):
-        # Leave every other value to fail in the original statement as before.
-        return mesh, None
-    owned = X._view(mesh, budget).header()
-    return owned.value, owned
-
-
 class _Lease:
     """One reservation, entered now and released only when this owner dies."""
     __slots__ = ('_guard', 'size')

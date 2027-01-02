@@ -201,14 +201,18 @@ def _selected(regions, left, right):
 def wall_set(rays, profiles, selected, native_box, reservoirs, pose, args, *, _back_boxes=None):
     """One wall: the native box with density, then each reservoir box without (P2: one preparation)."""
     held, boxes = {}, {} if _back_boxes is None else _back_boxes
-    force, removed, used = P.moving_wall_integrals(*rays, profiles, selected, native_box, pose,
-                                                   _held=held, _back_boxes=boxes, **args)
-    cuts = []
-    for box in reservoirs:
-        _, cut, count = P.moving_wall_integrals(*rays, profiles, selected, box, pose,
-                                                compute_density=False, _held=held, _back_boxes=boxes, **args)
-        cuts.append((cut, count))
-    return force, removed, used, cuts
+    from atlas_tectonics.integration.geometry.differential_geometry import _reset_history
+    try:
+        force, removed, used = P.moving_wall_integrals(*rays, profiles, selected, native_box, pose,
+                                                       _held=held, _back_boxes=boxes, **args)
+        cuts = []
+        for box in reservoirs:
+            _, cut, count = P.moving_wall_integrals(*rays, profiles, selected, box, pose,
+                                                    compute_density=False, _held=held, _back_boxes=boxes, **args)
+            cuts.append((cut, count))
+        return force, removed, used, cuts
+    finally:
+        _reset_history()  # saved cuts may never unpack a face
 
 
 def _shared_inputs(walls, regions, profiles, native_box, reservoirs, args):

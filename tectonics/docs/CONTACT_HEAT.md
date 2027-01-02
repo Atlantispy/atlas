@@ -51,11 +51,11 @@ The **collar** is the region where the local flow calculation meets the surround
 
 ### Which neighbours can supply a heat gradient?
 
-For an active layer the [GL3 reconstruction](../src/atlas_tectonics/integration/coupling/spatial_transport.py#L1207) distinguishes the neighbours used to estimate a heat gradient from those used for material. It excludes wall cells and neighbours across the contact from the heat estimate. With no neighbours left, the donor supplies no heat slope. This avoids fitting a smooth temperature variation through the very jump the layer represents.
+For an active layer the [GL3 reconstruction](../src/atlas_tectonics/integration/coupling/spatial_transport.py#L1259) distinguishes the neighbours used to estimate a heat gradient from those used for material. It excludes wall cells and neighbours across the contact from the heat estimate. With no neighbours left, the donor supplies no heat slope. This avoids fitting a smooth temperature variation through the very jump the layer represents.
 
 There is a stronger restriction for donors carrying a wall correction, donors flagged for mixed receivers, or donors whose retained heat neighbours have different origin temperatures. These donors send **all fields** in proportion to volume. The [origin calculation](../src/atlas_tectonics/_private/integration/heat/contact_origins.py) and wall mixing reuse the same partition of donors and through-flow cells. A change in the directed transfers or starting stocks requires a new partition.
 
-Read [`s8_bypassed_donors`](../src/atlas_tectonics/integration/coupling/spatial_transport.py#L1404) before interpreting a fall in geometry fallbacks. For each of `wall`, `mixed` and `origin`, it reports the donor cells, the number of outgoing faces and the share of total moved volume. These donors bypass the geometry calculation by design. Their faces never enter the fallback counts. Earlier saves keep their `s8_flat_donor_*` fields. A comparison across builds needs to account for the different populations.
+Read [`s8_bypassed_donors`](../src/atlas_tectonics/integration/coupling/spatial_transport.py#L1443) before interpreting a fall in geometry fallbacks. For each of `wall`, `mixed` and `origin`, it reports the donor cells, the number of outgoing faces and the share of total moved volume. These donors bypass the geometry calculation by design. Their faces never enter the fallback counts. Earlier saves keep their `s8_flat_donor_*` fields. A comparison across builds needs to account for the different populations.
 
 ### How wall history advances
 

@@ -6,6 +6,7 @@ from atlas_tectonics._fixtures.tests import i04_fixtures as F
 
 from atlas_tectonics._fixtures.tests.i04_differential_modes import ORIGINAL_CONTROL
 
+from atlas_tectonics.integration.geometry import differential_geometry as G
 from atlas_tectonics.integration.geometry import differential_pressure as P
 
 from atlas_tectonics.integration.geometry import differential_trace as T
@@ -104,50 +105,53 @@ def check_initial_pressure_force(case, current, partition, spatial_state, *, pre
             source=pressure_source, budget=budget)
         layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
         torque_width = pressure_torque_width_n_m(layer, **case.get('torque_width_args', {}))
-        force = P.differential_pressure_forcing(sphere, sphere.network, current, funding,
-            collar, state, spatial_state, prototype, datum, reservoir,
-            supports=partition.supports, exterior_parent_state_id=sphere.state_id,
-            max_torque_width_n_m=torque_width, max_operator_error=Q(1, 10**20),
-            max_leaves=pressure_max_leaves, budget=budget, endpoint_checkpoints=endpoint_checkpoints)
-        # Axisymmetric hemisphere densities need not exert any axial torque;
-        # the transform is driven by the separately authored tangential loads.
-        boundary = force_control.boundary(sphere.network)
-        plates = boundary.left_plate_id, boundary.right_plate_id
-        forcing = F.authored_forcing(sphere.network, force_control.torques(sphere.network),
-                                     drag=case.get('basal_drag_pa_s_m', .001))
-        prepared = D.prepare(sphere.network, forcing)
-        duration = force_control.duration(case)
-        exterior = D.balance(sphere.network, forcing, prepared=prepared,
-            parent_state_id=sphere.state_id, interval=(0, 1, 0., duration))
-        basis, global_basis = force_control.basis(sphere.network, plates)
-        with T.PreparedDifferentialTrace(prototype, case['volume_map'], current, layer,
-                network=sphere.network, plate_ids=plates, endpoint='current', open_side='z0',
-                max_moment_width=trace_moment_width(native), max_volume_width=0,
-                max_leaves=initial_trace_max_leaves, budget=budget,
-                component_partition=partition, endpoint_checkpoints=endpoint_checkpoints) as trace, \
-             T.DifferentialPlateBoundaryLift(sphere.network, prototype, case['volume_map'], trace,
-                boundary.boundary_id, angular_rate_basis=basis, map_source='actual complete material component masks',
-                constraint_source=force_control.constraint_source,
-                **T.REPORT_ONLY_TRACE_LIMITS, budget=budget) as lift, \
-             R.PreparedRegionalDriving(sphere.network, forcing, exterior, prepared, lift, budget=budget,
-                differential_pressure=force, pressure_native=prototype,
-                global_angular_rate_basis=global_basis,
-                global_constraint_source=force_control.constraint_source) as driver:
-            if prepared_control is not None:
-                extra = {}
-                if force_control.interval_predictor_proposals:
-                    from atlas_tectonics._private.integration.runtime_interval_predictor import interval_predictor
-                    extra['predictor'] = interval_predictor(case, network=sphere.network, current=current,
-                        prototype=prototype, forcing=forcing, exterior=exterior, prepared=prepared, pressure=force,
-                        plates=plates, boundary=boundary, basis=basis, global_basis=global_basis,
-                        force_control=force_control, endpoint_checkpoints=endpoint_checkpoints)
-                return prepared_control(driver=driver, pressure=force, datum=datum, **extra)
-            tractions = {side: (force.array('reservoir_native_traction_pa') if side == 'z0'
-                                else np.zeros_like(prototype.coordinates(side))) for side in SIDES}
-            stage = collar.source_flow_stage(state, duration, velocity_m_s=0., dynamic_traction_pa=tractions,
-                gravity_m_s2=radial_gravity_field(collar, datum, budget=budget), additional_body_force_n_m3=0.,
-                driving_source=driver.driving_id, heat_source_w_m3=0., heat_source='no extra heat',
-                coupling=driver.coupling())
-            result = driver.reconstruct(stage.source_stage.initial_mechanics,
-                parent_state_id=state.native_state.result_id, time_s=0.)
-            return dict(stage=stage, force=result.exchange, pressure=force, datum=datum)
+        with G._OwnedDecode(current, budget, category='initial-geometry-record') as (current_record, release_current):
+            force = P.differential_pressure_forcing(sphere, sphere.network, current, funding,
+                collar, state, spatial_state, prototype, datum, reservoir,
+                geometry_record=current_record, supports=partition.supports, exterior_parent_state_id=sphere.state_id,
+                max_torque_width_n_m=torque_width, max_operator_error=Q(1, 10**20),
+                max_leaves=pressure_max_leaves, budget=budget, endpoint_checkpoints=endpoint_checkpoints)
+            # Axisymmetric hemisphere densities need not exert any axial torque;
+            # the transform is driven by the separately authored tangential loads.
+            boundary = force_control.boundary(sphere.network)
+            plates = boundary.left_plate_id, boundary.right_plate_id
+            forcing = F.authored_forcing(sphere.network, force_control.torques(sphere.network),
+                                         drag=case.get('basal_drag_pa_s_m', .001))
+            prepared = D.prepare(sphere.network, forcing)
+            duration = force_control.duration(case)
+            exterior = D.balance(sphere.network, forcing, prepared=prepared,
+                parent_state_id=sphere.state_id, interval=(0, 1, 0., duration))
+            basis, global_basis = force_control.basis(sphere.network, plates)
+            with T.PreparedDifferentialTrace(prototype, case['volume_map'], current, layer,
+                    geometry_record=current_record, network=sphere.network, plate_ids=plates, endpoint='current', open_side='z0',
+                    max_moment_width=trace_moment_width(native), max_volume_width=0,
+                    max_leaves=initial_trace_max_leaves, budget=budget,
+                    component_partition=partition, endpoint_checkpoints=endpoint_checkpoints) as trace, \
+                 T.DifferentialPlateBoundaryLift(sphere.network, prototype, case['volume_map'], trace,
+                    boundary.boundary_id, angular_rate_basis=basis, map_source='actual complete material component masks',
+                    constraint_source=force_control.constraint_source,
+                    **T.REPORT_ONLY_TRACE_LIMITS, budget=budget) as lift, \
+                 R.PreparedRegionalDriving(sphere.network, forcing, exterior, prepared, lift, budget=budget,
+                    differential_pressure=force, pressure_native=prototype,
+                    global_angular_rate_basis=global_basis,
+                    global_constraint_source=force_control.constraint_source) as driver:
+                current_record = None
+                release_current()
+                if prepared_control is not None:
+                    extra = {}
+                    if force_control.interval_predictor_proposals:
+                        from atlas_tectonics._private.integration.runtime_interval_predictor import interval_predictor
+                        extra['predictor'] = interval_predictor(case, network=sphere.network, current=current,
+                            prototype=prototype, forcing=forcing, exterior=exterior, prepared=prepared, pressure=force,
+                            plates=plates, boundary=boundary, basis=basis, global_basis=global_basis,
+                            force_control=force_control, endpoint_checkpoints=endpoint_checkpoints)
+                    return prepared_control(driver=driver, pressure=force, datum=datum, **extra)
+                tractions = {side: (force.array('reservoir_native_traction_pa') if side == 'z0'
+                                    else np.zeros_like(prototype.coordinates(side))) for side in SIDES}
+                stage = collar.source_flow_stage(state, duration, velocity_m_s=0., dynamic_traction_pa=tractions,
+                    gravity_m_s2=radial_gravity_field(collar, datum, budget=budget), additional_body_force_n_m3=0.,
+                    driving_source=driver.driving_id, heat_source_w_m3=0., heat_source='no extra heat',
+                    coupling=driver.coupling())
+                result = driver.reconstruct(stage.source_stage.initial_mechanics,
+                    parent_state_id=state.native_state.result_id, time_s=0.)
+                return dict(stage=stage, force=result.exchange, pressure=force, datum=datum)

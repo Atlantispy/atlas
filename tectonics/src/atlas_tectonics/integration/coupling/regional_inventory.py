@@ -236,6 +236,24 @@ def _finite_export_rows(sink, sink_record, context, names):
     return result
 
 
+def boundary_stocks(stocks):
+    """Finite ridge and trench stocks by (lineage kind, boundary), in the given order."""
+    found = {}
+    for row in stocks:
+        lineage = row['lineage']
+        kind = lineage.get('kind')
+        if kind == 'declared-finite-shell-birth':
+            key = kind, lineage['supply']['boundary_id']
+        elif kind == 'declared-finite-trench-export':
+            key = kind, lineage['sink']['boundary_id']
+        else:
+            continue
+        if key not in found:
+            found[key] = []
+        found[key].append(row)
+    return found
+
+
 def finite_export_stocks(sink, boundary, *, sphere, names, budget):
     """Declare empty carried receivers from an actual trench Sink partition.
 

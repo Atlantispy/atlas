@@ -686,7 +686,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                         cells[0].origin_m, cells[0].basis, budget=budget)
                     base_ext, base_cut_rec = P._cut_torque(
                         interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
-                        sphere.network.plate_ids, Q(1), 64, budget)
+                        sphere.network.plate_ids, Q(1), 64, budget, record=interval.record())
 
                     orig_dfa = G.enclose_differential_face_at
                     dfa_done = set()
@@ -707,7 +707,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                             with mock.patch.object(G, 'enclose_differential_face_at', side_effect=stop_dfa):
                                 P._cut_torque(
                                     interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
-                                    sphere.network.plate_ids, Q(1), 64, budget, endpoint_checkpoints=csaves1)
+                                    sphere.network.plate_ids, Q(1), 64, budget, record=interval.record(), endpoint_checkpoints=csaves1)
                     self.assertEqual(len(dfa_done), 2)
                     cstats1 = csaves1.family_stats('trace')
                     self.assertEqual(cstats1['written'], 0)
@@ -720,7 +720,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                     ) as csaves2:
                         resumed_ext, resumed_cut_rec = P._cut_torque(
                             interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
-                            sphere.network.plate_ids, Q(1), 64, budget, endpoint_checkpoints=csaves2)
+                            sphere.network.plate_ids, Q(1), 64, budget, record=interval.record(), endpoint_checkpoints=csaves2)
                         cstats2 = csaves2.family_stats('trace')
                     self.assertEqual((resumed_ext, resumed_cut_rec), (base_ext, base_cut_rec))
                     self.assertEqual(cstats2['hits'], 0)

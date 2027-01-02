@@ -28,7 +28,7 @@ from atlas_tectonics.integration.parallel import selection as S
 from . import component_volume_auto as E
 from . import volume as V
 from . import wall_measures as W
-from atlas_tectonics.integration.coupling.regional_inventory import _width
+from atlas_tectonics.integration.coupling.regional_inventory import _width, boundary_stocks
 from atlas_tectonics.integration.coupling.routing_views import RoutingArena, SupportRoutingRows
 from atlas_tectonics._private.integration.geometry.live_spatial_patch import PackedReceipts
 from atlas_tectonics.integration.resources import canonical_json
@@ -725,6 +725,7 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
     # Scheduling only: the rolling batches of this pass read their own instances of that lookahead.
     interface_batches = S.open_interface_batches(
         _observer, _parallel, lambda count_only=False: _exterior_interface_jobs(components, groups, owned, count_only))
+    by_boundary = boundary_stocks(stocks.values())
     for (_, _, plane), entries in groups.items():
         handled = set()
         for key, name, sign in entries:
@@ -783,15 +784,16 @@ def _route_exterior_surfaces(components, component_keys, boxes, native_at, exclu
             boundary = next(iter(found.values()))
             side = 'left' if boundary['left_plate_id'] == row['plate_id'] else 'right'
             if inward[1]:
-                candidates = [s for s in stocks.values() if s['lineage'].get('kind') == 'declared-finite-shell-birth' and
-                    s['lineage'].get('supply') == boundary['supplies'].get(side) and
-                    s['lineage'].get('source_id') == row['source_key'][0] and s['lineage'].get('sublayer') == row['source_key'][1]]
-                boundary_exchanges.append((candidates[0], key, 'supply', inward, ident, boundary['boundary_id'], plane))
+                candidate = next(s for s in by_boundary['declared-finite-shell-birth', boundary['boundary_id']]
+                    if s['lineage'].get('supply') == boundary['supplies'].get(side) and
+                    s['lineage'].get('source_id') == row['source_key'][0] and s['lineage'].get('sublayer') == row['source_key'][1])
+                boundary_exchanges.append((candidate, key, 'supply', inward, ident, boundary['boundary_id'], plane))
             if outward[1]:
-                candidates = [s for s in stocks.values() if s['lineage'].get('kind') == 'declared-finite-trench-export' and
-                    s['lineage'].get('sink') == boundary['sink'] and
-                    s['lineage']['source_context'].get('plate_id') == row['plate_id']]
-                boundary_exchanges.append((candidates[0], key, 'export', outward, ident, boundary['boundary_id'], plane))
+                candidate = next(s for s in by_boundary['declared-finite-trench-export', boundary['boundary_id']]
+                    if s['lineage'].get('sink') == boundary['sink'] and
+                    s['lineage']['source_context'].get('plate_id') == row['plate_id'])
+                boundary_exchanges.append((candidate, key, 'export', outward, ident, boundary['boundary_id'], plane))
+    del by_boundary
     if _observer is not None:
         _observer.mark('moving-interfaces')
     if interface_batches is not None:

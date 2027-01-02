@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev857 - 2027-01-02
+
+### Changes
+
+- Pressure and trace face queries share one geometry read per scope instead of re-reading it for every face, plate and boundary, and the memory it needs is booked before use. Contact, ridge, trench and port lookups go straight to the matching entry. Results and saved files are unchanged. (#138)
+
 ## 0.1.0.dev856 - 2027-01-02
 
 ### Changes

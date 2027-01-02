@@ -1163,11 +1163,21 @@ def _resolve_tied_circulation(nodes, edges, values, *, potentials=None, expanded
     )
 
 
+def _port_labels(collar, cache):
+    """(axis, end, inward) by port label for one collar cell in this call's dict."""
+    labels = cache.get(collar)
+    if labels is None:
+        labels = {E._hash(dict(collar=collar, axis=axis, end=end, inward=inward)): (axis, end, inward)
+                  for axis in range(3) for end in (0, 1) for inward in (False, True)}
+        cache[collar] = labels
+    return labels
+
+
 def _physical_cell_keys(record, *, stock_keys=None, physical_surfaces=None, arena=None,
                         _validated_transfers=False, include_chart=True):
     """Call-local physical keys; None means no established unique order.
 
-    IDs retrieve geometry or authenticate the finite port constructor. They
+    IDs retrieve geometry or look up the finite port constructor. They
     never enter the ordering key. Restored data can legitimately lack a
     moving segment; absence supplies neither symmetry nor a new refusal.
     """
@@ -1218,31 +1228,14 @@ def _physical_cell_keys(record, *, stock_keys=None, physical_surfaces=None, aren
         if all(d is not None for d in details) and len({d[0] for d in details}) == 1:
             for key, detail in zip(members, details, strict=True):
                 physical[key] = (*base_key, detail)
-    port_candidates = {}
+    port_labels = {}
     for row in rows:
         if row.get('kind') != 'algebraic-port':
             continue
-        parent = row.get('collar_cell_id')
-        collar = physical.get(parent)
-        if arena is not None and type(parent) is str and collar is not None and collar[0] == 0:
+        key, parent = row['cell_id'], row['collar_cell_id']
+        if arena is not None:
             arena.work(12 * (128 + len(parent)))
-        matches = []
-        if type(parent) is str and collar is not None and collar[0] == 0:
-            if parent not in port_candidates:
-                candidates = {}
-                for axis in range(3):
-                    for end in (0, 1):
-                        for inward in (False, True):
-                            digest = E._hash(dict(collar=parent, axis=axis, end=end, inward=inward))
-                            candidates.setdefault(digest, []).append((axis, end, inward))
-                port_candidates[parent] = candidates
-            matches = port_candidates[parent].get(row['cell_id'], [])
-        if len(matches) != 1:
-            if type(parent) is str and collar is not None and collar[0] == 0:
-                ports[row['cell_id']] = None
-            continue
-        ports[row['cell_id']] = (2, cast(tuple, collar)[1], *matches[0])
-        physical[row['cell_id']] = ports[row['cell_id']]
+        ports[key] = physical[key] = (2, cast(tuple, physical[parent])[1], *_port_labels(parent, port_labels)[key])
     classes = {}
     for row in rows:
         key = row['cell_id']
@@ -1516,28 +1509,9 @@ def _close_record(record, start_volumes_m3, budget, *, physical_surfaces=None):
                                      tuple(count(v) for v in voxel),
                                      count(row.get('radial_band')), count(row.get('chart')))
                 elif kind == 'algebraic-port':
-                    # Reserve the label now so duplicate labels cannot disappear
-                    # while the two-pass physical port lookup is constructed.
-                    physical[key] = None
+                    physical[key] = resolved_ports[key]
                 else:
                     raise V.VolumeError('unsupported physical circulation cell kind')
-            for row in rows:
-                if row['kind'] != 'algebraic-port':
-                    continue
-                parent = row.get('collar_cell_id')
-                collar_key = physical.get(parent)
-                if row['cell_id'] in resolved_ports:
-                    physical[row['cell_id']] = resolved_ports[row['cell_id']]
-                    continue
-                # Existing records omit axis/end/inward. Authenticate exactly the
-                # constructor's finite hash preimage; never infer it from volumes,
-                # selected flow, the label's ordering or an arbitrary tie-breaker.
-                order_arena.work(12*(128+len(parent)))
-                matches = [(axis, end, inward) for axis in range(3)
-                           for end in (0, 1) for inward in (False, True)
-                           if E._hash(dict(collar=parent, axis=axis, end=end,
-                                           inward=inward)) == row['cell_id']]
-                physical[row['cell_id']] = (2, cast(tuple, collar_key)[1], *matches[0])
             # Fixed tuple arity plus the actual coordinate limb width bounds
             # each structural comparison. Two N*ceil(log2(N+1)) comparison
             # allowances cover each finite sort, before that sort allocates.

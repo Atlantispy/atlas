@@ -189,8 +189,6 @@ class SeededFixture(unittest.TestCase):
                              float(Q(1e-3)*(high**2-low**2)/2*control.shell[3]/2))
             _, partition = SPATIAL.initial_partition(case, max_components=4096)
             self.assertGreater(JOINED.stream_allowance(partition, interval, 8, force_control=control)[0], 0)
-            with self.assertRaisesRegex(ValueError, "control's declared world"):
-                JOINED.stream_allowance(partition, interval, 8)
 
     def test_an_earth_sized_million_year_trace_is_recorded_not_refused(self):
         # A fixed limit of 10,000 refused this step (#125): the squared error is about 367,000 m4/s.

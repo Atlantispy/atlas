@@ -22,7 +22,7 @@ from atlas_tectonics.integration.geometry import volume as V
 from atlas_tectonics._private.integration.coupling.initial_pressure_force import (
     _pressure_prototype, pressure_torque_width_n_m, reservoir_pressure_inputs, trace_moment_width)
 
-from atlas_tectonics.integration.geometry import wall_measures as W
+from atlas_tectonics.integration.geometry import differential_geometry as G
 
 from atlas_tectonics._validation import TectonicsError
 
@@ -124,116 +124,101 @@ def continuation_pressure_force(case, workflow, prepared_control, *, force_contr
     # endpoint_network is issued GEOMETRY ONLY. No old SphereState/material
     # shadow is constructed around it, and no support is resampled from it.
     network = prior.endpoint_network
-    from atlas_tectonics._private.integration.geometry.partition_routing_patch import compact_continuation_state, continuation_records
-    if compact_continuation_state(partition, spatial_state):
-        # Same order: geometry, selected partition fields, interval, material record.
-        geo, part, accepted, material_state, _compact_owner = continuation_records(
-            current, partition, prior, spatial_state)
-    else:
-        geo, part, accepted = current.record(), partition.record(), prior.record()
-        material_state = spatial_state.record()
     start = network.time_s
     duration = force_control.duration(case)  # Same frozen initial workload, not updated from solved rates/heat.
     end = start+duration
-    if (Q(end)-Q(start) != Q(duration) or current._resource is not budget or
-            partition._resource is not budget or prior._resource is not budget or
-            geo['accepted_interval_id'] != prior.interval_id or
-            geo['network_id'] != network.network_id or
-            part['scope'] != 'physical-interval' or part['interval_id'] != prior.interval_id or
-            part['endpoint_network_id'] != network.network_id or
-            W._decode(geo['time_s']) != Q(start) or
-            W._decode(accepted['end_time_s']) != Q(start) or
-            W._decode(part['end_time_s']) != Q(start) or
-            spatial_state.time_s != start or state.native_state.descriptor()['time_s'] != start or
-            geo['accepted_support_id'] != material_state['support_id'] or
-            geo['accepted_trajectory_id'] != material_state['trajectory_id']):
-        raise TectonicsError('current force continuation has stale geometry, material, trajectory or clock')
-    source_sphere = case['source'][0]
-    force_control.boundary(source_sphere.network)
-    boundary = force_control.boundary(network)
-    plates = boundary.left_plate_id, boundary.right_plate_id
-    from atlas_tectonics._private.integration.funding_transfer import for_workflow
-    _funding_transfer = for_workflow(workflow)
-    datum = RadialDatum(10., 1., 1., 7., 1.1, 0.,
-        'synthetic constant-magnitude radial gravity; zero outer load; fixed support sphere')
-    if 'radial_datum' in case:  # a seeded world's radius and support sphere; the line above stays a derivation anchor
-        from dataclasses import replace as _replace
-        datum_spec = case['radial_datum']
-        datum = datum_spec if isinstance(datum_spec, RadialDatum) else _replace(
-            datum, reference_radius_m=datum_spec[0], support_radius_m=datum_spec[1])
-    with _pressure_prototype(native, budget) as prototype:
-        # This is the SAME externally authored pressure, not a hydrostatic
-        # profile inferred from depleted/mixed reservoir stocks or locations.
-        p0, gradient_pa_m, origin_world_m, pressure_source = reservoir_pressure_inputs(case, funding, collar, budget)
-        reservoir = P.prescribe_reservoir_pressure(funding, collar, prototype,
-            pressure_at_origin_pa=p0, gradient_pa_m=gradient_pa_m, origin_world_m=origin_world_m,
-            source=pressure_source, budget=budget,
-            _runtime_funding_transfer=_funding_transfer)
-        layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
-        torque_width = pressure_torque_width_n_m(layer, **case.get('torque_width_args', {}))
-        pressure = P.differential_pressure_forcing(source_sphere, network, current, funding,
-            collar, state, spatial_state, prototype, datum, reservoir,
-            supports=partition.supports, endpoint='end',
-            exterior_parent_state_id=state.result_id, max_torque_width_n_m=torque_width,
-            endpoint_checkpoints=endpoint_checkpoints,
-            max_operator_error=Q(1, 10**20), max_leaves=pressure_max_leaves, budget=budget,
-            _runtime_funding_transfer=_funding_transfer)
-        # Only the material pressure is updated. These literal external torques,
-        # drag coefficient/radius and reservoir pressure stay exactly authored.
-        torques = force_control.torques(network)
-        drag = case.get('basal_drag_pa_s_m', .001)
-        forcing = F.authored_forcing(network, torques, drag=drag)
-        prepared = D.prepare(network, forcing)
-        interval = network.step, network.step+1, start, end
-        exterior = D.balance(network, forcing, prepared=prepared,
-            parent_state_id=state.result_id, interval=interval)
-        basis, global_basis = force_control.basis(network, plates)
-        moment_width = trace_moment_width(native)
-        _retain_trace_inputs(before['intervals']+1, partition, case['volume_map'],
-            dict(plate_ids=list(plates), endpoint='current', open_side='z0', max_moment_width=V._encoded(moment_width),
-                 max_volume_width=V._encoded(Q(0)), max_leaves=current_trace_max_leaves), budget)
-        with _current_trace(before['intervals']+1, prototype, case['volume_map'], current,
-                layer, network=network,
-                plate_ids=plates, endpoint='current', open_side='z0',
-                max_moment_width=moment_width, max_volume_width=0, max_leaves=current_trace_max_leaves,
-                component_partition=partition, endpoint_checkpoints=endpoint_checkpoints, budget=budget) as trace, \
-             T.DifferentialPlateBoundaryLift(network, prototype, case['volume_map'], trace,
-                boundary.boundary_id, angular_rate_basis=basis,
-                map_source='actual complete material component masks',
-                constraint_source=force_control.constraint_source,
-                **T.REPORT_ONLY_TRACE_LIMITS, budget=budget) as lift, \
-             R.PreparedRegionalDriving(network, forcing, exterior, prepared, lift, budget=budget,
-                differential_pressure=pressure, pressure_native=prototype,
-                global_angular_rate_basis=global_basis,
-                global_constraint_source=force_control.constraint_source) as driver:
-            provenance = dict(scope='prepared current-state differential continuation, not an accepted next interval',
-                workflow_id=workflow.workflow_id, accepted_head=before['head'],
-                parent_state_id=state.result_id, native_state_id=state.native_state.result_id,
-                spatial_state_id=spatial_state.state_id, prior_interval_id=prior.interval_id,
-                partition_id=partition.partition_id, current_geometry_id=current.geometry_id,
-                network_id=network.network_id, interval=list(interval),
-                pressure_id=pressure.forcing_id, forcing_id=forcing.forcing_id,
-                exterior_prepared_id=prepared.prepared_id,
-                authored=dict(torque_n_m=torques, basal_drag_pa_s_m=drag,
-                    basal_drag_radius_m=prepared.basal_drag_radius_m,
-                    reservoir_pressure_pa=float(p0),
-                    reservoir_gradient_pa_m=[float(v) for v in gradient_pa_m],
-                    extra_body_force_n_m3=0., extra_heat_source_w_m3=0., datum=datum.record(),
-                    angular_subspace=force_control.constraint_source,
-                    **({'reservoir_origin_world_m': [float(v) for v in origin_world_m]}
-                       if 'reservoir_pressure' in case else {})),
-                updated=['native and positioned exterior component mass, enthalpy and EOS density',
-                    'actual accepted boundary/ownership masks and current network drag geometry',
-                    'pressure torque and source-bound physical Q2 trace'],
-                constitutive='prototype supplies geometry/reference only; next actual mechanics refreshes retained T/history',
-                source_role='immutable funding coverage/identity only; no initial field or finite-stock refill')
-            extra = {}
-            if force_control.interval_predictor_proposals:
-                from atlas_tectonics._private.integration.runtime_interval_predictor import interval_predictor
-                extra['predictor'] = interval_predictor(case, network=network, current=current,
-                    prototype=prototype, forcing=forcing, exterior=exterior, prepared=prepared, pressure=pressure,
-                    plates=plates, boundary=boundary, basis=basis, global_basis=global_basis,
-                    force_control=force_control, endpoint_checkpoints=endpoint_checkpoints)
-            return prepared_control(driver=driver, pressure=pressure, datum=datum,
-                current=current, partition=partition, prior_interval=prior, network=network,
-                state=state, spatial_state=spatial_state, owner=owner, provenance=provenance, **extra)
+    if Q(end)-Q(start) != Q(duration):
+        raise TectonicsError('current force continuation clock cannot represent its interval duration')
+    # One funded read of the geometry for the pressure step and the current trace.
+    with G._OwnedDecode(current, budget, category='continuation-geometry-record') as (geo, release_geo):
+        source_sphere = case['source'][0]
+        force_control.boundary(source_sphere.network)
+        boundary = force_control.boundary(network)
+        plates = boundary.left_plate_id, boundary.right_plate_id
+        from atlas_tectonics._private.integration.funding_transfer import for_workflow
+        _funding_transfer = for_workflow(workflow)
+        datum = RadialDatum(10., 1., 1., 7., 1.1, 0.,
+            'synthetic constant-magnitude radial gravity; zero outer load; fixed support sphere')
+        if 'radial_datum' in case:  # a seeded world's radius and support sphere; the line above stays a derivation anchor
+            from dataclasses import replace as _replace
+            datum_spec = case['radial_datum']
+            datum = datum_spec if isinstance(datum_spec, RadialDatum) else _replace(
+                datum, reference_radius_m=datum_spec[0], support_radius_m=datum_spec[1])
+        with _pressure_prototype(native, budget) as prototype:
+            # This is the SAME externally authored pressure, not a hydrostatic
+            # profile inferred from depleted/mixed reservoir stocks or locations.
+            p0, gradient_pa_m, origin_world_m, pressure_source = reservoir_pressure_inputs(case, funding, collar, budget)
+            reservoir = P.prescribe_reservoir_pressure(funding, collar, prototype,
+                pressure_at_origin_pa=p0, gradient_pa_m=gradient_pa_m, origin_world_m=origin_world_m,
+                source=pressure_source, budget=budget,
+                _runtime_funding_transfer=_funding_transfer)
+            layer = V.RadialLayer(*case.get('radial_layer', (10, 0, 3)), budget=budget)
+            torque_width = pressure_torque_width_n_m(layer, **case.get('torque_width_args', {}))
+            pressure = P.differential_pressure_forcing(source_sphere, network, current, funding,
+                collar, state, spatial_state, prototype, datum, reservoir,
+                geometry_record=geo, supports=partition.supports, endpoint='end',
+                exterior_parent_state_id=state.result_id, max_torque_width_n_m=torque_width,
+                endpoint_checkpoints=endpoint_checkpoints,
+                max_operator_error=Q(1, 10**20), max_leaves=pressure_max_leaves, budget=budget,
+                _runtime_funding_transfer=_funding_transfer)
+            # Only the material pressure is updated. These literal external torques,
+            # drag coefficient/radius and reservoir pressure stay exactly authored.
+            torques = force_control.torques(network)
+            drag = case.get('basal_drag_pa_s_m', .001)
+            forcing = F.authored_forcing(network, torques, drag=drag)
+            prepared = D.prepare(network, forcing)
+            interval = network.step, network.step+1, start, end
+            exterior = D.balance(network, forcing, prepared=prepared,
+                parent_state_id=state.result_id, interval=interval)
+            basis, global_basis = force_control.basis(network, plates)
+            moment_width = trace_moment_width(native)
+            _retain_trace_inputs(before['intervals']+1, partition, case['volume_map'],
+                dict(plate_ids=list(plates), endpoint='current', open_side='z0', max_moment_width=V._encoded(moment_width),
+                     max_volume_width=V._encoded(Q(0)), max_leaves=current_trace_max_leaves), budget)
+            with _current_trace(before['intervals']+1, prototype, case['volume_map'], current,
+                    layer, geometry_record=geo, network=network,
+                    plate_ids=plates, endpoint='current', open_side='z0',
+                    max_moment_width=moment_width, max_volume_width=0, max_leaves=current_trace_max_leaves,
+                    component_partition=partition, endpoint_checkpoints=endpoint_checkpoints, budget=budget) as trace, \
+                 T.DifferentialPlateBoundaryLift(network, prototype, case['volume_map'], trace,
+                    boundary.boundary_id, angular_rate_basis=basis,
+                    map_source='actual complete material component masks',
+                    constraint_source=force_control.constraint_source,
+                    **T.REPORT_ONLY_TRACE_LIMITS, budget=budget) as lift, \
+                 R.PreparedRegionalDriving(network, forcing, exterior, prepared, lift, budget=budget,
+                    differential_pressure=pressure, pressure_native=prototype,
+                    global_angular_rate_basis=global_basis,
+                    global_constraint_source=force_control.constraint_source) as driver:
+                geo = None
+                release_geo()
+                provenance = dict(scope='prepared current-state differential continuation, not an accepted next interval',
+                    workflow_id=workflow.workflow_id, accepted_head=before['head'],
+                    parent_state_id=state.result_id, native_state_id=state.native_state.result_id,
+                    spatial_state_id=spatial_state.state_id, prior_interval_id=prior.interval_id,
+                    partition_id=partition.partition_id, current_geometry_id=current.geometry_id,
+                    network_id=network.network_id, interval=list(interval),
+                    pressure_id=pressure.forcing_id, forcing_id=forcing.forcing_id,
+                    exterior_prepared_id=prepared.prepared_id,
+                    authored=dict(torque_n_m=torques, basal_drag_pa_s_m=drag,
+                        basal_drag_radius_m=prepared.basal_drag_radius_m,
+                        reservoir_pressure_pa=float(p0),
+                        reservoir_gradient_pa_m=[float(v) for v in gradient_pa_m],
+                        extra_body_force_n_m3=0., extra_heat_source_w_m3=0., datum=datum.record(),
+                        angular_subspace=force_control.constraint_source,
+                        **({'reservoir_origin_world_m': [float(v) for v in origin_world_m]}
+                           if 'reservoir_pressure' in case else {})),
+                    updated=['native and positioned exterior component mass, enthalpy and EOS density',
+                        'actual accepted boundary/ownership masks and current network drag geometry',
+                        'pressure torque and source-bound physical Q2 trace'],
+                    constitutive='prototype supplies geometry/reference only; next actual mechanics refreshes retained T/history',
+                    source_role='immutable funding coverage/identity only; no initial field or finite-stock refill')
+                extra = {}
+                if force_control.interval_predictor_proposals:
+                    from atlas_tectonics._private.integration.runtime_interval_predictor import interval_predictor
+                    extra['predictor'] = interval_predictor(case, network=network, current=current,
+                        prototype=prototype, forcing=forcing, exterior=exterior, prepared=prepared, pressure=pressure,
+                        plates=plates, boundary=boundary, basis=basis, global_basis=global_basis,
+                        force_control=force_control, endpoint_checkpoints=endpoint_checkpoints)
+                return prepared_control(driver=driver, pressure=pressure, datum=datum,
+                    current=current, partition=partition, prior_interval=prior, network=network,
+                    state=state, spatial_state=spatial_state, owner=owner, provenance=provenance, **extra)

@@ -838,6 +838,52 @@ def _equivariant_workspace(n):
     return 65536 + 8 * arrays + 64 * _integer_storage(bits)
 
 
+def _contact_sides(sides, cell_ids, plates, rows):
+    """Test whether two neighbours lie on opposite sides of a heat contact; None when no contacts exist."""
+    if not sides:
+        return None
+    fixed = [side for side in sides if side[0] == 'cells']
+    if not fixed:
+        fixed_pair = None
+    elif len(fixed) == 1:
+        left, right = map(set, fixed[0][1:])
+
+        def fixed_pair(i, j):
+            a, b = cell_ids[i], cell_ids[j]
+            return a in left and b in right or a in right and b in left
+    else:
+        left, right = {}, {}      # cell: one bit for each fixed contact it lies on
+        for k, side in enumerate(fixed):
+            bit = 1 << k
+            for at, cells in zip((left, right), side[1:], strict=True):
+                for cid in cells:
+                    at[cid] = at.get(cid, 0) | bit
+
+        def fixed_pair(i, j):
+            a, b = cell_ids[i], cell_ids[j]
+            return bool((left.get(a, 0) & right.get(b, 0)) or (right.get(a, 0) & left.get(b, 0)))
+    whole, split = set(), set()      # facing plates, and facing plates or collar halves (0/1)
+    for side in sides:
+        if side[0] != 'plates':
+            continue
+        _, a, b, collar = side
+        if collar:      # supported two-half collar only (8 cells: halves 0 and 1)
+            ends = [(plate, *(h for h in (0, 1) if side[1 + h] == plate)) for plate in (a, b)]
+            split.update(pair for x in ends[0] for y in ends[1] for pair in ((x, y), (y, x)))
+        else:
+            whole.update(((a, b), (b, a)))
+    if not whole and not split:
+        return fixed_pair
+    ends = plates if not split else [row['index'] // 4 if row.get('kind') == 'collar' else plate
+                                     for row, plate in zip(rows, plates, strict=True)]
+
+    def moving_pair(i, j):
+        return (plates[i], plates[j]) in whole or (ends[i], ends[j]) in split
+    if fixed_pair is None:
+        return moving_pair
+    return lambda i, j: fixed_pair(i, j) or moving_pair(i, j)
+
+
 class PreparedSpatialTransport:
     """One geometry interval, reusable for independent current material fields.
 
@@ -900,6 +946,12 @@ class PreparedSpatialTransport:
                 heat_contact_sides or rwall_cells or mixed_receiver_donors or origin_start_k)
             if heat_mask:
                 ordering_bytes += 8 * _width((heat_contact_sides, rwall_cells, mixed_receiver_donors, origin_start_k))
+                fixed_count = fixed_len = 0
+                for side in heat_contact_sides:
+                    if side[0] == 'cells':
+                        fixed_count += 1
+                        fixed_len += len(side[1]) + len(side[2])
+                ordering_bytes += fixed_count // 7 * fixed_len
             plm_extra = _plm_geometry_capacity(start_mesh, transfer_geometry)
             plan_bytes += 256 * len(rows) + 256 * len(faces) + plm_extra // 2
             plan_scratch += ordering_bytes + plm_extra
@@ -1211,22 +1263,7 @@ class PreparedSpatialTransport:
             mixed = set(mixed_receiver_donors)
             shortened = {}
             shortened_bytes = 0
-            static = [(set(s[1]), set(s[2])) for s in heat_contact_sides if s[0] == 'cells']
-            moving = [s for s in heat_contact_sides if s[0] == 'plates']
-            halves = [row['index'] // 4 if row.get('kind') == 'collar' else None for row in rows] if moving else ()
-
-            def _opposite_side(i, j):
-                for left, right in static:
-                    if ((cell_ids[i] in left and cell_ids[j] in right)
-                            or (cell_ids[i] in right and cell_ids[j] in left)):
-                        return True
-                for side in moving:
-                    _, left, right, collar = side
-                    a = side[1 + halves[i]] if collar and halves[i] is not None else plates[i]
-                    b = side[1 + halves[j]] if collar and halves[j] is not None else plates[j]
-                    if (a == left and b == right) or (a == right and b == left):
-                        return True
-                return False
+            opposite = _contact_sides(heat_contact_sides, cell_ids, plates, rows)
 
             heat_plan = self._guard.enter_context(_ResizableLease(self._budget, category='spatial-transport-plan'))
             heat_plan.resize(64 + 8 * nc + _width((heat_contact_sides, rwall_cells)))
@@ -1241,7 +1278,8 @@ class PreparedSpatialTransport:
                     bypassed[i] = 'mixed'
                 else:
                     nbrs = stencil[0]
-                    kept_h = tuple(j for j in nbrs if cell_ids[j] not in walls and not _opposite_side(i, j))
+                    kept_h = (tuple(j for j in nbrs if cell_ids[j] not in walls) if opposite is None else
+                              tuple(j for j in nbrs if cell_ids[j] not in walls and not opposite(i, j)))
                     origin = origin_start_k.get(cid) if origin_start_k else None
                     if origin_start_k and any(origin_start_k.get(cell_ids[j]) != origin for j in kept_h):
                         bypassed[i] = 'origin'
@@ -1251,6 +1289,7 @@ class PreparedSpatialTransport:
                         shortened_bytes += size
                         shortened[i] = kept_h
             heat_plan.resize(heat_plan.count + 1024 + 112 * len(bypassed))
+            del opposite
         elig_by_cell = [() for _ in range(nc)]
         face_offsets = {}
         tgeom = transfer_geometry or {}
