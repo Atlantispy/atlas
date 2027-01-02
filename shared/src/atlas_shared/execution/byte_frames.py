@@ -14,6 +14,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from atlas_shared.execution.save_points import flush_file
+
 SUFFIX = '.b2frame'
 CHUNK = 16 << 20
 LEVEL = 5
@@ -50,6 +52,8 @@ def write(path, raw, *, threads=1, level=LEVEL, digest=True):
                             frame.append_data(chunk)
         finally:
             del frame
+        with pending.open('r+b') as stream:
+            flush_file(stream)
         publish(pending, target)
     finally:
         pending.unlink(missing_ok=True)

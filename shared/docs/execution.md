@@ -66,7 +66,7 @@ must be released before either transfer. Closing provides no durability guarante
 
 [`save_points.py`](../src/atlas_shared/execution/save_points.py)
 
-- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L280) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1638) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
+- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L281) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1638) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
 - Use `FramedLog.count_retained` for inactive quota counts and `scan_entries` for verified content. A subsequent `read_entry(verify=False)` requires a verified scan and uninterrupted ownership of the folder lock.
 
 - `producer_save_key`, `prepare_producer_key`: the binding bytes and key of a saved result.
@@ -74,7 +74,7 @@ must be released before either transfer. Closing provides no durability guarante
 - `FramedLog`: an append-only file of saved results, written in compressed groups that each carry their own digest. It also reads and continues the plain frames and commit records of earlier builds. `file_bytes` is the size on disk.
 - `DirectoryLock`: the one writer of a save folder, held through `owner.lock`.
 - `canonical`, `parse_digest`, `plain_path`, `absolute_path`: canonical JSON and digest parsing. `absolute_path` returns a lexical absolute path. `plain_path` also rejects a link or junction at the leaf only.
-- `atomic_write`, `replace_with_retry`: exclusive sibling-temp atomic replacement (`attempts=1` default) and Windows `PermissionError` retry (`replace_with_retry` defaults to `attempts=50`).
+- `atomic_write(..., durable=False)`, `replace_with_retry(..., replace=None)`: exclusive sibling-temp atomic replacement (`attempts=1` default) and Windows `PermissionError` retry (`replace_with_retry` defaults to `attempts=50`).
 - `flush_file`, `durable_replace`, `durable_move`, `ordinary_path`, `ordinary_info`, `ordinary_leaf`: flush buffers, link/hard-link checks and durable rename/replace (`MoveFileExW` write-through on Windows, parent-directory `fsync` elsewhere).
 - `save_root`, `relocate`, `relocate_profile`, `profile_relocation`, `workspace_holding`: a save's own root as written, the workspace holding a package folder at a profile's relative `native_root`, and its recorded absolute paths (and a profile's) rebased lexically, without file access, from the one root each record was written at onto where a shared or moved save now is; `keep` names keys holding a record's own history (partial, #126).
 - `SavePointCorrupt`, `SavePointRefused`: a damaged file (never repaired) and a request that cannot be honoured.
@@ -93,7 +93,7 @@ must be released before either transfer. Closing provides no durability guarante
 
 [`byte_frames.py`](../src/atlas_shared/execution/byte_frames.py)
 
-- `write`, `read`, `publish`: exact bytes to and from one Blosc2 zstd frame file, published atomically.
+- `write`, `read`, `publish`: exact bytes to and from one Blosc2 zstd frame file, published atomically. `write` uses `flush_file` on the closed frame reopened for writing before `publish`.
 - `scratch_bytes(threads)`: the codec's working-memory allowance for `write`.
 
 [`run_layout.py`](../src/atlas_shared/execution/run_layout.py) and [`run_logging.py`](../src/atlas_shared/execution/run_logging.py)
@@ -153,10 +153,10 @@ must be released before either transfer. Closing provides no durability guarante
   producing build beside the result as provenance.
 - A schedule decides from estimates only. It never computes, validates or adopts a result; the
   session and issuer do that at the parent's serial position, as without a schedule.
-- `byte_frames` publishes a name only if nothing holds it; of two writers one is refused and
+- `byte_frames` flushes contents without syncing the parent directory and publishes a name only if nothing holds it; of two writers one is refused and
   neither file is harmed. The caller reserves `scratch_bytes` around `write`.
 - `BoundedLRUMemo.put` skips an entry larger than the cap and evicts oldest entries first.
 - Profiling is diagnostic: once recording has started, an error in `collect`, `checkpoint` or event
   emission disables recording and never replaces a scientific result,
   cancellation or exception. A journal write error closes the log silently.
-- `atomic_write` unconditionally creates an exclusive per-invocation sibling temporary file (`delete=False`), removes only that temporary file on error, and calls `replace_with_retry` forwarding the caller's `attempts` (`atomic_write` defaults to `attempts=1`; `replace_with_retry` defaults to `50` total tries); `durable_replace` and `durable_move` require link-free ordinary paths and request write-through rename without establishing a hardware power-loss guarantee (on Windows `MoveFileExW` enforces non-replacement atomically; on POSIX `durable_move` relies on exclusive caller directory ownership).
+- `atomic_write` with `durable=True` selects a write-through replacement via `replace_with_retry` while retaining the file sync settings. Each call creates an exclusive per-invocation sibling temporary file (`delete=False`), removes only that temporary file on error, and calls `replace_with_retry` forwarding the caller's `attempts` (`atomic_write` defaults to `attempts=1`; `replace_with_retry` defaults to `50` total tries); `durable_replace` and `durable_move` require link-free ordinary paths and request write-through rename without establishing a hardware power-loss guarantee (on Windows `MoveFileExW` enforces non-replacement atomically; on POSIX `durable_move` relies on exclusive caller directory ownership).

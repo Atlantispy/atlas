@@ -38,6 +38,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from hashlib import sha256
 from pathlib import Path
 
@@ -50,7 +51,7 @@ if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('at
 from atlas_tectonics._private.integration import reopen_prepared_restart as RO
 from atlas_shared.execution import profiling
 from atlas_shared.execution.run_logging import emit
-from atlas_shared.execution.save_points import durable_replace, flush_file
+from atlas_shared.execution.save_points import durable_move, durable_replace, flush_file
 from atlas_tectonics._private.integration import run_fresh_interval as F
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
@@ -592,7 +593,7 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
     with output.open('x', encoding='utf8') as stream:
         json.dump(record, stream)
     G = sources.module('private_heat_continuation_guard_r3')
-    save = lambda: G._write(output, record)
+    save = lambda durable=False: G._write(output, record, durable=durable)
     try:
         guard = G.ContinuationGuard(output, record, save, **SG.child_limits(start_gate))
         context = json.loads(os.environ[G.ENV])
@@ -642,7 +643,7 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
                 except BaseException as error:  # noqa: BLE001 - preserve close and earlier failures
                     record['errors'].append(_reader_error(error))
             record['status'] = _reader_status(record['errors'], mode, reuse)
-            save()
+            save(durable=True)
 
     return 0 if not record['errors'] else 1
 
@@ -768,9 +769,19 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
               **({'recorded': recorded} if recorded else {}),
               **({} if reuse is None else {'reuse_previous_run': reuse['record']}),
               'production_acceptance': False, 'independent_process_reopen': not errors}
-    with final.open('x', encoding='utf8') as stream:
-        json.dump(result, stream, indent=2, sort_keys=True, allow_nan=False)
-        stream.write('\n')
+    stream = tempfile.NamedTemporaryFile(
+        mode='w', dir=final.parent, prefix=f'.{final.name[:64]}.', suffix='.tmp',
+        delete=False, encoding='utf-8', newline=None)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            json.dump(result, stream, indent=2, sort_keys=True, allow_nan=False)
+            stream.write('\n')
+            flush_file(stream)
+        durable_move(temporary, final)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     print(json.dumps({'status': result['status'], 'verdict_sha256': verdict_sha256,
                       'width_gate_passed': result['width_gate_passed'], 'errors': errors}), flush=True)
     return 0 if not errors else 1

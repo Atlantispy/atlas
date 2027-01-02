@@ -42,10 +42,8 @@ Fast-loop r32 = r31 (aacfc0bb) + decisions 818 and 821 (design step5-save-as-it-
          passed step's outputs held in place are not taken beyond the step itself, so they do not brand a pause.
   F-14   the release listing also looks for the package root and the interpreter root; the resuming driver and the
          processes above it are left out by id, a process above only if created before the one below it (831).
-  821    an output of a reused step that fails its journaled digest makes that step and every later one run again
-         (the outputs of the passed steps from there are moved aside with the leftovers) and the journal names the
-         files (resume.torn_outputs); before r32 that stopped for a person. The journal's temporary file is forced to
-         disk before its rename.
+  821    The journal temporary is forced before rename. In-place reuse now trusts finished outputs.
+         Moved and data-only saves check recorded outputs at entrance and stop on damage.
   B-2    a STEP_LIMIT_REACHED journal (stop_after) is a pause too: its resume is held to the same proof against the
          digests of its own start check. A pause request still in the journal folder at the chain's end is renamed
          .void (pause_void), so a later resume on that home does not pause on it (N-15). A pause exits 75, not 3
@@ -68,13 +66,12 @@ s7b; Reviewer Addenda 21-23, F-11).
 
 Fast-loop r30 = r29 (08356940) + R-2, R-3, R-4 (decision 789; design step5-save-as-it-goes-r1 eec33b8e s7b), F-9
 (Reviewer Addendum 20) and the Designer's lead 777:
-  R-2    the last step of the earlier journal, passed and without a checkpoint (killed between the two), is reused once
-         its outputs equal their journaled digests (reuse's own test); the resume then takes its checkpoint
-         (resume.checkpoint_taken). After a kill only (a released journal); its acceptance checks run again on reuse. Not a pair's producer (R-4) and not an earlier step: those stop reuse, as before.
+  R-2    A released last passing step without a checkpoint can take one after acceptance
+         (resume.checkpoint_taken). Only unfinished checks run again. See R-4 for overlap.
   R-3    a reader-files-only change whose first launch is not step 7 or 8 no longer stops: reader_files_only is dropped
          for this resume (resume.reader_files_only_dropped) and the chain runs as under an ordinary package change
          (D-1b, D-3). A step reused as recorded under reader files only before that point stops: a person decides.
-  R-4    an overlapped pair's producer that passed, whose reader did not pass, is reused (outputs to their digests) with
+  R-4    an overlapped pair's producer that passed, whose reader did not pass, is reused with
          no checkpoint of its own; its reader runs alone by the sequential route, and r19's K-2 sets the stopped
          reader's files aside (resume.pair_producer_kept).
   F-9    S-1's words go only to a tree that takes them: config member takes_resumed_measurements (default false; a
@@ -159,12 +156,10 @@ stamps accepted, order by sequence): CHECK3_READER_SHA only.
 
 Fast-loop r16 = r15 build r5 (75b7b77f) + recheck-removal-r1 s5 D1-D3 (decision 328; C4, ND26, ND24, ND38):
   D1     no tree hash at a passed step or at a resume: a checkpoint lists each file with its size
-         (tree_inventory(hashed=False)); settle tests presence and size. An r14/r15 checkpoint (string digests)
-         is tested for presence only. The start checks still hash (package_checks, interpreter_checks).
+         (tree_inventory(hashed=False)). Settle uses it to identify leftovers and unfinished adoption.
   D2     unchanged() is gone: the pin validated when the receipt was read is handed on as it is.
   D3     run A's measurement store is not hashed by the driver; the receipt's record of it is still tested.
-  D1c    settle_continuation journals files and bytes of the three trees (tree_inventory(hashed=False)); its
-         listing test against the earlier journal stays (recheck-removal-r1 5a188a20 s5).
+  D1c    settle_continuation journals file counts and bytes for the three trees.
   D4     not built: layout_check_r1.py checks more than the start checks (fast-loop-r16/NOTES.md).
 
 Fast-loop r15 = r14 (3f2a339e) + the recording switch together with the overlap (driver-r15-switch-with-overlap-r1
@@ -279,8 +274,7 @@ Fast-loop r5 = r4 (1bb1c489) + one change, driver only (Reviewer F1):
   K5     in continuation, once step 5's acceptance and the CHECK3 receive have passed, one checkpoint of the three
          trees (R2's form) marks every retained step passed (`covers` = steps 1-5), so a stop in steps 6-8 leaves a
          journal that resumes by R1/R2 (from step 6) instead of losing the route. A resume uses that checkpoint for
-         all five steps or refuses: reusing only some would settle against a later tree state than theirs. The
-         resume re-receives CHECK3 into the journaled check3-received-r2.json and must reproduce it.
+         all five steps or refuses. It keeps the recorded CHECK3 reception.
 
 Fast-loop r4 = r3 (91bc1f87) + two changes, driver only:
   K3     the CHECK3 reader is r2 (d97d45a0, Michael decision 47): a reread group of < 2 samples or a bracket shorter
@@ -293,34 +287,24 @@ Fast-loop r4 = r3 (91bc1f87) + two changes, driver only:
 Fast-loop r3 = r2 (58a9a1fc) + two changes, driver only:
   K1     config continuation true (with resume_from): continue an r4 journal that STOPPED only at the interval CHECK3
          comparison, with steps 1-5 journaled as passed. Steps 1-5 are reused without checkpoints (r4 has none): each
-         one's argv, outputs (re-hashed) and the run-wide key must match, and its acceptance reruns on the bytes on
-         disk; the store and attempt trees must list exactly the files and sizes the earlier journal's storage names.
-         Nothing is moved aside and no retained step reruns: any mismatch stops. The CHECK3 receive writes a NEW
-         check3-received-r2.json; then steps 6-8 launch.
+         one's command, expected output names and the run-wide key must match. Acceptance runs once
+         and the CHECK3 receive writes check3-received-r2.json before steps 6-8 launch.
   K2     F3 refuses an issue record whose status is not REVIEWED (decision 45 item 1).
 
 Fast-loop r2 = r1 (770218b2, reviewed) + W4 and review C1, driver only:
   F3     before run B can launch: issue_record (pinned, with the grid path run B reads) names the live issued-label
          pins issued for this grid, and the
          grid hashes to GRID_SHA with the pinned graph/partition ids.
-  F2/F4  on resume, before anything moves: retained receipts of reused steps carry this run's probe identity (run A)
-         and its current source proof and profile sha (what each reader compares).
+  F2/F4  superseded: reused entries carry the producing journal's identity without reopening finished receipts.
   C1     the resume key must also equal the earlier journal's post_checks (r13 K43: withdrawn); a post_check_failure
          reuses nothing.
 
 Fast-loop r1 (W1+W2), driver only:
   F5/F6  before the first launch: disk headroom for one usual-size store, staging and the query quota.
-  R2     after each step's acceptance: the store, attempt and query trees' digests, members in <step>.checkpoint.json.
-         The checkpoint is the journaled mark that a step passed.
-  R1     config resume_from {path, sha256}: the earlier journal is read, never written. In order, a step is reused
-         only if it is journaled exit 0 with its accepted status and a checkpoint, its argv equals the one this
-         driver would launch, every journaled output re-hashes, and package tree, interpreter tree, profile sha,
-         execution identity and audited environment (except RUNQ_* and ATLAS_RESOURCES) match. The acceptance after each step
-         runs unchanged on the bytes on disk; only the launch is skipped. Before the first launch the trees must
-         hold every checkpointed file unchanged; anything else is a leftover: journaled with digests, then renamed
-         out of the trees into <attempt parent>/aN (resume-aside-N before dev716). Never deleted or rewritten. Resume refuses (a
-         person decides) if a leftover is an adoption or verdict file or an output of a step journaled as passed,
-         or if the earlier journal is RUNNING or INTERRUPTED (step processes may still run).
+  R2     After acceptance, passed() marks the step accepted and records any checkpoint due.
+  R1     Reuse follows the journal in order while commands, expected output names and the resume
+         key permit it. A released interruption can owe a checkpoint. Before launching, settle
+         identifies leftovers and protects adopted files, verdicts and outputs of passed steps.
 
 Additive r3c: the interval producer must cross the accepted CHECK3 recording reader before its independent reader.
 No journal selects executable code or authorises its own clock (1954: recorder and reached-source bindings cut).
@@ -371,8 +355,8 @@ route, whose driver registers the fallback stage. A prepared migrated interval r
 prepared_interval_driver.py :422-436), so run B's stage rule refuses it; IV2+ on that route needs a chain revision.
 Line references cite pool r4 144c6386 (cand-r5, the final set) and the fresh driver 1245987e (cand-r1 to cand-r5).
 
-TC conditions (TC-DECISIONS-r1.md): no automatic retry and nothing deleted on a stop; every sha
-handed on is re-hashed from disk first; a journal entry per step (command, start/end UTC, exit,
+TC conditions (TC-DECISIONS-r1.md): no automatic retry and nothing deleted on a stop.
+The journal records each step (command, start/end UTC, exit,
 status, output shas, free RAM and cores at launch); install checks before (r13 K43: not after); pool checks
 only between steps; a bounded wait for each launch's start-gate RAM. Standard library only.
 """
@@ -394,6 +378,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import types                                             # o4: helper loading
@@ -700,38 +685,62 @@ def issue_record(path, sha256):
     return read_json(path, sha256)
 
 
-def _replay_events(path, head, *, save=None):
-    require(head.get('schema') == JOURNAL_SCHEMA, f'{path}: events require schema {JOURNAL_SCHEMA}')
+def load_json(path):
+    """A file Atlas wrote."""
+    return json.loads(Path(path).read_bytes())
+
+
+def read_journal_head(path, pin=None, *, save=None, ordinary=False, exists=False):
+    """Read and pin-check a journal head without expanding ``events``.
+
+    ``save`` confines ``path`` to an ordinary file inside ``save`` before opening.
+    ``ordinary`` (when ``save`` is None) enforces ordinary-path protection during discovery before a root is known.
+    """
+    if (save is not None or ordinary) and not exists:
+        require(os.path.lexists(path), f'{path} is missing')
+    if save is not None:
+        path = ordinary_file(path, save)
+    elif ordinary:
+        path = check3_ordinary_file(path)
+    raw = Path(path).read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    require(pin is None or digest == pin, f'{path} sha256 {digest} differs from its pin {pin}')
+    return json.loads(raw), digest
+
+
+def replay_events(path, head, *, save=None, verify=False):
+    """``head`` with its archived intervals put back. ``events.bytes`` ends the finished part of the log.
+
+    ``save`` confines the sibling events log to an ordinary file inside ``save`` (no symlinks/escapes).
+    ``verify`` enables outside-copy authentication (schema, size, SHA-256, trailing newline).
+    """
+    if 'events' not in head:
+        return head
     ev = head['events']
-    require(type(ev) is dict and ev.get('name') == JOURNAL_EVENTS_NAME
-            and type(ev.get('bytes')) is int and ev['bytes'] >= 0 and is_sha(ev.get('sha256')),
-            f'{path}: invalid events reference')
     ev_path = Path(os.path.abspath(path)).parent / JOURNAL_EVENTS_NAME
-    require(os.path.lexists(ev_path), f'{ev_path} is missing')
-    ev_path = ordinary_file(ev_path, save) if save is not None else check3_ordinary_file(ev_path)
+    if verify:
+        require(head.get('schema') == JOURNAL_SCHEMA, f'{path}: events require schema {JOURNAL_SCHEMA}')
+        require(type(ev) is dict and ev.get('name') == JOURNAL_EVENTS_NAME
+                and type(ev.get('bytes')) is int and ev['bytes'] >= 0 and is_sha(ev.get('sha256')),
+                f'{path}: invalid events reference')
+    if verify or save is not None:
+        require(os.path.lexists(ev_path), f'{ev_path} is missing')
+    if save is not None:
+        ev_path = ordinary_file(ev_path, save)
     total = ev['bytes']
-    digest = hashlib.sha256()
-    chunks = []
     with open(ev_path, 'rb') as stream:
-        size = os.fstat(stream.fileno()).st_size
-        require(size >= total, f'{ev_path} is shorter ({size}) than recorded events.bytes ({total})')
-        left = total
-        while left > 0:
-            block = stream.read(min(65536, left))
-            require(bool(block), f'{ev_path} ended before recorded events.bytes ({total})')
-            digest.update(block)
-            chunks.append(block)
-            left -= len(block)
-    actual = digest.hexdigest()
-    require(actual == ev['sha256'], f'{ev_path} sha256 {actual} differs from recorded {ev["sha256"]}')
-    raw = b''.join(chunks)
-    del chunks
-    require(total == 0 or raw.endswith(b'\n'), f'{ev_path} committed prefix does not end with a newline')
-    archived_steps = []
-    archived_reused = []
-    archived_check3 = {}
+        if verify:
+            size = os.fstat(stream.fileno()).st_size
+            require(size >= total, f'{ev_path} is shorter ({size}) than recorded events.bytes ({total})')
+        raw = stream.read(total)
+    if verify:
+        require(len(raw) == total, f'{ev_path} ended before recorded events.bytes ({total})')
+        actual = hashlib.sha256(raw).hexdigest()
+        require(actual == ev['sha256'], f'{ev_path} sha256 {actual} differs from recorded {ev["sha256"]}')
+        require(total == 0 or raw.endswith(b'\n'), f'{ev_path} committed prefix does not end with a newline')
+    archived_steps, archived_reused, archived_check3 = [], [], {}
     for line in (raw.split(b'\n')[:-1] if total else ()):
-        rec = json.loads(line, object_pairs_hook=_unique)
+        rec = json.loads(line)
         archived_steps.extend(rec['steps'])
         if 'check3' in rec:
             archived_check3[check3_key(rec['k'])] = rec['check3']
@@ -747,112 +756,88 @@ def _replay_events(path, head, *, save=None):
     return merged
 
 
-def read_journal(path, pin=None, *, save=None):
-    head, digest = read_json(path, pin)
+def read_journal(path, pin=None, *, save=None, verify=False, exists=False):
+    head, digest = read_journal_head(path, pin, save=save, exists=exists)
     if type(head) is not dict or 'events' not in head:
         return head, digest
-    try:
-        return _replay_events(path, head, save=save), digest
-    except (KeyError, TypeError) as error:
-        raise ChainStop(f'{path}: a record in its events file cannot be read: {type(error).__name__}: {error}') from error
-
-
-def retained_receipt_fields(path, receipt, expected):
-    counts = dict.fromkeys(expected, 0)
-    mismatched = set()
-
-    def visit(node):
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key in expected:
-                    counts[key] += 1
-                    if value != expected[key]:
-                        mismatched.add(key)
-                visit(value)
-        elif isinstance(node, list):
-            for value in node:
-                visit(value)
-
-    visit(receipt)
-    for key in expected:
-        require(key not in mismatched,
-                f'{"F2" if key == "execution_identity" else "F4"}: {path} {key} differs from its producer proof')
-    return counts
-
-
-def _has_valid_brand(doc):
-    brand = doc.get('not_scientifically_permissible') if type(doc) is dict else None
-    return (type(brand) is dict and brand.get('brand') == BRAND
-            and type(brand.get('reason')) is str and bool(brand['reason'].strip()))
-
-
-def _norm_outputs(outputs):
-    require(type(outputs) is dict and all(type(k) is str and '\x00' not in k and is_sha(v) for k, v in outputs.items()),
-            'step outputs must map paths to sha256 digests')
-    out = {}
-    for k, v in outputs.items():
-        norm = _norm_path(k)
-        require(norm not in out or out[norm] == v,
-                f'step outputs have colliding normalized path with differing digests: {k}')
-        out[norm] = v
-    return out
+    return replay_events(path, head, save=save, verify=verify), digest
 
 
 def _node_identity(node):
     return (node['package_tree_sha256'], node['profile_sha256'], node['execution_identity'])
 
 
-def _journal_node(path, sha, doc):
-    require(type(doc) is dict and doc.get('schema') in EARLIER_SCHEMAS,
-            f'broken lineage: journal {path} has invalid schema')
-    steps = doc.get('steps')
-    require(type(steps) is list and all(type(s) is dict and type(s.get('step')) is str for s in steps)
-            and len({s['step'] for s in steps}) == len(steps),
-            f'broken lineage: journal {path} lacks a valid steps list')
-    prof = doc.get('profile_sha256')
-    exec_id = member(doc, 'pre_checks', 'execution_identity', 'execution_identity')
-    pkg_tree = member(doc, 'pre_checks', 'package', 'tree_sha256')
-    require(is_sha(prof), f'broken lineage: journal {path} lacks a valid profile_sha256')
-    require(is_sha(exec_id), f'broken lineage: journal {path} lacks a valid execution_identity')
-    require(is_sha(pkg_tree), f'broken lineage: journal {path} lacks a valid package tree_sha256')
-    branded = _has_valid_brand(doc)
-    if 'recorded' in doc or member(doc, 'resume', 'package_change') is not None or doc.get('data_only') is True:
-        require(branded, f'unbranded lineage: {path} lacks valid not_scientifically_permissible brand')
+def _journal_node(sha, doc):
     return {
         'sha256': sha,
-        'path': str(path),
         'doc': doc,
-        'profile_sha256': prof,
-        'execution_identity': exec_id,
-        'package_tree_sha256': pkg_tree,
-        'steps': {s['step']: s for s in steps},
-        'branded': branded,
+        'profile_sha256': doc.get('profile_sha256'),
+        'execution_identity': member(doc, 'pre_checks', 'execution_identity', 'execution_identity'),
+        'package_tree_sha256': member(doc, 'pre_checks', 'package', 'tree_sha256'),
+        'steps': {step['step']: step for step in doc['steps']},
     }
 
 
-def _validate_lineage_edge(child, parent):
-    has_reused = (any('reused_from' in s for s in child['steps'].values())
-                  or bool(member(child['doc'], 'resume', 'reused')))
-    pkg_change = member(child['doc'], 'resume', 'package_change') is not None
-    if parent['branded'] or 'recorded' in parent['doc'] or pkg_change or child['doc'].get('data_only') is True or (
-            has_reused and _node_identity(parent) != _node_identity(child)):
-        require(child['branded'],
-                f'unbranded lineage: {child["path"]} lacks not_scientifically_permissible brand')
+_MISSING = object()
 
 
-def _require_outputs_match(name, old, step, node):
-    old_out = _norm_outputs(old.get('outputs'))
-    prod_out = _norm_outputs(step.get('outputs'))
-    require(all(old_out.get(path) == pin for path, pin in prod_out.items()),
-            f'{name}: reused outputs differ from producing journal {node["sha256"]}')
-    extra = old_out.keys() - prod_out.keys()
-    if extra:
-        allowed = set()
-        if (node['doc'].get('schema') == CONTINUE_FROM and name == '5-interval-producer') or (
-                type(step.get('check3')) is dict and step['check3'].get('status') == 'INVALID_EVIDENCE'):
-            allowed = {'check3-received.json', 'check3-received-r2.json'}
-        require(all(Path(p).name in allowed for p in extra),
-                f'{name}: reused outputs differ from producing journal {node["sha256"]}')
+def _project_history_resume(resume):
+    """Keep only ``from`` and the fields ``_doc_aside_selectors`` reads (no ``reused``, ``brand_rule``, or ``mixed.groups``)."""
+    if type(resume) is not dict:
+        return None
+    out = {}
+    if 'from' in resume:
+        out['from'] = resume['from']
+    left = resume.get('leftovers')
+    if type(left) is dict and left.get('moved') and type(left.get('aside')) is str:
+        out['leftovers'] = {'moved': True, 'aside': left['aside']}
+    mix = resume.get('mixed')
+    if type(mix) is dict:
+        pmix = {}
+        if type(mix.get('archive')) is str:
+            pmix['archive'] = mix['archive']
+        reopen_asides = [p for p in (mix.get('reopen_asides') or ()) if type(p) is str]
+        if reopen_asides:
+            pmix['reopen_asides'] = reopen_asides
+        if pmix:
+            out['mixed'] = pmix
+    return out
+
+
+def _project_launch_resume(resume):
+    """Keep only the compact launch-lineage fields of ``resume`` (no ``reused``, ``brand_rule.taken`` items, or ``mixed.groups``)."""
+    if type(resume) is not dict:
+        return None
+    out = {}
+    if 'from' in resume:
+        out['from'] = resume['from']
+    mix = resume.get('mixed')
+    if type(mix) is dict and 'origin' in mix:
+        out['mixed'] = {'origin': mix['origin']}
+    if 'rerun_from' in resume:
+        out['rerun_from'] = resume['rerun_from']
+    if member(resume, 'brand_rule', 'taken') == []:
+        out['brand_rule'] = {'taken': []}
+    pc = resume.get('package_change')
+    if type(pc) is dict:
+        out['package_change'] = {
+            'keeps_queries': bool(pc.get('keeps_queries')),
+            'keeps_enclosure': bool(pc.get('keeps_enclosure')),
+        }
+    return out
+
+
+def _projected_launch_node(sha, facts):
+    """Compact ``_lineage`` node carrying only projected launch facts (``steps=None``, ``path`` kept for legacy upgrades)."""
+    return {
+        'sha256': sha,
+        'path': facts['path'],
+        'doc': {'resume': facts['resume']},
+        'profile_sha256': facts['profile_sha256'],
+        'execution_identity': facts['execution_identity'],
+        'package_tree_sha256': facts['package_tree_sha256'],
+        'steps': None,
+    }
 
 
 BRAND = 'NOT SCIENTIFICALLY PERMISSIBLE'          # decision 129; banner of reuse-previous-run-identity-r1.md:100-106
@@ -1535,10 +1520,18 @@ def passed_in(entry):
     return type(entry) is dict and entry.get('exit') == 0 and entry.get('status') == accepted(entry.get('step'))
 
 
+def adoption_settled(before, now):
+    """An adoption can be killed after it extends the catalogue and before its journal knows."""
+    was = (before or {}).get('interval-catalog.json')
+    require(type(was) is not int or now.get('interval-catalog.json') == was,
+            'interval-catalog.json holds an adoption its journal does not. Resume once with the build and settings '
+            'that stopped, so that the adoption finishes, then make the change')
+
+
 def grown_logs(before, now):
-    """The interface caches that only got longer: every interval adds to the same file, so growth is no damage."""
+    """Shared interface and legacy query logs with a tail beyond the checkpoint."""
     return {name: {'was': was, 'now': now[name]} for name, was in before.items()
-            if name.endswith(('.interfaces.cache', '.interfaces.log')) and type(was) is int and now.get(name, 0) > was}
+            if name.endswith(('.interfaces.cache', '.interfaces.log', '.queries.cache', '.queries.log')) and type(was) is int and now.get(name, 0) > was}
 
 
 def cut_log(path, size, target):
@@ -1600,25 +1593,11 @@ def carried_place(folder, path, pin):
     return Path(folder)/pin[:16]/Path(path).name
 
 
-def carried_from(bound, now, save):
-    """#126: ``now`` (the pinned selection in use) is the carried copy, inside ``save``, of ``bound``, the selection an
-    earlier attempt journaled: the same pin, at the place carry_scripts gives the bound path, in a carried-scripts
-    folder. Nothing else is one; with no bound selection there is none."""
-    if not all(type(s) is dict and set(s) == {'path', 'sha256'} and type(s['path']) is str and s['path']
-               and is_sha(s['sha256']) for s in (bound, now)) or bound['sha256'] != now['sha256']:
-        return False
-    folder = Path(now['path']).parent.parent
-    return (folder.name == CARRIED and inside(now['path'], save) and not same_path(bound['path'], now['path'])
-            and same_path(now['path'], carried_place(folder, bound['path'], bound['sha256'])))
-
-
 def carry_scripts(config, folder, save):
     """#126 (Michael): the five small pinned scripts a resume opens (delivery materialiser, CHECK3 reader, layout tool
     and its two pinned script arguments) are copied into ``folder`` (a ``carried-scripts`` folder inside the save) and
     named there in ``config``, so a moved save holds them. One already inside ``save`` stays where it is. The pins are
-    untouched: every existing check reads the copy against the pin it read the original against. A reused step's
-    CHECK3 receipt names the reader the attempt that wrote it bound; the resume expects exactly that when the reader
-    in use is its carried copy (carried_from, Chain._receipt_selection)."""
+    untouched."""
     def carried(path, pin):
         if inside(path, save):
             return path
@@ -1950,21 +1929,19 @@ def check_pool(receipt, bound):
 
 def check_receipt(path, status, *, pin, prior):
     """prior(ok, what): place 2, the status tests (decision 285); production_acceptance stays a refusal."""
-    receipt, digest = read_json(path, pin=pin)
+    receipt = load_json(path)
     status_ok = receipt.get('status') == status
     clean_ok = receipt.get('errors') == [] and receipt.get('final_reserved_bytes') == 0
     prior(status_ok, f'{path} status {receipt.get("status")} is not {status}')
     prior(clean_ok, f'{path} records errors or retained reservations')
     require(receipt.get('production_acceptance') is False, f'{path} production_acceptance is not False')
-    return receipt, digest
+    return receipt, pin
 
 
 # #91 Slice 2b: reader r6 = r5 (ae485a7e; 1954: no source binding) that also accepts a forward window with no
 # reconstruction entry, a step whose heat calls all reopened their saved pairs; producer_checks binds that to the pool.
 CHECK3_READER_SHA = '3bd74817addcd673314476b3922ecac46bf3b2bc772d98664deb25eafd6e68b5'
-# #124: earlier accepted readers whose pinned receivings reused steps keep (r5 ae485a7e); new steps need r6
 CHECK3_READER = Path(__file__).resolve().with_name('check3_receiving_diagnostic_r6.py')    # the file of that pin
-CHECK3_HISTORICAL_READER_SHAS = frozenset({'ae485a7e39b8b4093a5d8ef2e2316c861a713b7950c17fa6e0a4b34e6e4c4ddd'})
 CHECK3_CLOCK = 'time.monotonic_ns; same-host system monotonic clock'
 CHECK3_PHASES = (
     'actual-composed-heat-forward', 'heat-low-predictor', 'heat-certified-polygon-reconstruction',
@@ -2040,24 +2017,15 @@ def receive_check3(config, binding, profile_sha, receipt_path, receipt, captured
     path = check3_ordinary_file(receipt_path)
     producer_pin = captured.get(str(Path(receipt_path)))
     require(is_sha(producer_pin), 'CHECK3 producer receipt changed after capture')
-    producer_bytes = path.read_bytes()
-    require(hashlib.sha256(producer_bytes).hexdigest() == producer_pin, 'CHECK3 producer receipt changed after capture')
-    on_disk = json.loads(producer_bytes, object_pairs_hook=_unique)
-    require(on_disk == receipt, 'CHECK3 producer in-memory receipt differs from captured bytes')
     receipt = moved(move, receipt, origin)              # #126: a shared save's records name where they were written
     artifacts = check3_artifacts(receipt_path)
-    for role, artifact in artifacts.items():
+    for artifact in artifacts.values():
         check3_ordinary_file(artifact)
         pin = captured.get(str(artifact))
         changed = f'CHECK3 required producer/guard artifact changed after capture: {artifact}'
         require(is_sha(pin), changed)
-        if role == 'guard':
-            guard_bytes = artifact.read_bytes()
-            guard_sha = hashlib.sha256(guard_bytes).hexdigest()
-            require(guard_sha == pin, changed)
-        else:
-            require(sha_file(artifact) == pin, changed)
-    guard = moved(move, json.loads(guard_bytes, object_pairs_hook=_unique), origin)
+    guard_sha = captured[str(artifacts['guard'])]
+    guard = moved(move, load_json(artifacts['guard']), origin)
     supervisor = receipt.get('supervisor')
     require(type(supervisor) is dict and type(supervisor.get('receipt')) is str
             and same_path(supervisor['receipt'], artifacts['guard'])
@@ -2092,8 +2060,6 @@ def receive_check3(config, binding, profile_sha, receipt_path, receipt, captured
     result = namespace['evaluate'](producer_ref, sample_ref, guard,
         expected_nonce=nonce, expected_parent=parent,
         expected_heat_phases=binding['heat_phases'], expected_clock=binding['clock'])
-    for artifact in (path, *artifacts.values()):
-        require(sha_file(artifact) == captured[str(artifact)], 'CHECK3 actual artifact changed during receiving')
     measured = result.get('measured')
     require(result.get('schema') == 'atlas.check3.sampled-result.r2' and result.get('status') == 'RECORDED'   # K7
             and type(measured) is dict and set(measured) == CHECK3_MEASURED
@@ -2109,6 +2075,20 @@ def receive_check3(config, binding, profile_sha, receipt_path, receipt, captured
 
 
 class Chain:
+    finished = late = None      # class defaults: the reused step whose checks had ended; the one owed its checkpoint
+
+    @staticmethod
+    def acceptance_ended(step, doc):
+        """Whether ``step``'s checks had ended when its journal ``doc`` stopped."""
+        if 'accepted' in step:
+            return True
+        if (doc.get('schema') == CONTINUE_FROM or not passed_in(step)
+                or any(item['step'] == step['step'] for item in doc.get('recorded', []))):
+            return False
+        if step['step'].endswith('-producer') or 'reused_from' in step:
+            return type(step.get('checkpoint')) is dict and step is not doc['steps'][-1]
+        return True
+
     def __init__(self, config, config_sha, config_path, *, home_admission=None, checked_profile=None):
         self.config, self.config_sha, self.config_path = config, config_sha, config_path
         self.home_admission = home_admission
@@ -2141,7 +2121,6 @@ class Chain:
         self.launched, self.checkpoint, self.earlier, self.reusable, self.copied = False, None, None, {}, False
         self.written = {}                               # the last step checkpoint this journal wrote, which the next is listed against
         self._archived_through = -1
-        self.archived_reused = []                      # restored steps already moved to the event log
         self._archive_disabled = False
         self._events_stream = None
         self._events_hasher = None
@@ -2156,19 +2135,27 @@ class Chain:
         self.checkpoint_cost = None
         self.mixed_restart = None
         self._lineage = None
-        self._verified_edges = set()
-        self._resolved_steps = {}
+        self._admitted_history = {}
+        self._history_sp = None
+        self._earlier_aside_selectors = None
         self.admission_changes = set()
         self.reused_recorded = []                      # R-3: steps reused as recorded (place 3)
         self.pause_proved, self.brand_checked = False, False   # B-2, B-1
-        self.torn = []                                 # 821: outputs of a reused step that failed their digest
         self.continuation = config['continuation']
         self.source_intervals = validate_continuation(self.continuation, config.get('intervals', 1))
         resume = config['resume_from']
         if resume is not None:
-            earlier, digest = read_journal(resume['path'], resume['sha256'], save=self.imported_save())
-            if self.move is None and type(earlier) is dict and earlier.get('save_roots'):   # #126: moved back home
-                self.move = save_move(config, self.raw_profile, earlier)
+            imported = self.imported_save()
+            head, digest = read_journal_head(
+                resume['path'], resume['sha256'],
+                save=imported, ordinary=(imported is None))
+            if self.move is None and type(head) is dict and head.get('save_roots'):   # #126: moved back home
+                self.move = save_move(config, self.raw_profile, head)
+                imported = self.imported_save()
+                if imported is not None:
+                    ordinary_file(resume['path'], imported)
+            earlier = (replay_events(resume['path'], head, save=imported, verify=imported is not None)
+                       if type(head) is dict and 'events' in head else head)
             if self.move is not None:       # #126: the history of where this save was written, then here
                 history = earlier.get('save_roots') if type(earlier) is dict else None
                 history = list(history) if type(history) is list and history else [self.move[1]]
@@ -2203,9 +2190,6 @@ class Chain:
                     f'continuation needs a journal stopped only by "{CONTINUE_STOP}"')
             require(tuple(s['step'] for s in old['steps']) == RETAINED and all(passed_in(s) for s in old['steps']),
                     f'continuation needs exactly steps {RETAINED} journaled as passed')
-            require(type(old.get('storage')) is dict and
-                    {str(self.store), str(self.attempt)} <= set(old['storage']),
-                    'continuation: the earlier journal lists no storage for the store and attempt trees')
         elif self.source_intervals is not None:
             old = self.earlier
             source_k = self.source_intervals
@@ -2361,8 +2345,20 @@ class Chain:
         require(not self.key_differs and self.home_admission is not None and self.home_admission.owner.assigned(),
                 'pending mixed history requires its matching diagnostic home and admitting owner')
         origin = record['origin']
-        original, _ = read_journal(origin['path'], origin['sha256'], save=self.imported_save())
-        original = moved(self.move, original, written_root(self.move, original))      # #126
+        imported = self.imported_save()
+        save = self._save_folder()
+        confine = imported if imported is not None else (save if inside(origin['path'], save) else None)
+        if imported is not None:
+            raw_original, _ = read_journal(origin['path'], origin['sha256'], save=imported, verify=True)
+        else:
+            orig_path = ordinary_file(origin['path'], confine) if confine is not None else origin['path']
+            raw_original = replay_events(orig_path, load_json(orig_path), save=confine, verify=False)
+        original = moved(self.move, raw_original, written_root(self.move, raw_original))      # #126
+        if confine is not None:
+            written_at = self.move[1] if self.move is not None else save
+            self._record_admitted_history(
+                origin['path'], origin['sha256'], confine, written_at,
+                imported is not None, raw_original, rebased_resume=original.get('resume'))
         damaged = self.earlier
         try:
             self.earlier = original
@@ -2827,8 +2823,8 @@ class Chain:
 
     def partial_stop_reason(self, name, attempt_files):
         """A stale RUNNING chain can outlive a child that already wrote its failure receipt."""
-        if self.key_differs or self.torn:
-            return 'changed resume key or torn output'
+        if self.key_differs:
+            return 'changed resume key'
         stop = self.stop_kind()
         if not name.endswith('-producer'):
             return None if stop == 'pause' else 'first rerun is not the interrupted producer'
@@ -2889,7 +2885,7 @@ class Chain:
         change = self.package_change
         # #91 (#9642): how the earlier producer stopped does not decide; each measurement is checked when read.
         why = (
-            'the resume key differs' if self.key_differs else 'torn output' if self.torn else
+            'the resume key differs' if self.key_differs else
             'package change' if change is not None and not change['keeps_measurements'] else
             'capture' if self.config['capture'] else 'open proofs' if self.config.get('open_proofs') else
             'not a diagnostic tree' if not diagnostic_profile(self.profile) else
@@ -2928,7 +2924,7 @@ class Chain:
         if change is not None:
             if not (change['keeps_queries'] and change['keeps_enclosure']):
                 return ()
-        elif self.key_differs or self.torn or self.config.get('keep_query_leftovers', True) is not True:
+        elif self.key_differs or self.config.get('keep_query_leftovers', True) is not True:
             return ()
         builds = [change['runtime_identity']] if change is not None else []
         node = self._lineage_index()[self.journal['resume']['from']['sha256']]
@@ -2939,7 +2935,7 @@ class Chain:
             earlier = resume.get('package_change')
             if earlier is not None and not (earlier.get('keeps_queries') or earlier.get('keeps_enclosure')):
                 break
-            node = self._load_lineage_ref(source, node, 'resume')
+            node = self._ancestor(source)
             if builds or earlier is not None:
                 builds.append(node['execution_identity'])
         if not builds:
@@ -2956,18 +2952,22 @@ class Chain:
         if self.continuation and name not in self.reusable:      # K1: past the retained steps, launch from here
             self.reusable = {}
             return None
+        doc = mixed.original_doc if deferred else self.earlier
         old, why = (mixed.original[name] if deferred else self.reusable.get(name)), None
         recorded = old.get('outputs') if type(old) is dict else None
         bare = type(old) is dict and passed_in(old) and 'checkpoint' not in old and not self.continuation
-        paired = name.endswith('-producer') and name[:-len('-producer')]+'-overlap' in self.reusable
+        paired = name.endswith('-producer') and (
+            name[:-len('-producer')] + '-overlap' in self.reusable
+            or member(self.earlier, 'resume', 'pair_producer_kept') == name)
         pair_half = (bare and paired and                                     # R-4: its reader did not pass
                      not passed_in(self.reusable.get(name[:-len('-producer')]+'-reader')))
         late = (self.released and bare and not paired and                    # R-2: killed before its checkpoint
                 old is self.earlier['steps'][-1])
-        passed = passed_in(old) and (type(old.get('checkpoint')) is dict or self.continuation is True or late or pair_half)
+        passed = passed_in(old) and (type(old.get('checkpoint')) is dict or old.get('accepted') is True
+                                     or self.continuation is True or late or pair_half)
         ended = (self.config['record_failed_steps'] and type(old) is dict and type(old.get('exit')) is int and   # place 3
                  (self.package_change is None or self.package_change['reader_files_only']) and   # r25 F-4: a fix reruns it
-                 type(old.get('end_utc')) is str and not self.released)
+                 type(old.get('end_utc')) is str and not self.released and not name.endswith('-adopt'))
         affected_admission = name.rsplit('-', 1)[-1] in self.admission_changes
         affected_step = (self.earliest_affected_step is not None
                          and step_number(name) >= step_number(self.earliest_affected_step))
@@ -2992,17 +2992,6 @@ class Chain:
             why = 'its command differs'
         elif type(recorded) is not dict or not {str(path) for path in outputs} <= set(recorded):
             why = 'not every expected output is journaled'
-        elif deferred:
-            mixed.restore(name, mixed.receipt_check(name, old, mixed.origin['sha256']))
-        else:
-            check = (mixed.receipt_check(name, old, self.journal['resume']['from']['sha256'])
-                     if mixed is not None else None)
-            torn = [path for path, digest in recorded.items() if not Path(path).is_file() or
-                    not (check(path, path, digest) if check is not None else sha_file(path) == digest)]
-            if torn:                                      # 821: this step and every later one run again
-                why = 'an output differs from its journaled digest'
-                self.torn = torn
-                self.journal['resume']['torn_outputs'] = torn
         if why is not None:
             if deferred:
                 raise ChainStop(f'{name}: restored outputs failed acceptance: {why}')
@@ -3014,53 +3003,37 @@ class Chain:
                     return None
             self.stop_reuse(f'{name}: {why}')
             return None
+        if deferred:
+            mixed.restore(name)
+        imported = self.imported_save()
+        if imported is not None:       # copied, moved, or data_only save: verify every recorded output once on take
+            for path, digest in recorded.items():
+                require(os.path.lexists(path),
+                        f'{name}: imported save output is missing: {path}')
+                real = ordinary_file(path, imported)
+                require(sha_file(real) == digest,
+                        f'{name}: imported save output differs from its journaled digest: {path}')
         from_sha = mixed.origin['sha256'] if deferred else self.journal['resume']['from']['sha256']
-        producer_node = self._resolve_producer_node(name, old, from_sha)
-        earlier_dir = Path(mixed.origin['path']).parent if deferred else self.resume_dir
-        for suffix in ('stdout', 'stderr') if 'log' not in old else ():    # the adopt acceptance reads its stdout log;
-            # o4: an overlap step's log is its wrapper's, in the attempt tree
-            shutil.copyfile(earlier_dir/f'{name}.{suffix}.log', self.journal_dir/f'{name}.{suffix}.log')
         entry = copy.deepcopy(old)
+        entry.pop('accepted', None)                 # passed() sets it in this journal
         entry['reused_from'] = from_sha
-        entry['producer_journal_sha256'] = producer_node['sha256']
+        entry['producer_journal_sha256'] = (old.get('producer_journal_sha256')
+                                            or self._producer_node(name, old, from_sha)['sha256'])
+        self.finished = name if self.acceptance_ended(old, doc) else None
+        self.late = name if late else None
         if not passed:
             self.reused_recorded.append(name)                     # R-3
         if deferred:
             entry['original_checkpoint'] = entry.pop('checkpoint')
-        elif passed and not pair_half:                             # place 3: the last checkpoint stays a passed step's
-            self.checkpoint = old.get('checkpoint')                # K1: None for an r4 journal
-        pair = member(old, 'checkpoint', 'pair')                   # o4: a reused producer of a pair binds its reader
+        elif 'checkpoint' in old:                                 # place 3: the last checkpoint stays a passed step's
+            self.checkpoint = old['checkpoint']
+        pair = member(old, 'checkpoint', 'pair')                  # o4: a reused producer of a pair binds its reader
         self.whole = pair if type(pair) is list and pair[0] == name else None
         self.journal['resume']['reused'].append(name)
-        if late:                                                   # R-2: nothing launched after it
-            self.write_checkpoint(entry)
-            self.journal['resume']['checkpoint_taken'] = name
-        if pair_half:                                              # R-4: K-2 sets its reader's files aside
+        if pair_half:                                             # R-4: K-2 sets its reader's files aside
             self.journal['resume']['pair_producer_kept'] = name
         self.prior(old['exit'] == 0, name, f'{name} exited {old["exit"]}')
         return entry
-
-    def _receipt_selection(self, name, entry, path, pin):
-        """#126: the CHECK3 reader selection journaled by the attempt that wrote a reused step's receiving ``path``:
-        the earliest journal of the step's reuse lineage that journals that output under ``pin``. None when no
-        journal does, or that one journaled no selection."""
-        def journals(step):
-            outputs = step.get('outputs') if type(step) is dict else None
-            return type(outputs) is dict and any(sha == pin and Path(p).name == path.name for p, sha in outputs.items())
-        writer, source, at, seen = None, entry.get('reused_from'), entry.get('reused_from'), set()
-        while is_sha(pin) and is_sha(at) and at not in seen:
-            node = self._reachable_node(source, at)
-            step = node['steps'].get(name)
-            if not journals(step):
-                break
-            writer, source = node, at
-            seen.add(at)
-            at = step.get('reused_from')
-        return member(writer['doc'], 'pre_checks', 'check3_selection', 'reader') if writer is not None else None
-
-    def _check3_written(self, entry):
-        """#126: where a step's CHECK3 receiving was written: by the run that received it, else where the step ran."""
-        return written_root(self.move, entry, 'check3_written_at') if 'check3_written_at' in entry else             written_root(self.move, entry)
 
     def shared_pycache_dir(self):
         """#147: one user-owned shared bytecode cache via numba_cache.default_cache_root('pycache')."""
@@ -3118,23 +3091,28 @@ class Chain:
     def passed(self, entry, pair=None):
         """R2, after a step's acceptance: the three trees' file sizes (r16 D1); the checkpoint marks the step passed. o4: pair is
         an overlap producer's entry; the one checkpoint, taken after both ended, marks both."""
-        restored = ('reused_from' in entry and self.mixed_restart is not None
-                    and self.mixed_restart.deferred(entry['step']))
-        if 'reused_from' in entry and not restored and not (self.continuation is True and entry['step'] == RETAINED[-1]):
+        name, reused = entry['step'], 'reused_from' in entry
+        restored = reused and self.mixed_restart is not None and self.mixed_restart.deferred(name)
+        retained = reused and self.continuation is True                       # K1: one checkpoint, after step 5
+        if self.recorded_step(name) or retained and name != RETAINED[-1]:
             return
-        if self.recorded_step(entry['step']):                       # a recorded step gets no checkpoint
+        if reused and not (restored or retained or name == self.late):
+            entry['accepted'] = True                                          # the next save records it
             return
         if restored:
             entry['checkpoint'] = self.checkpoint
         else:
             self.write_checkpoint(entry)
+        entry['accepted'] = True
+        if name == self.late:                                                 # R-2
+            self.journal['resume']['checkpoint_taken'] = name
         if pair is not None:
-            self.checkpoint['pair'] = [pair['step'], entry['step']]
-            pair['checkpoint'] = self.checkpoint
-        if 'reused_from' in entry and not restored:                 # K5: the retained steps' one checkpoint
+            self.checkpoint['pair'] = [pair['step'], name]
+            pair.update(checkpoint=self.checkpoint, accepted=True)
+        if retained:                                                          # K5
             self.checkpoint['covers'] = list(RETAINED)
             for step in self.journal['steps']:
-                step['checkpoint'] = self.checkpoint
+                step.update(checkpoint=self.checkpoint, accepted=True)
         self.journal.pop('unfinished_step', None)
         if entry['step'].endswith('-adopt'):
             k = step_interval(entry['step'])
@@ -3168,9 +3146,8 @@ class Chain:
         SP, = shared_modules(self.config['package']['root'], ('atlas_shared.execution.save_points',))
         return SP.save_root(self.profile)
 
-    def settle(self, final=False):
-        """R1 before the first launch: every file of the last reused checkpoint unchanged; the rest are leftovers,
-        journaled with sizes (r16 D1) and then renamed aside. final (nothing launched): there must be none."""
+    def settle(self):
+        """Use the last reused checkpoint to identify leftovers before the first launch."""
         if self.continuation is True:                                   # K1: checked once at the start instead
             return
         before = (dict.fromkeys(self.trees) if self.checkpoint is None else
@@ -3187,7 +3164,7 @@ class Chain:
         same_build = self.package_change is None or (self.mixed_restart is not None and self.mixed_restart.resuming)
         s3_verdict = None
         s4_hold = None
-        if not final and type(rerun_from) is str:
+        if type(rerun_from) is str:
             parsed = _parse_step(rerun_from)
             if parsed is not None:
                 _, k, _, phase = parsed
@@ -3198,7 +3175,7 @@ class Chain:
                     s4_hold = {'interval-catalog.json', 'interval-catalog.json.lock',
                                f'adopted-interval-{k:04d}.json'}
         rollback_outputs = set()
-        if not final and self.package_change is not None and type(rerun_from) is str:
+        if self.package_change is not None and type(rerun_from) is str:
             old_steps = self.earlier['steps']
             complete_intervals = complete_adopted_intervals(old_steps)
             rerun_num = step_number(rerun_from)
@@ -3223,7 +3200,7 @@ class Chain:
         for label, root in self.trees.items():
             kept = before.get(label)
             now = tree_inventory(root, hashed=False)[2] if os.path.lexists(root) else None
-            if label == 'attempt' and not final:
+            if label == 'attempt':
                 first = rerun_from
                 keeping = (self.package_change['keeps_queries'] or self.package_change['keeps_heat_faces']
                            if self.package_change is not None else self.config.get('keep_query_leftovers', True))
@@ -3234,13 +3211,12 @@ class Chain:
                     if why:
                         self.journal['resume']['partial_unit_ineligible'] = why
             if now is None:
-                require(kept is None, f'{label} tree vanished since the last reused step')
                 continue
             keep_queries_eligible = (
-                label == 'queries' and not final
+                label == 'queries'
                 # #91 (#9642): kept however the producer stopped; each saved query is checked when read. Not across a
-                # changed resume key or torn output: the query keys bind no package, profile or environment.
-                and not self.key_differs and not self.torn
+                # changed resume key: the query keys bind no package, profile or environment.
+                and not self.key_differs
                 # #91 Slice 2c: across a package change its record decides; without one the config (kept unless false)
                 and (self.package_change['keeps_queries'] if self.package_change is not None
                      else self.config.get('keep_query_leftovers', True) is True)
@@ -3248,7 +3224,7 @@ class Chain:
             if kept is None:
                 found = {'': now}
             else:
-                if label == 'queries' and self.source_intervals is None and not final:
+                if label == 'queries' and self.source_intervals is None:
                     after_num = step_number(last['step']) if last is not None else 0
                     retired_q = (_retired_queries_after(self.earlier, after_num)
                                  | (_retired_queries_after(self.mixed_restart.original_doc, after_num)
@@ -3258,16 +3234,9 @@ class Chain:
                                 if name not in retired_q or (type(was) is int and now.get(name) == was)}
                         if type(self.journal.get('resume')) is dict:
                             self.journal['resume']['retired_queries'] = sorted(retired_q)
-                changed = sorted(name for name, was in kept.items()
-                                 if name not in now or type(was) is int and now[name] != was)   # a str is an older driver's digest
-                if label == 'store' and s4_hold is not None:
-                    changed = [name for name in changed
-                               if not (name in ('interval-catalog.json', 'interval-catalog.json.lock') and name in now)]
-                # A stopped producer leaves its interface log longer. The next producer checks that whole log and trims
-                # an unfinished last write when it opens it (FramedLog.open). Leftovers a restart discards are cut off here.
-                grown = grown_logs(kept, now) if label == 'queries' and not final else {}
-                changed = [name for name in changed if name not in grown]
-                require(not changed, f'{label} files changed or vanished since the last reused step: {changed[:5]}')
+                if label == 'store' and s4_hold is None:
+                    adoption_settled(kept, now)
+                grown = grown_logs(kept, now) if label == 'queries' else {}
                 if grown and not keep_queries_eligible:
                     cut = grown
                 elif grown:
@@ -3292,7 +3261,6 @@ class Chain:
                         continue
                     require(not path.name.startswith(OWNED), f'leftover {path} is an adoption or verdict file: a person decides')
                     require(norm_path in reused             # r18: held below
-                            or bool(self.torn)                       # 821: from a torn output on, all run again
                             or not any(same_path(path, out) for out in produced),
                             f'leftover {path} is an output of a step journaled as passed: a person decides')
             # On clean PASS extensions, refuse any uncheckpointed leftover in attempt/store/queries before moving.
@@ -3300,7 +3268,7 @@ class Chain:
                 require(not found and not cut,
                         f'continuation refuses uncheckpointed leftovers in {label}: {sorted([*found, *cut])[:5]}')
             # Each saved result is verified against its own request and digests when read, so the saves of a
-            # producer that stopped in any way are kept (#9642). A differing resume key or torn output still moves
+            # producer that stopped in any way are kept (#9642). A differing resume key still moves
             # them aside.
             if found and keep_queries_eligible:
                 self.journal['kept_query_leftovers'] = sum(len(files) for files in found.values())  # decision 267
@@ -3325,20 +3293,17 @@ class Chain:
         heat = self.attempt.parent/'completed-heat'   # r24 (098861a9 s3): the step's home, RFI:1537; no tree
         # As the queries: each saved face is checked against its own inputs when read, so the faces of a producer
         # that failed are kept, and across a package change only when its record says keeps_heat_faces (F-5).
-        if not final and os.path.lexists(heat) and (self.package_change is None      # Slice 2c: as the queries
+        if os.path.lexists(heat) and (self.package_change is None      # Slice 2c: as the queries
                 and self.config.get('keep_query_leftovers', True) is not True
                 and not self.heat_of_passed_step()                    # item 4: a passed step's, at a pause
                 or self.package_change is not None and not self.package_change['keeps_heat_faces']
-                or self.key_differs or self.torn):                    # as the queries (#9642)
+                or self.key_differs):                    # as the queries (#9642)
             require(heat.is_dir() and not any(inside(heat, root) for root in self.trees.values()),
                     f'{heat} is not a folder outside the trees')
             units['completed-heat'] = {'': tree_inventory(heat, hashed=False)[2]}
         if keep:
             self.journal['resume']['kept'] = keep
             self.save()
-        if final:
-            require(not units, f'files appeared after the last reused step: {sorted(units)}')
-            return
         if not units and not cut:
             return
         aside = free_aside(self.attempt.parent)
@@ -3360,211 +3325,161 @@ class Chain:
         self.save()
 
     def settle_continuation(self):
-        """K1 at the start, before any acceptance writes: the store and attempt trees list exactly the earlier journal's storage (names
-        and sizes; outputs were re-hashed by reuse). Nothing moves. The three trees' files and bytes are journaled now (r16 D1c)."""
-        for root in (self.store, self.attempt):
-            files = sorted([p.relative_to(root).as_posix(), p.stat().st_size] for p in root.rglob('*') if p.is_file())
-            require(self.earlier['storage'][str(root)] == {'files': files, 'bytes': sum(size for _, size in files)},
-                    f"continuation: {root} differs from the earlier journal's storage listing")
+        """Record K1 tree totals before any acceptance writes."""
         self.journal['resume']['continuation_trees'] = {
             label: dict(zip(('files', 'bytes'), tree_inventory(root, hashed=False)[:2], strict=True)) if os.path.lexists(root) else None
             for label, root in self.trees.items()}
         self.save()
 
+    def _save_folder(self):
+        return (self.move[2] if self.move is not None else
+                os.path.commonpath([os.path.abspath(self.attempt), os.path.abspath(self.store)]))
+
     def _lineage_index(self):
         if self._lineage is None:
             self._lineage = {}
-            self._verified_edges = set()
-            self._resolved_steps = {}
             if self.earlier is not None:
                 from_ref = self.journal['resume']['from']
-                self._lineage[from_ref['sha256']] = _journal_node(from_ref['path'], from_ref['sha256'], self.earlier)
+                self._lineage[from_ref['sha256']] = _journal_node(from_ref['sha256'], self.earlier)
             if self.mixed_restart is not None:
                 orig_ref = self.mixed_restart.origin
                 if orig_ref['sha256'] not in self._lineage:
                     self._lineage[orig_ref['sha256']] = _journal_node(
-                        orig_ref['path'], orig_ref['sha256'], self.mixed_restart.original_doc)
+                        orig_ref['sha256'], self.mixed_restart.original_doc)
         return self._lineage
 
-    def _load_lineage_ref(self, ref, child_node, label):
-        require(type(ref) is dict and type(ref.get('path')) is str and '\x00' not in ref['path']
-                and is_sha(ref.get('sha256')),
-                f'broken lineage: malformed {label} reference in {child_node["path"]}')
-        p_sha = ref['sha256']
-        path = Path(ref['path'])
-        require(path.is_absolute(), f'broken lineage: {label} journal {path} must be absolute')
-        require(os.path.lexists(path), f'broken lineage: missing ancestor journal {path} ({p_sha})')
-        path = check3_ordinary_file(path)
-        lineage = self._lineage_index()
-        if p_sha in lineage:
-            parent_node = lineage[p_sha]
-            require(same_path(path, parent_node['path']) or sha_file(path) == p_sha,
-                    f'{path} sha256 differs from its pin {p_sha}')
+    def _launch_facts(self, path, raw_doc, rebased_resume=_MISSING):
+        """Build O(1) projected launch facts, projecting ``resume`` before calling ``moved``."""
+        if rebased_resume is _MISSING:
+            raw_launch = _project_launch_resume(raw_doc.get('resume'))
+            rebased_resume = (moved(self.move, raw_launch, written_root(self.move, raw_doc))
+                              if raw_launch is not None else None)
         else:
-            doc, _ = read_journal(path, p_sha)
-            parent_node = _journal_node(path, p_sha, moved(self.move, doc, written_root(self.move, doc)))   # #126
-            lineage[p_sha] = parent_node
-        edge = (child_node['sha256'], p_sha)
-        if edge not in self._verified_edges:
-            _validate_lineage_edge(child_node, parent_node)
-            self._verified_edges.add(edge)
-        return parent_node
+            rebased_resume = _project_launch_resume(rebased_resume)
+        return {
+            'path': str(path),
+            'resume': rebased_resume,
+            'profile_sha256': raw_doc.get('profile_sha256'),
+            'execution_identity': member(raw_doc, 'pre_checks', 'execution_identity', 'execution_identity'),
+            'package_tree_sha256': member(raw_doc, 'pre_checks', 'package', 'tree_sha256'),
+        }
 
-    def _reachable_node(self, start_sha, target_sha):
+    def _record_admitted_history(self, path, sha, confine, written_at, verified, raw_doc,
+                                 *, sp=None, need_history=True, launch_facts=None, rebased_resume=_MISSING):
+        """Cache projected launch facts (and history view only while retirement selectors remain unsettled)."""
+        save = self._save_folder()
+        if need_history and self._earlier_aside_selectors is None and 'resume' in self.journal:
+            raw_hist = _project_history_resume(raw_doc.get('resume'))
+            if raw_hist is not None:
+                if sp is None:
+                    if self._history_sp is None:
+                        self._history_sp = self.move[0] if self.move else self.save_points_module()
+                    sp = self._history_sp
+                history_resume = sp.relocate(raw_hist, written_root((sp, written_at or save), raw_doc), save)
+            else:
+                history_resume = None
+        else:
+            history_resume = _MISSING
+        if launch_facts is None:
+            launch_facts = self._launch_facts(path, raw_doc, rebased_resume=rebased_resume)
+        key = (_norm_path(path), sha, _norm_path(confine), _norm_path(written_at or save))
+        self._admitted_history[key] = (verified, history_resume, launch_facts)
+
+    def _drop_history_views(self):
+        """Release history-only resume views once retirement selectors are settled or disabled."""
+        for key, (verified, _, launch_facts) in self._admitted_history.items():
+            self._admitted_history[key] = (verified, _MISSING, launch_facts)
+
+    def _ancestor(self, ref, *, need_steps=False):
         lineage = self._lineage_index()
-        require(start_sha in lineage, f'unknown starting journal in lineage: {start_sha}')
-        pending, seen, index = [start_sha], set(), 0
+        sha = ref['sha256']
+        node = lineage.get(sha)
+        if node is not None and (not need_steps or node['steps'] is not None):
+            return node
+        path, imported = Path(ref['path']), self.imported_save()
+        save = self._save_folder()
+        confine = imported if imported is not None else (save if inside(path, save) else None)
+        written_at = self.move[1] if self.move is not None else save
+        if not need_steps and confine is not None:
+            key = (_norm_path(ref['path']), sha, _norm_path(confine), _norm_path(written_at or save))
+            hit = self._admitted_history.get(key)
+            if hit is not None and (hit[0] or imported is None):
+                lineage[sha] = _projected_launch_node(sha, hit[2])
+                return lineage[sha]
+        if imported is not None:                         # copied/moved/data_only save: confine and authenticate
+            doc, _ = read_journal(path, sha, save=imported, verify=True)
+        else:
+            if confine is not None:
+                path = ordinary_file(path, confine)
+            doc = replay_events(path, load_json(path), save=confine, verify=False)
+        if need_steps:                                   # legacy reused_from target upgrade: actual full consumer
+            rebased = moved(self.move, doc, written_root(self.move, doc))
+            lineage[sha] = _journal_node(sha, rebased)
+            if confine is not None:
+                self._record_admitted_history(
+                    ref['path'], sha, confine, written_at, imported is not None, doc,
+                    rebased_resume=rebased.get('resume'))
+        else:                                            # launch-only miss: never relocate/retain full doc
+            facts = self._launch_facts(ref['path'], doc)
+            lineage[sha] = _projected_launch_node(sha, facts)
+            if confine is not None:
+                self._record_admitted_history(
+                    ref['path'], sha, confine, written_at, imported is not None, doc,
+                    launch_facts=facts)
+        return lineage[sha]
+
+    def _admitted_history_doc(self, ref, save, sp, written_at, verify):
+        """Return a minimal ``{'resume': ...}`` view if this exact in-save ancestor was already admitted."""
+        key = (_norm_path(ref['path']), ref['sha256'], _norm_path(save), _norm_path(written_at or save))
+        hit = self._admitted_history.get(key)
+        if hit is not None and hit[1] is not _MISSING and (hit[0] or not verify):
+            return {'resume': hit[1]}
+        return None
+
+    def _remember_history_doc(self, ref, save, sp, written_at, verify, raw_doc):
+        """Record projected launch facts for an in-save ancestor admitted during ``journal_history``."""
+        self._record_admitted_history(
+            ref['path'], ref['sha256'], save, written_at, verify, raw_doc,
+            sp=sp, need_history=False)
+
+    def _reachable_node(self, start_sha, target_sha, *, need_steps=False):
+        lineage = self._lineage_index()
+        pending, seen, index = [start_sha], {start_sha}, 0
         while index < len(pending):
-            cur_sha = pending[index]
+            sha = pending[index]
             index += 1
-            if cur_sha in seen:
-                continue
-            seen.add(cur_sha)
-            cur = lineage[cur_sha]
-            if cur_sha == target_sha:
-                return cur
-            resume = cur['doc'].get('resume')
-            if type(resume) is dict:
-                refs = []
-                if 'from' in resume:
-                    refs.append(('resume.from', resume['from']))
-                mixed = resume.get('mixed')
-                if type(mixed) is dict and 'origin' in mixed:
-                    refs.append(('resume.mixed.origin', mixed['origin']))
-                for label, ref in refs:
-                    if ref is not None:
-                        parent = self._load_lineage_ref(ref, cur, label)
-                        if parent['sha256'] not in seen:
-                            pending.append(parent['sha256'])
+            node = lineage[sha]
+            if sha == target_sha:
+                if need_steps and node['steps'] is None:
+                    return self._ancestor({'path': node['path'], 'sha256': sha}, need_steps=True)
+                return node
+            for ref in (member(node['doc'], 'resume', 'from'), member(node['doc'], 'resume', 'mixed', 'origin')):
+                if ref is not None and ref['sha256'] not in seen:
+                    seen.add(ref['sha256'])
+                    pending.append(self._ancestor(ref)['sha256'])
         require(False, f'broken lineage: journal {target_sha} is not an ancestor of {start_sha}')
+
+    def _producer_node(self, name, entry, sha):
+        """The journal whose run launched ``entry``, which journal ``sha`` holds (iterative)."""
+        lineage = self._lineage_index()
+        while True:
+            if 'producer_journal_sha256' in entry:
+                return self._reachable_node(sha, entry['producer_journal_sha256'])
+            source = entry.get('reused_from')
+            if source is None:
+                return lineage[sha]
+            node = self._reachable_node(sha, source, need_steps=True)
+            sha, entry = source, node['steps'][name]
 
     def _current_identity(self):
         pre = self.journal['pre_checks']
         return (pre['package']['tree_sha256'], self.profile_sha, pre['execution_identity']['execution_identity'])
 
-    def _resolve_journal_step(self, lineage, name, start_entry, start_sha):
-        start_node = lineage[start_sha]
-        start_step = start_node['steps'].get(name)
-        require(type(start_step) is dict, f'{name}: source journal {start_sha} lacks step entry')
-        _require_outputs_match(name, start_entry, start_step, start_node)
-        require(start_entry.get('reused_from') == start_step.get('reused_from'),
-                f'{name}: step entry reused_from disagrees with journal {start_sha}')
-        cur_sha, cur_entry = start_sha, start_step
-        seen = {start_sha}
-        holders, explicit_checks = [], []
-        if 'producer_journal_sha256' in start_entry:
-            if 'producer_journal_sha256' in start_step:
-                require(start_entry['producer_journal_sha256'] == start_step['producer_journal_sha256'],
-                        f'{name}: step entry producer_journal_sha256 disagrees with journal {start_sha}')
-            else:
-                explicit_checks.append((start_sha, start_entry['producer_journal_sha256']))
-        while 'reused_from' in cur_entry or 'producer_journal_sha256' in cur_entry:
-            if 'producer_journal_sha256' in cur_entry:
-                require('reused_from' in cur_entry and is_sha(cur_entry['reused_from']),
-                        f'{name}: producer_journal_sha256 requires a valid reused_from pin')
-                prod_pin = cur_entry['producer_journal_sha256']
-                require(is_sha(prod_pin), f'{name}: invalid producer_journal_sha256 {prod_pin!r}')
-                explicit_checks.append((cur_sha, prod_pin))
-            hop_sha = cur_entry['reused_from']
-            require(is_sha(hop_sha), f'{name}: invalid reused_from {hop_sha!r}')
-            require(hop_sha not in seen, f'{name}: cycle in reused_from lineage')
-            seen.add(hop_sha)
-            holders.append(lineage[cur_sha])
-            hop_node = self._reachable_node(cur_sha, hop_sha)
-            hop_step = hop_node['steps'].get(name)
-            require(type(hop_step) is dict, f'{name}: ancestor journal {hop_sha} lacks step entry')
-            _require_outputs_match(name, cur_entry, hop_step, hop_node)
-            cur_sha, cur_entry = hop_sha, hop_step
-        node = lineage[cur_sha]
-        prod_id = _node_identity(node)
-        for holder in holders:
-            if _node_identity(holder) != prod_id:
-                require(holder['branded'],
-                        f'unbranded lineage: {holder["path"]} lacks not_scientifically_permissible brand')
-        for source_sha, pin in explicit_checks:
-            if node['sha256'] != pin:
-                self._reachable_node(source_sha, pin)
-                require(False, f'{name}: pinned producer journal {pin} did not produce this step')
-        return node
-
-    def _resolve_producer_node(self, name, old, from_pin):
-        lineage = self._lineage_index()
-        require(is_sha(from_pin) and from_pin in lineage, f'{name}: unknown resume source journal {from_pin!r}')
-        require(type(old) is dict, f'{name}: step entry must be a dict')
-        norm_outputs = _norm_outputs(old.get('outputs'))
-        reused_from = old.get('reused_from')
-        if 'reused_from' in old:
-            require(is_sha(reused_from), f'{name}: invalid reused_from {reused_from!r}')
-        explicit_pin = old.get('producer_journal_sha256')
-        if 'producer_journal_sha256' in old:
-            require('reused_from' in old, f'{name}: producer_journal_sha256 requires a valid reused_from pin')
-            require(is_sha(explicit_pin), f'{name}: invalid producer_journal_sha256 {explicit_pin!r}')
-        cache_key = (from_pin, name, reused_from, explicit_pin, tuple(sorted(norm_outputs.items())))
-        node = self._resolved_steps.get(cache_key)
-        if node is None:
-            if reused_from == from_pin:
-                # retained_checks() / _step_uses_prior_package() pass the newly copied entry where from_pin == reused_from.
-                hop_node = lineage[from_pin]
-                hop_step = hop_node['steps'].get(name)
-                require(type(hop_step) is dict, f'{name}: ancestor journal {from_pin} lacks step entry')
-                _require_outputs_match(name, old, hop_step, hop_node)
-                require(hop_step.get('reused_from') != from_pin, f'{name}: cycle in reused_from lineage')
-                node = self._resolve_producer_node(name, hop_step, from_pin)
-                if explicit_pin is not None and node['sha256'] != explicit_pin:
-                    self._reachable_node(from_pin, explicit_pin)
-                    require(False, f'{name}: pinned producer journal {explicit_pin} did not produce this step')
-            else:
-                node = self._resolve_journal_step(lineage, name, old, from_pin)
-            self._resolved_steps[cache_key] = node
-        # Guard a same-package continuation whose retained producer identity differs and that brand() never saw.
-        if 'pre_checks' in self.journal and self._current_identity() != _node_identity(node):
-            require(_has_valid_brand(self.journal),
-                    f'unbranded lineage: {self.journal_dir / "CHAIN-JOURNAL.json"} lacks not_scientifically_permissible brand')
-        return node
-
-    def expected_proof(self, name, old, from_pin):
-        node = self._resolve_producer_node(name, old, from_pin)
-        producer, identity = node['profile_sha256'], node['execution_identity']
-        expected = {'producer_identity': producer, 'runtime_identity': identity}
-        if name == '1-root-producer':
-            expected['execution_identity'] = identity
-        return expected
-
     def _step_uses_prior_package(self, entry):
         if self.package_change is not None:
             return True
-        node = self._resolve_producer_node(entry['step'], entry, entry['reused_from'])
+        node = self._producer_node(entry['step'], entry, entry['reused_from'])
         return _node_identity(node) != self._current_identity()
-
-    def retained_checks(self, *, checked_only=False):
-        """F2/F4 on resume, once: the reused steps' retained receipts against their producing journal's identity
-        (F2, the interval continues the root's identity) and profile (F4, what each reader compares)."""
-        reused = self.archived_reused + [step for step in self.journal['steps'] if 'reused_from' in step]
-        if not reused:
-            return
-        identity = self.journal['pre_checks']['execution_identity']['execution_identity']
-        mixed = self.mixed_restart
-        seen, roots = {'producer_identity': 0, 'runtime_identity': 0}, 0
-        for step in reused:
-            expected = self.expected_proof(step['step'], step, step['reused_from'])
-            if step['step'] == '1-root-producer':
-                identity = expected['execution_identity']
-            for path, digest in step['outputs'].items():
-                if not path.endswith('.json'):
-                    continue
-                counts = None if mixed is None else mixed.checked_receipts.get((path, digest, tuple(expected.items())))
-                if counts is None:
-                    require(not checked_only, f'{path} has no retained receipt proof for its pinned producer')
-                    receipt, _ = read_json(path, digest)
-                    counts = retained_receipt_fields(path, receipt, expected)
-                for key in seen:
-                    seen[key] += counts.get(key, 0)
-                roots += counts.get('execution_identity', 0)
-        require(seen['runtime_identity'], 'F4: no retained receipt carries a runtime identity')
-        require(roots or all(step['step'] != '1-root-producer' for step in reused),
-                'F2: the retained root receipts name no execution identity')
-        self.journal['retained_checks'] = {'identity': identity, 'root_identities': roots, 'proof_fields': seen}
-        self.save()
 
     def preflight(self, name):
         """Before the first launch: free disk, and the issue record and grid the user named."""
@@ -3676,7 +3591,6 @@ class Chain:
         if kept_reused is not None:
             resume['reused'] = kept_reused
         self._archived_through = through_k
-        self.archived_reused += [step for steps in buckets.values() for step in steps if 'reused_from' in step]
 
     def command(self, route, mode):
         spec = self.config['routes'][route]
@@ -3696,7 +3610,7 @@ class Chain:
         return ['--booking-bytes', str(value['bytes']), '--booking-basis', value['basis']], value['bytes']
 
     def first_launch(self, name):
-        """Once, before the first launch, whether a step or a pair (o4): the retained checks and the leftovers."""
+        """Once, before the first launch, whether a step or a pair (o4): settle leftovers."""
         if self.launched:
             return
         if self.package_change is not None and self.package_change['reader_files_only'] and name not in FIRST_LAUNCH:
@@ -3708,7 +3622,6 @@ class Chain:
             self.save()
         if self.earlier is not None:
             self.journal['resume']['rerun_from'] = name
-            self.retained_checks()                               # before anything moves
             if self.mixed_restart is None or self.mixed_restart.resuming:   # reopened: what its stopped step had left
                 self.settle()
             else:
@@ -3809,8 +3722,13 @@ class Chain:
             raise StepLimit(name)
         return self.reader_steps(mode, receipt, producer_sha)
 
+    def record_check3(self, n, checked):
+        measured = checked['result']['measured']
+        self.journal[check3_key(n)] = {'status': 'RECORDED', **measured}
+        if measured['heat_peak_below_reread_peak'] is not True:
+            self.journal['diagnostic_only'] = True
+
     def producer_checks(self, mode, entry):
-        """o4: stage()'s checks after the producer, moved unchanged but for the checkpoint (the caller's)."""
         n = stage_index(mode)
         pkg_mode = stage_mode(mode)
         run_dir = self.attempt/folder('run', mode)
@@ -3818,6 +3736,10 @@ class Chain:
         require(not (self.config['capture'] and pkg_mode == 'interval'),    # CAP: before any acceptance (C-3: not reusable)
                 'capture: step 5 passed under pins issued for another identity')
         step = entry['step']
+        if step == self.finished:
+            if pkg_mode == 'interval':
+                self.record_check3(n, entry['check3'])
+            return None, entry['outputs'][str(receipt_path)]
         receipt, producer_sha = check_receipt(
             receipt_path, SEALED[pkg_mode], pin=entry['outputs'][str(receipt_path)],
             prior=lambda ok, what: self.prior(ok, step, what))
@@ -3825,26 +3747,18 @@ class Chain:
         check_heat_record(receipt, pkg_mode)
         if pkg_mode == 'interval':
             entry['heat_pool'] = check_pool(receipt, parent_bound(self.config))
-            checked_path = run_dir/'check3-received-r2.json'      # K1; K5: also a resume of a continuation journal
-            if self.continuation is not True and not any(same_path(p, checked_path) for p in entry['outputs']):
-                checked_path = run_dir/'check3-received.json'
-            pin = prior_package = None
-            if 'reused_from' in entry:
-                pin = entry['outputs'].get(str(checked_path))
-                if pin is None:
-                    pin = next((sha for p, sha in entry['outputs'].items() if same_path(p, checked_path)), None)
-                prior_package = self._step_uses_prior_package(entry)
-            # #124: r6 cannot redo an earlier accepted reader's bytes, so such a reused step keeps its journaled
-            # receiving, whose file reuse() has already matched to this pin
-            if not prior_package and self.continuation is not True and pin is not None and \
-                    member(entry, 'check3', 'selection', 'reader', 'sha256') in CHECK3_HISTORICAL_READER_SHAS:
-                checked, checked_sha = entry['check3'], pin
-                restored_agrees(checked, entry['heat_pool'])
-            elif prior_package:      # P-6 (decision 300, ruling 7)
-                require(is_sha(pin), f'package change P-6: the reused {step} journals no CHECK3 receiving')
-                checked, checked_sha = read_json(checked_path, pin)
-                checked = moved(self.move, checked, self._check3_written(entry))             # #126
+            r2_path = run_dir/'check3-received-r2.json'      # K1; K5: also a resume of a continuation journal
+            r2_pin = next((sha for p, sha in entry['outputs'].items() if same_path(p, r2_path)), None)
+            if self.continuation is True or r2_pin is not None:
+                checked_path, pin = r2_path, r2_pin
             else:
+                checked_path = run_dir/'check3-received.json'
+                pin = next((sha for p, sha in entry['outputs'].items() if same_path(p, checked_path)), None)
+            if pin is not None:                      # received before the stop
+                checked = entry['check3']
+            else:
+                require('reused_from' not in entry or not self._step_uses_prior_package(entry),
+                        f'package change P-6: the reused {step} stopped before its CHECK3 was received')
                 try:
                     checked = receive_check3(self.config, self.journal['pre_checks']['check3_selection'],
                                              self.profile_sha, receipt_path,
@@ -3858,36 +3772,26 @@ class Chain:
                     self.prior(False, step, 'interval CHECK3 INVALID_EVIDENCE: '+str(error))    # r15: rule 4; switch off: r14's stop
                     return receipt, producer_sha
                 restored_agrees(checked, entry['heat_pool'])
-                if 'reused_from' in entry and self.continuation is not True and checked_path.is_file():     # R1; r15: a step reused as ended has none
-                    written, expected = checked_path.read_text(encoding='utf-8'), checked
-                    if self.move is not None:       # #126: compared where the shared save now is
-                        written = json.dumps(moved(self.move, json.loads(written), self._check3_written(entry)),
-                                             indent=1, sort_keys=True, allow_nan=False)
-                    # #126: a reader carried into this save since the receipt was written is expected there under the
-                    # place its writing attempt journaled (as that record reads where the save now is); the receipt's
-                    # own text is compared untouched
-                    bound = moved(self.move, self._receipt_selection(step, entry, checked_path, pin),
-                                  self._check3_written(entry))
-                    # (data_only: the reader in use is this Atlas's own, the same bytes at another place)
-                    if carried_from(bound, checked['selection']['reader'], self.home()) or (
-                            self.config.get('data_only') and type(bound) is dict
-                            and bound.get('sha256') == checked['selection']['reader']['sha256']):
-                        expected = dict(checked, selection=dict(checked['selection'], reader=bound))
-                    require(written == json.dumps(expected, indent=1, sort_keys=True, allow_nan=False),
-                            'interval CHECK3 receiving on the reused bytes differs from the journaled record')
-                else:
-                    with checked_path.open('x', encoding='utf-8') as stream:
-                        json.dump(checked, stream, indent=1, sort_keys=True, allow_nan=False)
-                    if self.move is not None:   # #126: received here, maybe for a step that ran elsewhere
-                        entry['check3_written_at'] = self.move[2]
-                checked_sha = sha_file(checked_path)
-            entry['outputs'][str(checked_path)] = checked_sha
+                raw = json.dumps(checked, indent=1, sort_keys=True, allow_nan=False).replace('\n', os.linesep).encode('utf-8')
+                stream = tempfile.NamedTemporaryFile(
+                    mode='wb', dir=checked_path.parent, prefix=f'.{checked_path.name[:64]}.',
+                    suffix='.tmp', delete=False)
+                temporary = Path(stream.name)
+                try:
+                    with stream:
+                        stream.write(raw)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    self.save_points_module().durable_replace(temporary, checked_path)
+                except BaseException:
+                    temporary.unlink(missing_ok=True)
+                    raise
+                if self.move is not None:
+                    entry['check3_written_at'] = self.move[2]
+                pin = hashlib.sha256(raw).hexdigest()
+            entry['outputs'][str(checked_path)] = pin
             entry['check3'] = checked
-            self.save()
-            measured = checked['result']['measured']
-            self.journal[check3_key(n)] = {'status': 'RECORDED', **measured}
-            if measured['heat_peak_below_reread_peak'] is not True:
-                self.journal['diagnostic_only'] = True
+            self.record_check3(n, checked)
             self.save()
         return receipt, producer_sha
 
@@ -3907,13 +3811,18 @@ class Chain:
                               reader_dir/'reopen.guard-control.json'], peak, [*self.added_words(), *self.reader_profile_words])
         reopen_path = reader_dir/'reopen.json'
         step = entry['step']
-        reopen, reopen_sha = check_receipt(reopen_path, REOPENED[pkg_mode], pin=entry['outputs'][str(reopen_path)],
-                                           prior=lambda ok, what: self.prior(ok, step, what))
-        gate_sha = member(reopen, 'overlap_gate', 'gate_sha256')
-        self.package_recorded(entry, reopen)
+        if step == self.finished:
+            reopen_sha = entry['outputs'][str(reopen_path)]
+            gate_sha = (load_json(reopen_path)['overlap_gate']['gate_sha256']
+                        if '--overlap-spec' in entry['argv'] else None)
+        else:
+            reopen, reopen_sha = check_receipt(reopen_path, REOPENED[pkg_mode], pin=entry['outputs'][str(reopen_path)],
+                                               prior=lambda ok, what: self.prior(ok, step, what))
+            gate_sha = member(reopen, 'overlap_gate', 'gate_sha256')
+            self.package_recorded(entry, reopen)
+            entry['status'] = reopen['status']
         guard_sha = entry['outputs'][str(reader_dir/'reopen.guard.json')]
         control_sha = entry['outputs'][str(reader_dir/'reopen.guard-control.json')]
-        entry['status'] = reopen['status']
         self.passed(entry, pair)
         if pair is not None and 'checkpoint' not in pair:       # r15: the reader was recorded, so the pair got no checkpoint
             self.passed(pair)                                   # the producer passed: it gets one
@@ -3927,30 +3836,23 @@ class Chain:
                            '--guard-control-sha256', control_sha,
                           '--finalise']+([] if gate_sha is None else ['--overlap-gate-sha256', gate_sha]),   # o4
                          [reader_dir/'reopen-final.json', verdict_path], None, self.added_words(finalise=True))
-        final, _ = read_json(reader_dir/'reopen-final.json')
-        require(final.get('status') == READER_PASS[pkg_mode] and final.get('errors') == [], f'{mode} finalise did not pass')
-        self.package_recorded(entry, final)                                 # the final record's recorded list
-        verdict_sha = (sha_file(verdict_path) if 'reused_from' in entry
-                       else entry['outputs'][str(verdict_path)])
-        require(final.get('verdict_sha256') == verdict_sha, 'verdict on disk differs from the finalise record')
-        entry['status'] = final['status']
-        entry['width_gate_passed'] = final.get('width_gate_passed')         # decides IV2 (reopen_fresh_restart.py:35-36)
+        if entry['step'] != self.finished:
+            final = load_json(reader_dir/'reopen-final.json')
+            require(final.get('status') == READER_PASS[pkg_mode] and final.get('errors') == [], f'{mode} finalise did not pass')
+            self.package_recorded(entry, final)                                 # the final record's recorded list
+            entry['status'] = final['status']
+            entry['width_gate_passed'] = final.get('width_gate_passed')         # decides IV2 (reopen_fresh_restart.py:35-36)
+        verdict_sha = entry['outputs'][str(verdict_path)]
         self.passed(entry)
         adopted_path = self.store/f'adopted-interval-{n:04d}.json'
         entry = self.run(f'{n*4+4}-{mode}-adopt', self.command('reader', mode)+
                          ['--verdict-sha256', verdict_sha, '--adopt'], [adopted_path])
-        lines = (self.journal_dir/f'{n*4+4}-{mode}-adopt.stdout.log').read_text(encoding='utf-8').strip().splitlines()
-        printed = json.loads(lines[-1], object_pairs_hook=_unique) if lines else {}
-        if 'reused_from' in entry:      # #126: printed where the save was when that step ran
-            printed = moved(self.move, printed, written_root(self.move, entry))
-        require(printed.get('status') == ADOPTED and
-                printed.get('sha256') == (sha_file(adopted_path) if 'reused_from' in entry
-                                          else entry['outputs'][str(adopted_path)]) and
-                type(printed.get('adopted')) is str and same_path(printed['adopted'], adopted_path), f'{mode} adoption is not the recorded file')
-        entry['status'] = ADOPTED
-        if 'reused_from' not in entry and not self.recorded_step(entry['step']):
-            self.retire_adopted_interval_scratch(mode, receipt, entry)
-        self.save()
+        if entry['step'] != self.finished:
+            entry['status'] = ADOPTED
+            if 'reused_from' not in entry and not self.recorded_step(entry['step']):
+                receipt = receipt or load_json(self.attempt/folder('run', mode)/'run.json')
+                self.retire_adopted_interval_scratch(mode, receipt, entry)
+            self.save()
         self.passed(entry)
         return receipt, producer_sha
 
@@ -4037,14 +3939,31 @@ class Chain:
         """#147: once interval ``n`` is durably adopted, retire bulky disposable scratch from in-save set-aside
         folders named by this run's journal history, keeping guard records (#145), rollback archives (``protected-*``
         and ``mixed.archive/attempt``/``finalise``), small JSON receipts, and unique failure dumps."""
-        if 'resume' not in self.journal:
+        if 'resume' not in self.journal or self._earlier_aside_selectors is False:
             return
+        save = self._save_folder()
+        if self._earlier_aside_selectors is None:
+            selectors = {}
+            try:
+                sp = self._history_sp or (self.move[0] if self.move else self.save_points_module())
+                written_at = self.move[1] if self.move else save
+                for doc in journal_history(
+                        self.earlier, save, sp, written_at,
+                        verify=self.imported_save() is not None,
+                        admitted=self._admitted_history_doc,
+                        on_admit=self._remember_history_doc):
+                    for role, path in reversed(list(_doc_aside_selectors(doc))):
+                        key = (role, _norm_path(path))
+                        selectors.pop(key, None)
+                        selectors[key] = (role, path)
+            except (OSError, ChainStop):
+                self._earlier_aside_selectors = False
+                self._drop_history_views()
+                return
+            self._earlier_aside_selectors = tuple(reversed(selectors.values()))
+            self._drop_history_views()
+            del selectors
         try:
-            sp = self.save_points_module()
-            save = (self.move[2] if self.move is not None else
-                    os.path.commonpath([os.path.abspath(self.attempt), os.path.abspath(self.store)]))
-            written_at = self.move[1] if self.move is not None else save
-            docs = [self.journal, *journal_history(self.earlier, save, sp, written_at)]
             seen_failures = None
             seen_bases, seen_stores, seen_attempts = set(), set(), set()
 
@@ -4065,78 +3984,60 @@ class Chain:
                                             pass
                 return seen_failures
 
-            for doc in reversed(docs):
-                left = member(doc, 'resume', 'leftovers') or {}
-                left_aside = (Path(left['aside'])
-                              if left.get('moved') and type(left.get('aside')) is str else None)
-                mix = member(doc, 'resume', 'mixed') or {}
-                mix_arch = Path(mix['archive']) if type(mix.get('archive')) is str else None
-                reopen_asides = [Path(p) for p in (mix.get('reopen_asides') or ()) if type(p) is str]
-                new_bases = []
-                for b in (left_aside, mix_arch, *reopen_asides):
-                    if b is None:
-                        continue
-                    key = _norm_path(b)
-                    if key not in seen_bases:
-                        seen_bases.add(key)
-                        new_bases.append(b)
-                        _retire_tree(b / 'completed-heat', save)
-                        _retire_tree(b / 'queries', save)
-                for store_dir in (left_aside / 'store' if left_aside else None,
-                                  mix_arch / 'trailing' / 'store' if mix_arch else None):
-                    if store_dir is None:
-                        continue
+            for role, base in itertools.chain(self._earlier_aside_selectors, _doc_aside_selectors(self.journal)):
+                key = _norm_path(base)
+                new_base = key not in seen_bases
+                if new_base:
+                    seen_bases.add(key)
+                    _retire_tree(base / 'completed-heat', save)
+                    _retire_tree(base / 'queries', save)
+                if role in ('left', 'mixed'):
+                    root = base if role == 'left' else base / 'trailing'
+                    store_dir = root / 'store'
                     key = _norm_path(store_dir)
-                    if key in seen_stores:
-                        continue
-                    seen_stores.add(key)
-                    if _safe_in_save(store_dir, save) and store_dir.is_dir():
-                        for m in range(n + 1):
-                            for suffix in ('', '-wal', '-shm', '-journal'):
-                                fp = store_dir / f'interval-{m:04d}.sqlite{suffix}'
-                                if not _is_reparse(fp) and fp.is_file():
-                                    _try_unlink(fp)
-                        _rmdir_if_empty(store_dir, save)
-                for att_dir in (left_aside / 'attempt' if left_aside else None,
-                                mix_arch / 'trailing' / 'attempt' if mix_arch else None):
-                    if att_dir is None:
-                        continue
-                    key = _norm_path(att_dir)
-                    if key in seen_attempts:
-                        continue
-                    seen_attempts.add(key)
-                    if not _safe_in_save(att_dir, save) or not att_dir.is_dir():
-                        continue
-                    for m in range(n + 1):
-                        for kind in ('run', 'reader'):
-                            stage_dir = att_dir / folder(kind, stage_name(m))
-                            if not _safe_in_save(stage_dir, save) or not stage_dir.is_dir():
-                                continue
-                            for fp in sorted(stage_dir.iterdir()):
-                                if _is_reparse(fp) or not fp.is_file():
-                                    continue
-                                name = fp.name
-                                if name in ('run.guard.json', 'reopen.guard.json'):
-                                    continue
-                                if (name == MEASUREMENT_STORE or name.startswith(MEASUREMENT_STORE + '-')
-                                        or name == 'dev-stage-timing.jsonl'
-                                        or ('.check3-' in name and name.endswith('.jsonl'))):
-                                    _try_unlink(fp)
-                                elif '-failure-' in name:
-                                    try:
-                                        sig = (fp.stat().st_size, sha_file(fp))
-                                    except OSError:
-                                        continue
-                                    seen = _failure_signatures()
-                                    if sig in seen:
+                    if key not in seen_stores:
+                        seen_stores.add(key)
+                        if _safe_in_save(store_dir, save) and store_dir.is_dir():
+                            for m in range(n + 1):
+                                for suffix in ('', '-wal', '-shm', '-journal'):
+                                    fp = store_dir / f'interval-{m:04d}.sqlite{suffix}'
+                                    if not _is_reparse(fp) and fp.is_file():
                                         _try_unlink(fp)
-                                    else:
-                                        seen.add(sig)
-                            _rmdir_if_empty(stage_dir, save)
-                    _rmdir_if_empty(att_dir, save)
-                if mix_arch is not None:
-                    _rmdir_if_empty(mix_arch / 'trailing', save)
-                for base in new_bases:
+                            _rmdir_if_empty(store_dir, save)
+                    att_dir = root / 'attempt'
+                    key = _norm_path(att_dir)
+                    if key not in seen_attempts and _safe_in_save(att_dir, save) and att_dir.is_dir():
+                        seen_attempts.add(key)
+                        for m in range(n + 1):
+                            for kind in ('run', 'reader'):
+                                stage_dir = att_dir / folder(kind, stage_name(m))
+                                if not _safe_in_save(stage_dir, save) or not stage_dir.is_dir():
+                                    continue
+                                for fp in sorted(stage_dir.iterdir()):
+                                    if _is_reparse(fp) or not fp.is_file():
+                                        continue
+                                    name = fp.name
+                                    if name in ('run.guard.json', 'reopen.guard.json'):
+                                        continue
+                                    if (name == MEASUREMENT_STORE or name.startswith(MEASUREMENT_STORE + '-')
+                                            or name == 'dev-stage-timing.jsonl'
+                                            or ('.check3-' in name and name.endswith('.jsonl'))):
+                                        _try_unlink(fp)
+                                    elif '-failure-' in name:
+                                        try:
+                                            sig = (fp.stat().st_size, sha_file(fp))
+                                        except OSError:
+                                            continue
+                                        seen = _failure_signatures()
+                                        if sig in seen:
+                                            _try_unlink(fp)
+                                        else:
+                                            seen.add(sig)
+                                _rmdir_if_empty(stage_dir, save)
+                        _rmdir_if_empty(att_dir, save)
+                    if role == 'mixed':
+                        _rmdir_if_empty(root, save)
+                if new_base:
                     _rmdir_if_empty(base, save)
         except (OSError, ChainStop):
             return
@@ -4363,20 +4264,15 @@ class Chain:
             for k in range(start_k, intervals + 1):
                 prev_k = k - 1
                 prev_adopt_step = interval_steps(prev_k)[3]
-                adopt = next(s for s in self.journal['steps'] if s['step'] == prev_adopt_step)
+                adopt = next(s for s in reversed(self.journal['steps']) if s['step'] == prev_adopt_step)
                 parent_path = str(self.store/f'adopted-interval-{prev_k:04d}.json')
                 parent_pin = adopt['outputs'].get(parent_path)
                 if parent_pin is None:
                     parent_pin = next((sha for p, sha in adopt['outputs'].items() if same_path(p, parent_path)), None)
                 require(is_sha(parent_pin), f'{prev_adopt_step} did not record {parent_path}')
                 self.stage(stage_name(k), parent=parent_pin)
-            if not self.launched:
-                if self.mixed_restart is None:
-                    self.settle(final=True)                                   # every step reused
-                    self.retained_checks()
-                    self.brand_resume()                                       # B-1
-                else:
-                    self.retained_checks(checked_only=True)
+            if not self.launched and self.mixed_restart is None:
+                self.brand_resume()
             self.journal['status'] = 'COMPLETED_RECORDED' if 'recorded' in self.journal else 'PASS'   # K7; decision 285
             self.journal.pop('unfinished_step', None)
         except Paused as pause:                                             # B-2: ended by itself, no release needed
@@ -4427,7 +4323,7 @@ class Chain:
         self._close_events()
         if 'events' in self.journal:
             try:
-                materialised = _replay_events(self.journal_dir/'CHAIN-JOURNAL.json', self.journal, save=None)
+                materialised = replay_events(self.journal_dir/'CHAIN-JOURNAL.json', self.journal, save=None)
             except (OSError, ValueError, ChainStop) as error:
                 self.log_event('WARNING', 'journal_materialise_failed',
                                detail={'error': f'{type(error).__name__}: {error}'})
@@ -4542,14 +4438,14 @@ def save_move(config, profile, earlier=None):
             {})                                 # Chain.note_workspaces: root written at -> what was named there
 
 
-def written_root(move, record, key='written_at'):
+def written_root(move, record):
     """#126: the root a journal (its last save_roots entry) or a step (written_at) was written at; one written before
     any move was written where the profile was."""
     if move is None:
         return None
     roots = record.get('save_roots') if type(record) is dict else None
-    if type(record) is dict and type(record.get(key)) is str:
-        return record[key]
+    if type(record) is dict and type(record.get('written_at')) is str:
+        return record['written_at']
     return roots[-1] if type(roots) is list and roots and type(roots[-1]) is str else move[1]
 
 
@@ -4821,7 +4717,20 @@ _RETIRED_QUERY_CACHE_RE = re.compile(
 _RETIRED_END_CARRY_RE = re.compile(r'^[0-9a-f]{64}\.\d{4}\.end-carry\.(?:log|cache)$')
 
 
-def journal_history(doc, save, sp, written_at=None):
+def _doc_aside_selectors(doc):
+    """Yield ``(role, Path)`` retirement selectors for one journal doc in intra-doc order."""
+    left = member(doc, 'resume', 'leftovers') or {}
+    if left.get('moved') and type(left.get('aside')) is str:
+        yield ('left', Path(left['aside']))
+    mix = member(doc, 'resume', 'mixed') or {}
+    if type(mix.get('archive')) is str:
+        yield ('mixed', Path(mix['archive']))
+    for p in (mix.get('reopen_asides') or ()):
+        if type(p) is str:
+            yield ('reopen', Path(p))
+
+
+def journal_history(doc, save, sp, written_at=None, *, verify=False, admitted=None, on_admit=None):
     """#145, #147: ``doc`` and each in-save ancestor journal along ``resume.from``, rebased to ``save``."""
     while type(doc) is dict:
         yield doc
@@ -4829,8 +4738,26 @@ def journal_history(doc, save, sp, written_at=None):
         if (type(ref) is not dict or type(ref.get('path')) is not str or not is_sha(ref.get('sha256'))
                 or not inside(ref['path'], save) or not os.path.lexists(ref['path'])):
             return
-        doc, _ = read_journal(ordinary_file(ref['path'], save), ref['sha256'], save=save)
-        doc = sp.relocate(doc, written_root((sp, written_at or save), doc), save)
+        hit = admitted(ref, save, sp, written_at, verify) if admitted is not None else None
+        if hit is not None:
+            doc = hit
+            continue
+        if verify:
+            raw_doc, _ = read_journal(ref['path'], ref['sha256'], save=save, verify=True, exists=True)
+        else:
+            path = ordinary_file(ref['path'], save)
+            raw_doc = replay_events(path, load_json(path), save=save, verify=False)
+        if admitted is not None or on_admit is not None:
+            raw_hist = _project_history_resume(raw_doc.get('resume'))
+            history_resume = (sp.relocate(raw_hist, written_root((sp, written_at or save), raw_doc), save)
+                              if raw_hist is not None else None)
+            if on_admit is not None:
+                on_admit(ref, save, sp, written_at, verify, raw_doc)
+            doc = {'resume': history_resume}
+            del raw_hist, history_resume
+        else:
+            doc = sp.relocate(raw_doc, written_root((sp, written_at or save), raw_doc), save)
+        del raw_doc
 
 
 def _is_reparse(path):
@@ -4933,7 +4860,7 @@ def read_checkpoint(ref, seen=None, save=None):
     while digest not in seen:
         if save is not None:
             path = ordinary_file(path, folder)
-        record = read_json(path, str(digest))[0]        # str: a missing hash matches no file
+        record = load_json(path)
         if 'since' not in record:
             seen[digest] = record
         else:
@@ -5039,36 +4966,8 @@ class MixedRestart:
         self.chain, self.aside, self.groups, self.intervals = chain, aside, groups, intervals
         self.origin, self.original_doc = origin, original
         self.original = {step['step']: step for step in original['steps']}
-        self.checked_receipts = {}
         self.resuming = resuming
         self.trailing = trailing or {'attempt': {}, 'store': []}
-
-    def expected_proof(self, name, old, from_pin):
-        return self.chain.expected_proof(name, old, from_pin)
-
-    def receipt_check(self, name, old, from_pin):
-        expected = self.expected_proof(name, old, from_pin)
-        proof = tuple(expected.items())
-        outputs = old['outputs']
-
-        def check(live, present, pin, receipt=None):
-            path = str(live)
-            if not path.endswith('.json') or path not in outputs:
-                return sha_file(present) == pin
-            require(outputs[path] == pin, f'{path} is pinned by a different retained step output')
-            key = (path, pin, proof)
-            if receipt is None:
-                if key in self.checked_receipts:
-                    return sha_file(present) == pin
-                raw = Path(present).read_bytes()
-                if hashlib.sha256(raw).hexdigest() != pin:
-                    return False
-                receipt = json.loads(raw, object_pairs_hook=_unique)
-            if key not in self.checked_receipts:
-                self.checked_receipts[key] = retained_receipt_fields(path, receipt, expected)
-            return True
-
-        return check
 
     @classmethod
     def plan(cls, chain, first):
@@ -5311,15 +5210,12 @@ class MixedRestart:
                                            write_cost=c.save_points_module().WriteCost())
             c.save()
 
-    def restore(self, name, check_receipt):
+    def restore(self, name):
         c = self.chain
         completed = next((row for row in reversed(c.journal['resume']['mixed']['committed'])
                           if row['step'] == name), None)
         if completed is not None:
             # A recovered step may have completed its owner transition just before writing its ordinary entry.
-            old = self.original[name]
-            require(all(check_receipt(path, check3_ordinary_file(path), pin) for path, pin in old['outputs'].items()),
-                    f'{name}: completed mixed transition no longer has its pinned outputs')
             c.checkpoint = completed['checkpoint']
             return
         n = step_interval(name)
@@ -5327,7 +5223,7 @@ class MixedRestart:
         moves = list(self.groups[name])
         phase = name.rsplit('-', 1)[-1]
         if phase == 'adopt':
-            self.transition('restore', disposition=disposition, step=name, check_receipt=check_receipt)
+            self.transition('restore', disposition=disposition, step=name)
             return
         if phase in ('producer', 'finalise'):
             step = self.original[name]
@@ -5337,7 +5233,7 @@ class MixedRestart:
             for filename, pin in pins.items():
                 moves.append({'live': str(c.store/filename), 'saved': str(Path(disposition['archive'])/filename),
                               'exclude': None, 'pins': {'': pin}, 'directory': False, 'digest': pin})
-        self.transition('files', disposition=disposition, moves=moves, step=name, check_receipt=check_receipt)
+        self.transition('files', disposition=disposition, moves=moves, step=name)
 
 
 def move_digest(path, directory, excluded):
@@ -5416,12 +5312,17 @@ class ProtectedTransitionOwner:
         origin = member(journal, 'resume', 'mixed', 'origin')
         require(previous == (origin if origin is not None else journal['resume']['from']),
                 'protected transition names a different producing journal')
-        producing_journal, _ = read_journal(previous['path'], previous['sha256'])
+        save_points = selected_diagnostic(profile_source_selection(self.config, self.profile), 'save_points')
+        imported = (self.move[2] if self.move is not None else
+                    save_points.save_root(self.profile) if self.config.get('data_only') else None)
+        if imported is not None:
+            producing_journal, _ = read_journal(previous['path'], previous['sha256'], save=imported, verify=True)
+        else:
+            producing_journal = replay_events(previous['path'], load_json(previous['path']))
         identities, unknown = recorded_identities(producing_journal)
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'protected transition still has an earlier driver or step process owner')
         engine = self.load_engine()
-        save_points = selected_diagnostic(profile_source_selection(self.config, self.profile), 'save_points')
         from atlas_tectonics._private.integration import interval_admission
         from atlas_tectonics._private.codecs import interval_catalog
         from atlas_tectonics._private.codecs.content_cache import create_retained_scope

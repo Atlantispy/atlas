@@ -164,12 +164,12 @@ def _bookings_from_steps(earlier, source_k):
     return extracted
 
 
-def _saved_attempts(earlier, profile, written_at):
+def _saved_attempts(earlier, profile, written_at, *, verify=False):
     """The output folders of the run in this save (#145): the live one, then those its journals record as set aside or
     parked by a restart. ``profile`` names the save where it now is, ``written_at`` where it was first written if elsewhere; an
     earlier journal that is not in the save ends the search."""
     save, attempts = SP.save_root(profile), [Path(profile['output_directory'])]
-    for doc in chain.journal_history(earlier, save, SP, written_at):
+    for doc in chain.journal_history(earlier, save, SP, written_at, verify=verify):
         leftovers = chain.member(doc, 'resume', 'leftovers') or {}
         if leftovers.get('moved'):
             attempts.append(Path(leftovers['aside'], 'attempt'))
@@ -186,7 +186,7 @@ def _saved_peak_booking(attempts, save, k, kind):
     found = []
     for path in (attempt/record for attempt in attempts):
         if os.path.lexists(path):
-            peak = chain.member(chain.read_json(chain.ordinary_file(path, save))[0], 'sampled_peak_bytes', 'parent_rss')
+            peak = chain.member(chain.load_json(chain.ordinary_file(path, save)), 'sampled_peak_bytes', 'parent_rss')
             if type(peak) is int and peak > 0:
                 found.append((peak, str(path)))
     if not found:
@@ -196,7 +196,7 @@ def _saved_peak_booking(attempts, save, k, kind):
 
 
 def _resolve_continuation_bookings(earlier, journal_path, home, profile, written_at, template, bookings_arg, source_k,
-                                   target_n):
+                                   target_n, *, verify=False):
     tmpl_bookings = template.get('bookings')
     _require(isinstance(tmpl_bookings, dict), 'config template lacks a bookings mapping')
     override = _parse_json_mapping(bookings_arg, 'bookings') if bookings_arg is not None else {}
@@ -223,7 +223,7 @@ def _resolve_continuation_bookings(earlier, journal_path, home, profile, written
                      f'continuation cannot modify preserved stage {stage!r} booking')
     kinds = {stage: 'reader' if stage.startswith('reader-') else 'run' for stage in target_stages if stage not in resolved}
     needed = {kind for stage, kind in kinds.items() if stage not in override}
-    attempts = _saved_attempts(earlier, profile, written_at) if needed else ()
+    attempts = _saved_attempts(earlier, profile, written_at, verify=verify) if needed else ()
     saved = {kind: _saved_peak_booking(attempts, SP.save_root(profile), source_k, kind) for kind in needed}
     for stage, kind in kinds.items():
         if stage in override:
@@ -236,21 +236,6 @@ def _resolve_continuation_bookings(earlier, journal_path, home, profile, written
             raise RestartRefused(f'continuation requires booking for stage {stage!r}')
         resolved[stage] = _validate_booking_entry(stage, raw)
     return resolved
-
-
-def _verify_adopted_records(source_trees, source_k):
-    """Cheap ordinary-file, non-zero-size, and path existence checks for adopted outputs 0..source_k."""
-    store_dir = Path(source_trees['store'])
-    _require(store_dir.is_dir(), f'source store directory missing: {store_dir}')
-    catalog_raw = store_dir / 'interval-catalog.json'
-    _require(catalog_raw.is_file(), f'source interval catalog missing: {catalog_raw}')
-    catalog_path = chain.check3_ordinary_file(catalog_raw)
-    _require(catalog_path.stat().st_size > 0, f'source interval catalog is empty: {catalog_path}')
-    for i in range(source_k + 1):
-        adopted_raw = store_dir / f'adopted-interval-{i:04d}.json'
-        _require(adopted_raw.is_file(), f'adopted output missing for interval {i}: {adopted_raw}')
-        adopted_path = chain.check3_ordinary_file(adopted_raw)
-        _require(adopted_path.stat().st_size > 0, f'adopted output is empty for interval {i}: {adopted_path}')
 
 
 def _parse_readers(readers):
@@ -441,15 +426,17 @@ def _saved_frontier(earlier, intervals):
     for k in range(intervals + 1):
         for name in chain.interval_steps(k):
             old = by_name.get(name)
-            if old is None:
+            if not chain.passed_in(old):
                 frontier = name
                 break
+            if old.get('accepted') is True or isinstance(old.get('checkpoint'), dict):
+                continue
             bare_late = (
-                released and chain.passed_in(old) and 'checkpoint' not in old
+                released and 'checkpoint' not in old
                 and old is last_entry
                 and not (name.endswith('-producer') and f'{name[:-len("-producer")]}-overlap' in by_name)
             )
-            if not chain.passed_in(old) or (not isinstance(old.get('checkpoint'), dict) and not bare_late):
+            if not bare_late:
                 frontier = name
                 break
         if frontier is not None:
@@ -706,6 +693,7 @@ def _load_common_inputs(
     issue_record_path=None,
     mode_label='diagnostic restart',
     imported=None,
+    earlier_head=None,
     successor_grid=None,
 ):
     if source_journal_sha256 is not None:
@@ -714,11 +702,20 @@ def _load_common_inputs(
         _require(chain.is_sha(config_template_sha256), 'config_template_sha256 must be a 64-hex SHA-256')
 
     journal_path = Path(os.path.abspath(source_journal))
-    _require(journal_path.is_file(), f'source journal not found: {journal_path}')
-    earlier, earlier_sha = imported[2:4] if imported is not None else chain.read_journal(journal_path, source_journal_sha256)
-    _require(isinstance(earlier, dict) and earlier.get('schema') in chain.EARLIER_SCHEMAS
-             and isinstance(earlier.get('steps'), list)
-             and all(isinstance(s, dict) and isinstance(s.get('step'), str) for s in earlier['steps']),
+    if earlier_head is not None:
+        head, earlier_sha, confined_root = earlier_head
+    elif imported is not None:
+        head, earlier_sha = imported[2:4]
+        confined_root = None
+    else:
+        _require(os.path.lexists(journal_path), f'source journal not found: {journal_path}')
+        confined_root = os.path.abspath(target_home) if target_home is not None else None
+        if confined_root is not None:
+            _require(chain.inside(journal_path, confined_root),
+                     f'target_home {confined_root} does not hold the selected save and journal')
+        head, earlier_sha = chain.read_journal_head(
+            journal_path, source_journal_sha256, save=confined_root, ordinary=True, exists=True)
+    _require(isinstance(head, dict) and head.get('schema') in chain.EARLIER_SCHEMAS,
              'source_journal is not a valid chain journal')
 
     template_path = Path(os.path.abspath(config_template))
@@ -734,8 +731,21 @@ def _load_common_inputs(
     _require(not template.get('open_proofs', False), f'{mode_label} refuses open_proofs=true')
 
     if target_home is None:     # #126: a moved save is restarted in the folder holding the selected journal
-        target_home = _journal_home(earlier, journal_path) or (
+        target_home = _journal_home(head, journal_path) or (
             template['save_root'] if isinstance(template.get('save_root'), str) else None)
+    data_only = imported is not None and not imported[5]     # a save named by its journal alone, not its owner's
+    save = os.path.abspath(target_home) if target_home is not None else None
+    if save is None and (data_only or template.get('data_only')):
+        # A named template can retain data_only without changing runtime or relocating the save.
+        save = confined_root or str(_journal_location(journal_path)[0])
+    if save is not None and (confined_root is None or not chain.same_path(confined_root, save)):
+        _require(chain.inside(journal_path, save),
+                 f'target_home {save} does not hold the selected save and journal')
+        chain.ordinary_file(journal_path, save)
+    earlier = chain.replay_events(journal_path, head, save=save, verify=save is not None)
+    _require(isinstance(earlier.get('steps'), list)
+             and all(isinstance(s, dict) and isinstance(s.get('step'), str) for s in earlier['steps']),
+             'source_journal is not a valid chain journal')
     if imported is not None:     # #126: the one profile _imported_defaults anchored; no other candidate is opened
         _require(imported[0]['sha256'] == earlier.get('profile_sha256'),
                  'the imported configuration pins a profile other than its journal\'s')
@@ -747,8 +757,7 @@ def _load_common_inputs(
     _require(isinstance(template.get('package'), dict), 'config template lacks a package mapping')
     check_config = copy.deepcopy(template)
     issue_map = target = None
-    data_only = imported is not None and not imported[5]     # a save named by its journal alone, not its owner's
-    here = {'copied': False, 'write_pth': None, 'data_only': data_only, 'target': None,
+    here = {'copied': False, 'write_pth': None, 'verify': save is not None, 'target': None,
             'written_at': None,
             'sent_root': template['package'].get('root')}
     if target_home is not None:     # #126: a home other than the one recorded is that save, shared or moved here
@@ -799,8 +808,7 @@ def _load_common_inputs(
                 here['sent_root'] = SP.relocate(sent_root, issue_map) if isinstance(sent_root, str) else None
         # K9: copied since the earlier run wrote this journal (not a save moved before that run and restarted in place)
         here['copied'] = not chain.same_path(journal_at, target)
-        _require(chain.inside(journal_path, target) and
-                 all(Path(source_profile[name]).is_dir() for name in ('output_directory', 'store_directory')),
+        _require(all(Path(source_profile[name]).is_dir() for name in ('output_directory', 'store_directory')),
                  f'target_home {target} does not hold the selected save and journal')
     source_trees = chain.protected_trees(source_profile)
     home = Path(os.path.commonpath(list(source_trees.values())))
@@ -879,10 +887,15 @@ def _tree_or_none(root):
         return None
 
 
+def _journal_location(journal_path):
+    now = journal_path.parent
+    depth = 3 if now.parent.parent.name.casefold() == 'attempts' else 1
+    _require(len(now.parts) > depth, f'no save folder holds the journal: {journal_path}')
+    return now.parents[depth - 1], depth
+
+
 def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data', package_root=None):
-    """#126: an imported save named by its journal alone: (the configuration staged with it, the folder the save is
-    in, the package root, (its profile's place and pin, the profile, the journal, its hash, the package tree when
-    it was hashed here)).
+    """#126: select template, target, package, import context and confined unexpanded journal head.
 
     The selected save is the folder the journal's place gives before anything is read: the one holding ``journal``,
     or holding ``attempts/<attempt>/journal``. The journal, the configuration beside the journal's folder and the
@@ -899,11 +912,9 @@ def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data'
     if source_journal_sha256 is not None:
         _require(chain.is_sha(source_journal_sha256), 'source_journal_sha256 must be a 64-hex SHA-256')
     now = journal_path.parent
-    depth = 3 if now.parent.parent.name.casefold() == 'attempts' else 1
-    _require(len(now.parts) > depth, f'no save folder holds the journal: {journal_path}')
-    save = now.parents[depth - 1]
-    chain.ordinary_file(journal_path, save)
-    earlier, earlier_sha = chain.read_journal(journal_path, source_journal_sha256, save=save)
+    save, depth = _journal_location(journal_path)
+    earlier, earlier_sha = chain.read_journal_head(journal_path, source_journal_sha256, save=save)
+    earlier_head = earlier, earlier_sha, str(save)
     _require(isinstance(earlier, dict), 'source_journal is not a valid chain journal')
     template_path = chain.ordinary_file(now.parent / 'CHAIN-CONFIG.json', save)
     template, template_sha = chain.read_json(template_path)     # (a duplicate key at any depth is refused)
@@ -935,7 +946,7 @@ def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data'
         rel_pkg = chain.relative(package, was)
         moved_pkg = (str(save) if chain.same_path(package, was) else
                      str(save.joinpath(*rel_pkg.split('/'))) if rel_pkg is not None else str(checkout))
-        return str(template_path), None if unmoved else str(save), package if unmoved else moved_pkg, None
+        return str(template_path), None if unmoved else str(save), package if unmoved else moved_pkg, None, earlier_head
     if route == 'owner':
         root, python = chain.member(template, 'interpreter', 'root'), template.get('python')
         _require(chain.same_path(was, save) and (package_root is None or chain.same_path(package_root, package))
@@ -944,14 +955,14 @@ def _imported_defaults(journal_path, source_journal_sha256=None, *, route='data'
                  and chain.same_path(os.path.abspath(sys.executable), python),
                  f'{OWNER} restarts a save still where it was written, with the package and the Python it names, run '
                  f'by that Python; rerun without {OWNER} to continue it as data on this machine\'s Atlas')
-        return str(template_path), None, package, (*found, _tree_or_none(package), True, (template, template_sha))
+        return str(template_path), None, package, (*found, _tree_or_none(package), True, (template, template_sha)), earlier_head
     if package_root is not None:
         _require(not chain.inside(package_root, save),
                  f'--package-root is inside the save ({package_root}): a save named by its journal alone continues on '
                  f'this machine\'s Atlas, or unchanged with its own runtime under {OWNER}')
     selected = os.path.abspath(package_root) if package_root is not None else str(_active_package_root(save))
     _package_layout_supported(selected)
-    return str(template_path), str(save), selected, (*found, _tree_or_none(selected), False, (template, template_sha))
+    return str(template_path), str(save), selected, (*found, _tree_or_none(selected), False, (template, template_sha)), earlier_head
 
 def _journal_home(earlier, journal_path):
     """#126: for a journal of a save that has moved, the most recent of the roots it was written at that holds the
@@ -1025,7 +1036,7 @@ def _launch_staged_chain(staged_config, config_ref, result, predicted_first_step
     journal_data = None
     if chain_journal_path.is_file():
         try:
-            journal_data = chain.read_journal(chain_journal_path)[0]
+            journal_data = chain.load_json(chain_journal_path)
         except (OSError, ValueError, chain.ChainStop):
             journal_data = None
     status = (journal_data or {}).get('status') or printed.get('status') or ('PASS' if completed.returncode == 0 else 'STOPPED')
@@ -1064,6 +1075,7 @@ def stage_restart(
     reader_files_only=False,
     launch=False,
     imported=None,
+    earlier_head=None,
     successor_grid=None,
 ):
     """Validate, stage, and optionally launch an in-place diagnostic restart.
@@ -1095,6 +1107,7 @@ def stage_restart(
             issue_record_path=issue_record_path,
             mode_label='diagnostic restart',
             imported=imported,
+            earlier_head=earlier_head,
             successor_grid=successor_grid,
         )
         _require(chain.diagnostic_profile(source_profile),
@@ -1262,6 +1275,7 @@ def stage_continuation(
     bookings=None,
     launch=False,
     imported=None,
+    earlier_head=None,
     successor_grid=None,
 ):
     """Validate, stage, and optionally launch an IV(k) -> IV(N) clean PASS continuation."""
@@ -1280,6 +1294,7 @@ def stage_continuation(
             issue_record_path=issue_record_path,
             mode_label='continuation',
             imported=imported,
+            earlier_head=earlier_head,
             successor_grid=successor_grid,
         )
         _require(earlier.get('status') == 'PASS',
@@ -1304,10 +1319,10 @@ def stage_continuation(
                  f'continuation requires exact sequential steps for source_intervals={source_k}')
         _require(chain.complete_adopted_intervals(earlier['steps']) == source_k + 1,
                  f'continuation requires all {source_k + 1} intervals cleanly adopted with checkpoints')
-        _verify_adopted_records(source_trees, source_k)
 
         staged_bookings = _resolve_continuation_bookings(
             earlier, journal_path, home, source_profile, here['written_at'], template, bookings, source_k, extend_to,
+            verify=here['verify'],
         )
         check_config['intervals'] = extend_to
         check_config['continuation'] = {'source_intervals': source_k}
@@ -1476,13 +1491,13 @@ def main(argv=None):
     launch_group.add_argument('--no-launch', action='store_true')
     try:
         args = parser.parse_args(argv)
-        imported = None
+        imported = earlier_head = None
         _require(not (args.trust_owner_runtime and args.config_template is not None),
                  f'{OWNER} applies only without --config-template')
         if args.config_template is None or args.package_root is None:
             route = 'named' if args.config_template is not None else 'owner' if args.trust_owner_runtime else 'data'
             try:
-                template, target, package, imported = _imported_defaults(
+                template, target, package, imported, earlier_head = _imported_defaults(
                     Path(os.path.abspath(args.source_journal)), args.source_journal_sha256, route=route,
                     package_root=args.package_root)
             except (chain.ChainStop, ValueError, OSError, KeyError, TypeError) as error:
@@ -1510,6 +1525,7 @@ def main(argv=None):
                 bookings=args.bookings_json,
                 launch=bool(args.launch),
                 imported=imported,
+                earlier_head=earlier_head,
                 successor_grid=args.successor_grid,
             )
         else:
@@ -1531,6 +1547,7 @@ def main(argv=None):
                 reader_files_only=args.reader_files_only,
                 launch=bool(args.launch),
                 imported=imported,
+                earlier_head=earlier_head,
                 successor_grid=args.successor_grid,
             )
     except (RestartRefused, SystemExit) as error:

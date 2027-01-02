@@ -8,6 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -664,12 +665,12 @@ def _validate_retry(attempts, delay):
         raise SavePointRefused('delay must be a non-negative finite number')
 
 
-def replace_with_retry(source, target, *, attempts=50, delay=0.02):
+def replace_with_retry(source, target, *, attempts=50, delay=0.02, replace=None):
     """Atomically replace ``target`` from ``source``, retrying PermissionError up to ``attempts`` total tries."""
     _validate_retry(attempts, delay)
     for attempt in range(attempts):
         try:
-            return os.replace(source, target)
+            return (replace or os.replace)(source, target)
         except PermissionError:
             if attempt + 1 >= attempts:
                 raise
@@ -677,7 +678,7 @@ def replace_with_retry(source, target, *, attempts=50, delay=0.02):
 
 
 def atomic_write(path, data, *, encoding='utf-8', newline='\n',
-                 attempts=1, delay=0.02, fsync=True, best_effort_fsync=False):
+                 attempts=1, delay=0.02, fsync=True, best_effort_fsync=False, durable=False):
     """Write ``data`` (bytes, str, or streaming writer) through an exclusive sibling temp file, then replace ``path``."""
     _validate_retry(attempts, delay)
     if callable(data):
@@ -710,7 +711,8 @@ def atomic_write(path, data, *, encoding='utf-8', newline='\n',
                 except OSError:
                     if not best_effort_fsync:
                         raise
-        replace_with_retry(temporary, target, attempts=attempts, delay=delay)
+        replace = functools.partial(_durable_rename, replace=True) if durable else None
+        replace_with_retry(temporary, target, attempts=attempts, delay=delay, replace=replace)
     except BaseException:
         try:
             temporary.unlink(missing_ok=True)

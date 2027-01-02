@@ -1285,9 +1285,9 @@ def _workload(profile, *, mode, stop_before_advance=False, start_gate=None,
     G = sources.module('private_heat_continuation_guard_r3')
     query_stages = QueryStages(record)
 
-    def save():
+    def save(durable=False):
         query_stages.observe()
-        G._write(output, record)
+        G._write(output, record, durable=durable)
     try:
         guard = G.ContinuationGuard(output, record, save, **SG.child_limits(start_gate))
         record_stages = 'stages' in run_profile
@@ -1309,7 +1309,7 @@ def _workload(profile, *, mode, stop_before_advance=False, start_gate=None,
         RUN._close_workload_guard(record, guard, format_error=_error)
         query_stages.finish()
         record['status'] = final_status(record['errors'], mode, record)
-        save()
+        save(durable=True)
     return 0 if not record['errors'] else 1
 
 

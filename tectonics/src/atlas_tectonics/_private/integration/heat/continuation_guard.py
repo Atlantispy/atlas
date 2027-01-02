@@ -191,12 +191,12 @@ def _limits(rss_bytes, free_floor_bytes, sample_interval, grace_seconds):
         raise ValueError('Cooperative grace must be positive and at most 5 seconds')
 
 
-def _write(path, value, tries=RETRIES):
+def _write(path, value, tries=RETRIES, durable=False):
     def dump(stream):
         json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
         stream.write('\n')
 
-    save_points.atomic_write(path, dump, attempts=tries, delay=RETRY_SECONDS)
+    save_points.atomic_write(path, dump, attempts=tries, delay=RETRY_SECONDS, durable=durable)
 
 
 def _read(path, tries=RETRIES):
@@ -220,7 +220,7 @@ def _terminal_main(output, receipt):
         main.setdefault('errors', []).append(dict(source='continuation_guard', failure=failure))
         main['supervisor'] = {key: receipt.get(key) for key in
                               ('status', 'reason', 'phase', 'cleanup', 'parent', 'guardian')}
-        _write(output, main)
+        _write(output, main, durable=True)
         return dict(updated=True)
     except Exception as error:
         return dict(updated=False, error=repr(error))
@@ -318,7 +318,7 @@ class ContinuationGuard:
             self.record['check3_producer'] = self.check3.finish()
             self.save()
             self._control['close_requested'] = True
-            _write(self.control_path, self._control, PATIENT_TRIES)
+            _write(self.control_path, self._control, PATIENT_TRIES, durable=True)
             receipt = self._await_close()
             self.closed = True
         else:
@@ -369,11 +369,11 @@ def supervise(output, command, *, rss_bytes=None, free_floor_bytes=GATE.FLOOR_BY
         sample_interval=sample_interval, grace_seconds=grace_seconds, time_limit_seconds=None,
         sampled_peak_bytes=dict(parent_rss=0, process_tree_rss=0), sampled_peak_by_phase={})
 
-    def save(tries=1):
+    def save(tries=1, durable=False):
         receipt['elapsed_seconds'] = time.monotonic()-started
         receipt['updated_utc'] = datetime.now(timezone.utc).isoformat()
         try:
-            _write(paths['receipt'], receipt, tries)
+            _write(paths['receipt'], receipt, tries, durable=durable)
         except PermissionError as error:
             receipt['deferred_saves'] = receipt.get('deferred_saves', 0)+1
             receipt['last_deferred_save'] = repr(error)
@@ -558,7 +558,7 @@ def supervise(output, command, *, rss_bytes=None, free_floor_bytes=GATE.FLOOR_BY
         if check3_samples is not None:
             try:
                 receipt['check3_samples'] = check3_samples.finish(receipt)
-                save(RETRIES)
+                save(RETRIES, durable=True)
             except BaseException as recording_error:
                 check3_recording_error = recording_error
                 receipt.update(status='GUARDIAN_FAILED', reason='check3_recording_failure',
@@ -576,7 +576,7 @@ def supervise(output, command, *, rss_bytes=None, free_floor_bytes=GATE.FLOOR_BY
         if job is not None:
             job.close()  # Kernel kills every remaining member, even if never sampled.
         if check3_recording_error is not None:
-            save(RETRIES)
+            save(RETRIES, durable=True)
             raise check3_recording_error
 
 

@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev866 - 2027-01-02
+
+- In-place restarts on the owner's runtime or a named configuration now trust finished steps in the journal unless the configuration sets data_only. Later damage to those files can go undetected. Moved, copied and `data_only` restarts (including default journal-only imports) verify event logs, in-save history and recorded outputs at admission. Missing or damaged outputs stop the restart and identify the file that needs a good copy. A second stop keeps a finished overlap producer. Discarded tails are trimmed from legacy shared query logs. (#138)
+- Final receipts and guard records request durable publication, including terminal updates to the main receipt and the guard save after sample collection. Final reader receipts remain exclusive. Atlas-shared 0.1.63 flushes compressed frame contents before publication. (#138)
+
 ## 0.1.0.dev865 - 2027-01-02
 
 - Interval stores now signal cancellation with `CancelledError` and refuse to seal a failed writer. Fresh intervals that start from saved state omit the unused initial admission worker count, width and decision from launch records. (#138)
