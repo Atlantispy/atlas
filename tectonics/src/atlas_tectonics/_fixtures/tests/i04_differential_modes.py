@@ -177,12 +177,12 @@ class ForceControl:
         """
         return 0 if self.coaxial else 2
 
-    def boundary(self, network):
+    def resolve(self, network):
         if self.coaxial:
             boundary = next(b for b in network.boundaries
                             if {b.left_plate_id, b.right_plate_id} == set(self.plates[:2]))
-            original_coaxial_basis(network, (boundary.left_plate_id, boundary.right_plate_id), self.plates)
-            return boundary
+            pair = boundary.left_plate_id, boundary.right_plate_id
+            return boundary, *original_coaxial_basis(network, pair, self.plates)
         north, south = self._hemispheres
         if set(network.plate_ids) != {north, south} or len(network.boundaries) != 1:
             raise ValueError('the declared two-hemisphere transform is required')
@@ -191,23 +191,26 @@ class ForceControl:
         if (boundary.kind != 'transform' or not boundary.closed or
                 {boundary.left_plate_id, boundary.right_plate_id} != {north, south} or carrier != north):
             raise ValueError('the equatorial transform and actual north carrier must remain unchanged')
-        return boundary
-
-    def basis(self, network, pair):
-        boundary = self.boundary(network)
-        if tuple(pair) != (boundary.left_plate_id, boundary.right_plate_id):
-            raise ValueError('basis row owners must follow the actual boundary sides')
-        if self.coaxial:
-            return original_coaxial_basis(network, pair, self.plates)
+        pair = boundary.left_plate_id, boundary.right_plate_id
         pair_basis = np.zeros((6, 2))
         pair_basis[2, 0] = pair_basis[5, 1] = 1.
         global_basis = np.zeros((3*len(network.plate_ids), 2))
         for i, plate in enumerate(network.plate_ids):
             global_basis[3*i+2, pair.index(plate)] = 1.
+        return boundary, pair_basis, global_basis
+
+    def boundary(self, network):
+        return self.resolve(network)[0]
+
+    def basis(self, network, pair):
+        boundary, pair_basis, global_basis = self.resolve(network)
+        if tuple(pair) != (boundary.left_plate_id, boundary.right_plate_id):
+            raise ValueError('basis row owners must follow the actual boundary sides')
         return pair_basis, global_basis
 
-    def torques(self, network):
-        boundary = self.boundary(network)
+    def torques(self, network, *, boundary=None):
+        if boundary is None:
+            boundary = self.boundary(network)
         positive, negative = ((boundary.left_plate_id, boundary.right_plate_id)
                               if self.coaxial else self._hemispheres)
         magnitude = float(ACTUATOR_TORQUE_N_M) if self.family == 'far-field-actuated-coaxial' else self.torque_n_m
@@ -236,6 +239,9 @@ class ForceControl:
 
     def validate_case(self, case):
         self.boundary(case['source'][0].network)
+        self.validate_case_scale(case)
+
+    def validate_case_scale(self, case):
         if self.family == 'equatorial-transform':
             cells = case['collar'].cell_geometries()
             vertices = [v for cell in cells for v in cell.vertices_m]

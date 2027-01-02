@@ -1712,8 +1712,13 @@ class DerivedControlsWiring(unittest.TestCase):
             calls = control_calls(mod._advance_current_interval)
             self.assertIn('endpoint_checkpoints', [kw.get('endpoint_checkpoints') for name, _, kw in calls
                                                     if name == 'workflow.advance_spatial' and kw.get('cancel') == 'cancel'])
+        from atlas_tectonics._private.integration.coupling.initial_pressure_force import prepared_pressure_driving
         calls = control_calls(original_continuation.continuation_pressure_force)
-        self.assertIn('endpoint_checkpoints', [kw.get('endpoint_checkpoints') for _, _, kw in calls])
+        self.assertEqual([name for name, _, kw in calls if kw.get('endpoint_checkpoints') == 'endpoint_checkpoints'],
+                         ['prepared_pressure_driving'])
+        calls = control_calls(prepared_pressure_driving)
+        self.assertCountEqual([name for name, _, kw in calls if kw.get('endpoint_checkpoints') == 'endpoint_checkpoints'],
+                              ['P.differential_pressure_forcing', 'make_trace', 'interval_predictor'])
 
 
 if __name__ == '__main__':

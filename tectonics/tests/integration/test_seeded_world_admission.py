@@ -478,9 +478,14 @@ class FixtureRoutes(unittest.TestCase):
     def test_the_fixture_keeps_its_bounds_and_funding_transfer(self):
         from atlas_tectonics._private.integration.heat import original_continuation
         from .heat_control_calls import control_calls
+        from atlas_tectonics._private.integration.coupling.initial_pressure_force import prepared_pressure_driving
         calls = control_calls(original_continuation.continuation_pressure_force)
         self.assertEqual([args for name, args, _ in calls if name == 'for_workflow'], [['workflow']])
-        self.assertCountEqual([name for name, _, kw in calls if kw.get('_runtime_funding_transfer') == '_funding_transfer'],
+        self.assertEqual([name for name, _, kw in calls if kw.get('_runtime_funding_transfer') == '_funding_transfer'],
+                         ['prepared_pressure_driving'])
+        calls = control_calls(prepared_pressure_driving)
+        self.assertCountEqual([name for name, _, kw in calls
+                               if kw.get('_runtime_funding_transfer') == '_runtime_funding_transfer'],
                               ['P.prescribe_reservoir_pressure', 'P.differential_pressure_forcing'])
         with RF.radial_differential_fixture(budget=WorkBudget(1 << 30), **DRIVER.FIXTURE) as case:
             self.assertNotIn('force_control', case)

@@ -4720,6 +4720,7 @@
       "affected_by": [
         "tectonics/src/atlas_tectonics/_private/integration/runtime_joined_control.py",
         "tectonics/src/atlas_tectonics/_private/integration/runtime_continuation_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/coupling/initial_pressure_force.py",
         "tectonics/src/atlas_tectonics/_private/integration/heat/fresh_joined_control.py",
         "tectonics/src/atlas_tectonics/_private/integration/heat/prepared_joined_control.py",
         "tectonics/src/atlas_tectonics/_private/integration/heat/original_continuation.py",
@@ -4785,6 +4786,7 @@
       "on_failure": "Fail the test and resolve the wiring discrepancy before landing.",
       "affected_by": [
         "tectonics/src/atlas_tectonics/_private/integration/runtime_continuation_control.py",
+        "tectonics/src/atlas_tectonics/_private/integration/coupling/initial_pressure_force.py",
         "tectonics/src/atlas_tectonics/_private/integration/heat/original_continuation.py",
         "tectonics/src/atlas_tectonics/_private/integration/funding_transfer.py",
         "tectonics/src/atlas_tectonics/_private/integration/heat/runtime_radial_fixture.py",

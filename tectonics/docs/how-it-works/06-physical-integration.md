@@ -2430,6 +2430,14 @@ the solver more face unknowns. The runs do not separate those effects.
 
 ### Reduce repeated pressure arithmetic while preserving certified bounds
 
+For each interval Atlas selects the current plate boundary and builds the
+angular bases once. The first interval uses the initial sphere and the next
+uses the preceding endpoint network. Both use the same pressure, boundary
+trace and driving preparation. The refreshed material pressure acts alongside
+the prescribed reservoir pressure and tangential loads. The trace and pressure
+calculation share one decoded geometry record, released before the driver
+passes to the interval calculation.
+
 The [Plan40 pressure route](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/workbench/plan40/pressure/FINDINGS.md)
 reuses bounded worker-local calculations where admitted and retains the original
 fallback, directed bounds and resource controls. Its
