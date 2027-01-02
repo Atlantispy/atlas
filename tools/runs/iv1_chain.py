@@ -64,16 +64,10 @@ s7b; Reviewer Addenda 21-23, F-11).
          PAUSED journal proves both digests equal to the pause record's (new check), else needs a recorded package
          change (then branded as a fix) or stops: a person decides.
 
-Fast-loop r30 = r29 (08356940) + R-2, R-3, R-4 (decision 789; design step5-save-as-it-goes-r1 eec33b8e s7b), F-9
+Fast-loop r30 = r29 (08356940) + R-2 (decision 789; design step5-save-as-it-goes-r1 eec33b8e s7b), F-9
 (Reviewer Addendum 20) and the Designer's lead 777:
   R-2    A released last passing step without a checkpoint can take one after acceptance
-         (resume.checkpoint_taken). Only unfinished checks run again. See R-4 for overlap.
-  R-3    a reader-files-only change whose first launch is not step 7 or 8 no longer stops: reader_files_only is dropped
-         for this resume (resume.reader_files_only_dropped) and the chain runs as under an ordinary package change
-         (D-1b, D-3). A step reused as recorded under reader files only before that point stops: a person decides.
-  R-4    an overlapped pair's producer that passed, whose reader did not pass, is reused with
-         no checkpoint of its own; its reader runs alone by the sequential route, and r19's K-2 sets the stopped
-         reader's files aside (resume.pair_producer_kept).
+         (resume.checkpoint_taken). Only unfinished checks run again.
   F-9    S-1's words go only to a tree that takes them: config member takes_resumed_measurements (default false; a
          ticket sets it for a tree made with make_s1_measurements_r1). Otherwise resume.measurements says so.
   777    package_change_checks takes the package tree's members from package_checks' hash of the same run when its
@@ -98,18 +92,15 @@ step5-save-as-it-goes-r1 3942586a s7b, s7c; conditions 750, 753, 757):
          a diagnostic tree and no capture. Needs a package with the S-1 patch (make_s1_measurements_r1.py).
   Not built: the heavy lock note (V-4; no lock path in the config); a Release chain (this driver launches none).
 
-Fast-loop r28 = r27 (0769b792) with D-10's refusal text naming a change of reader files only.
-
 Fast-loop r27 = r26 (ae04e8fe) + D-3, driver half (decisions 726, 731; step5-save-as-it-goes-r1 95d8a008 s2):
-under a package change other than reader files only step 5 starts seeded and names the earlier profile
-(--reuse-previous-run, --reuse-previous-run-sha256) as added_argv; P-5 retired; intervals 2 is refused only after a
-change of reader files only (D-10; D-7 lifted). Needs a package with the D-3 patch (make_d3_seed_across_r1.py).
+under a package change step 5 starts seeded and names the earlier profile
+(--reuse-previous-run, --reuse-previous-run-sha256) as added_argv.
 
 Fast-loop r26 = r25 (b90b6eb5) + F-5 (decision 723; Reviewer Addendum 2): the completed-heat folder is moved
 aside under any package change, also one whose record says keeps_queries. Later: it stays when the record says
 keeps_heat_faces (with keeps_heat_faces_reason), and after a producer that failed, as the queries do.
 
-Fast-loop r25 = r24 (251efc5f) + F-4 (Reviewer Addendum 1): under a package change other than reader files only,
+Fast-loop r25 = r24 (251efc5f) + F-4 (Reviewer Addendum 1): under a package change,
 a step recorded as failed is not reused; it and the later steps run again.
 
 Fast-loop r24 = r23 (1e044605) + U-1 (decisions 709, 716; step5-save-as-it-goes-r1 098861a9 s2-s3):
@@ -125,23 +116,23 @@ Fast-loop r23 = r22 (e8a7b524) + U-3 (decision 710; step5-save-as-it-goes-r1 098
          resume.package_change. Without it, as r22: the query leftovers are set aside.
 
 Fast-loop r22 = r21 (9f981a6d) with one condition (decision 623; next-producer-open-r1 b75a96cd s5a, D-10): with
-`intervals` 2 every package change is refused before the first launch, also one of reader files only.
+`intervals` 2 every package change is refused before the first launch.
 
 Fast-loop r21 = r20 (4cd88a82), extended in #124 for optional config key `intervals` (positive integer >= 1,
 default 1; originally decision 593, next-producer-open-r1 s5a): for each k >= 2, steps 4k+1..4k+4 run interval k
 (`--interval k`; the producer gets `--parent-adopted-sha256` = adopted-interval-{k-1:04d}.json's journaled digest;
 folders run-interval-{k:04d} and reader-interval-{k:04d}; bookings interval{k} and reader-interval{k}; CHECK3 under
 journal key check3_interval{k}, keeping check3 for k=1 and check3_interval2 for k=2). Refused with capture,
-continuation, stop_after or overlap; refused before any launch when step 5 would run unseeded. A resume step with no
+continuation or stop_after; refused before any launch when step 5 would run unseeded. A resume step with no
 earlier entry says so in resume.reason. Absent or 1: r20. Optional `open_proofs` true: --open-proofs on producer
 commands only (steps 4k+1); refused with resume_from or capture.
-Set `full_core` true to request --full-core on the independent reader and finaliser.
-This choice survives restart, unlike producer open_proofs. `overlap` takes effect only with `full_core` true.
-A failed full reader proof stops the chain at finalisation even with `record_failed_steps` enabled.
+Set `full_core` true to request --full-core on the independent reader.
+This choice survives restart, unlike producer open_proofs.
+A failed full reader proof stops the chain at the reader step even with `record_failed_steps` enabled.
 
 Fast-loop r20 = r19 (01349b50) + optional config key `stop_after` = '1-root-producer': step 1 runs and is
 checked and checkpointed as before, then the chain ends STEP_LIMIT_REACHED (exit 0); only on a fresh sequential run
-(no resume_from, capture or overlap). Decision 568 (Worker 1's step-1 replay).
+(no resume_from or capture). Decision 568 (Worker 1's step-1 replay).
 
 Fast-loop r19 = r18 (242ee0a6) + settle() holds every leftover when the last reused step is a producer with no
 checkpoint, except its reader's own units, which are set aside (decision 467, Reviewer K-2; step 5's
@@ -162,17 +153,7 @@ Fast-loop r16 = r15 build r5 (75b7b77f) + recheck-removal-r1 s5 D1-D3 (decision 
   D1c    settle_continuation journals file counts and bytes for the three trees.
   D4     not built: layout_check_r1.py checks more than the start checks (fast-loop-r16/NOTES.md).
 
-Fast-loop r15 = r14 (3f2a339e) + the recording switch together with the overlap (driver-r15-switch-with-overlap-r1
-29462209, decision 322; review W-3, P-1 to P-3, Q-1 to Q-3):
-  E1     an overlap with record_failed_steps is no longer refused at configuration (capture still refuses the switch).
-  E2     a pair's reader exit code goes through place 1 (recorded when the switch is on); a pair's producer exit code
-         is still refused: the pair stops and a resume records it (place 3) and runs the reader as an ordinary step.
-  E3     a recorded pair reader gets no checkpoint (r12), so its passed producer gets its own, with the pair's mark:
-         a resume still reuses the two together. No route hands it a producer that is itself recorded or reused (P-1).
-  E4    no gate for a producer recorded at place 2 while its reader waits: the pair stops; a resume runs the reader.
-  E5    step 5's CHECK3 receiving: a refusal is recorded when the switch is on (every step 5); a reused step 5 with no
-         receiving file on disk is received for the first time. P-6 (a package change) stays r14's refusal.
-  With the switch off nothing changes.
+Fast-loop r15: a CHECK3 receiving refusal is recorded when the switch is on and stops before reader dispatch.
 
 Fast-loop r14 = r13 (2c222b75) + mid-step saving + RUNQ out of the resume key + P-6 + errata 1 s5 B7 + R-5
 (mid-step-saving-r1 8565a7f2, decisions 267, 297-300, review M-1, M-4, M-5; resume-after-pin-change-r1 s2 P-6;
@@ -192,15 +173,7 @@ end-check-removal-r1 errata 1 s5, decision 275; r12 build review R-5):
          read by its journaled hash and used as it is (resume-after-pin-change-r1 s2, decision 300, ruling 7). An
          ordinary resume and a continuation receive again, as r13.
 
-Fast-loop r13 = r12 (08f9543a) + the o4 overlap stage + K43 (wired-arm-r1 s4; end-check-removal-r1 errata 1 s3;
-decisions 273, 275, 292):
-  O4     optional config key `overlap` {stages, wait_seconds, wait_basis, bookings, helpers} (chain_overlap_r4.py
-         86f02d4b): absent, every stage runs as in r12. A listed stage launches its producer and an admitted-ahead
-         reader together; the producer's checks (CHECK3 receiving included) run before the gate is published. The
-         pair is journaled as its two real steps plus a `<N>-<mode>-overlap` record reuse passes over; one checkpoint,
-         taken after both ended, covers both (`pair`); a resume reuses a pair whole or stops. A refused reader start
-         gate runs the reader afterwards as an ordinary step. The first-launch work is one method for both routes.
-         Refused at configuration: an `interval` overlap with capture.
+Fast-loop r13 added K43 (end-check-removal-r1). Historical overlap checkpoints still bind both steps.
   K43    no end-of-run re-checks and no profile hash or probe before each launch: the start checks (install_checks
          'pre', the config, profile and driver pins) are the checks. The journal has no post_checks; the resume key
          compares start values only (a journal's post_check_failure still reuses nothing); P-1 and P-4 read the
@@ -208,20 +181,10 @@ decisions 273, 275, 292):
 
 Fast-loop r12 = r11 (32f1d146) + recording a FAILED earlier step, driver only (failed-step-recording-r1 1256c6f3,
 decisions 278, 285, 290; review notes S-5, S-6, S-7):
-  REC    config `record_failed_steps` (bool, required; schema r11). Tests of how a step ended go through `prior`: off,
-         refused as before; on, recorded neutrally in the journal's `recorded` list and the run branded (brand_recorded:
-         an existing brand is kept, S-7). Place 1 a step's exit code; place 2 check_receipt's status, errors and
-         reserved bytes; place 3 a resume reuses an ended, non-passed step whose command and outputs hold (no
-         checkpoint; its exit recorded). A unit holding a reused step's output is kept (resume.kept). Items a step's
-         own record (reopen.json, reopen-final.json) lists as `recorded` are copied into its entry and recorded. A
-         recorded step gets no checkpoint. Reader and finalise launches get --record-failed-prior when on, journaled
-         as added_argv, never part of the compared command. The end is COMPLETED_RECORDED when anything was recorded.
-         A missing output, the data tests and the driver's own readings still stop. No cap test here (decision 290).
+  REC    record_failed_steps records and brands a failed producer before stopping. Only an ended producer
+         can be reused without a pass for this diagnostic. Reader and publication failures always stop.
   S-5    a resume or continuation from a journal holding `recorded` items or a brand, or from a home holding the brand
          file, is branded before its first step.
-  RFO    issue record package_change.reader_files_only true: step 5 compared seeded; a launched finalise gets
-         --reuse-previous-run <earlier profile> --reuse-previous-run-sha256 <hash> (added_argv); the first launch must
-         be 7-interval-finalise or 8-interval-adopt, else the chain stops before launching anything.
 
 Fast-loop r11 = r10 + resume after a reviewed pin change, driver only (resume-after-pin-change-r1 6f9eda1c + errata 1
 4822c40d; errata 2 0fd5dd01 changes the run sequence only):
@@ -318,9 +281,9 @@ IV1 chain r3b: one admitted ticket, the eight guarded fresh-route steps, fail cl
 Order (fresh route; the build has no launcher). Both routes come from the config (r5: producer
 atlas_runtime.py fresh, reader atlas_tectonics/_private/integration/reopen_fresh_restart.py):
   1 root producer   <producer route> --mode root --launch
-  2 root reader     <reader route> --mode root --launch
-  3 root finalise   <reader route> --mode root --finalise
-  4 root adopt      <reader route> --mode root --adopt
+  2 root reader     <reader route> --mode root --commit-interval
+  3 root finalise   journal the published verdict
+  4 root adopt      journal the published adoption
   5-8               the same for --mode interval (run B)
 
 r2 keeps every r1 rule and binds no build: package, interpreter, .pth, delivery, entries, routes and
@@ -357,7 +320,7 @@ Line references cite pool r4 144c6386 (cand-r5, the final set) and the fresh dri
 
 TC conditions (TC-DECISIONS-r1.md): no automatic retry and nothing deleted on a stop.
 The journal records each step's command, exit, status and output hashes. Launches add times and free RAM.
-Optional commit_interval combines guarded reading with post-exit publication. Its synthetic finalise and
+The reader supervisor combines guarded reading with post-exit publication. Its synthetic finalise and
 adopt steps retain distinct checkpoints. Install checks before (r13 K43: not after); pool checks
 only between steps; a bounded wait for each launch's start-gate RAM. Standard library only.
 """
@@ -371,11 +334,9 @@ import hashlib
 import importlib.util                                    # r39: monitor and gate
 import itertools
 import json
-import math                                              # o4: overlap config
 import os
 import operator
 import re
-import secrets                                           # o4: gate nonce
 import shutil
 import stat
 import subprocess
@@ -383,12 +344,11 @@ import sys
 import tempfile
 import time
 import traceback
-import types                                             # o4: helper loading
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
 CONFIG_SCHEMA = 'atlas.iv1-chain-config.r11'                           # r12: + record_failed_steps
-FIRST_LAUNCH = ('7-interval-finalise', '8-interval-adopt')             # RFO: the only steps a reader-files-only resume launches
 CONTINUE_FROM = 'atlas.iv1-chain-journal.r4'                           # K1: the one journal shape continued
 CONTINUE_STOP = 'interval CHECK3 sampled comparison failed'            # K1: the one stop continued (r3 and earlier)
 CHECK3_MEASURED = {'heat_peak_tree_rss_bytes', 'heat_samples', 'reread_peak_tree_rss_bytes', 'reread_samples',  # K7
@@ -1528,6 +1488,45 @@ def passed_in(entry):
     return type(entry) is dict and entry.get('exit') == 0 and entry.get('status') in accepted_statuses(entry.get('step'))
 
 
+def reusable_pass(entry, last, continuation=False):
+    return passed_in(entry) and (type(entry.get('checkpoint')) is dict or entry.get('accepted') is True
+                                 or continuation is True or entry is last)
+
+
+def split_boundary(name, steps, last):
+    """A changed split publication can restart at the reader only before adoption."""
+    if name is None or name.endswith('-producer'):
+        return name
+    producer, reader, _, adopt = interval_steps(step_interval(name))
+    old = steps.get(reader)
+    if old is None or '--commit-interval' in (old.get('argv') or ()):
+        return name
+    if reusable_pass(steps.get(adopt), last) or member(steps.get(producer), 'checkpoint', 'pair'):
+        return producer
+    return reader
+
+
+def publication_boundary(change, admission, steps, last):
+    """Keep the declared cause alongside the earliest reusable group boundary."""
+    named = change.get('earliest_affected_step')
+    effective = '1-root-producer' if 'producer' in admission else split_boundary(named, steps, last)
+    if effective != named:
+        change.update(named_affected_step=named, earliest_affected_step=effective)
+    return effective
+
+
+def unfinished_overlap(name, steps, resume):
+    """A historical pair lacking an accepted reader must restart at its producer."""
+    if not name.endswith('-producer'):
+        return False
+    prefix = name.removesuffix('producer')
+    if (prefix+'overlap' not in steps and member(resume, 'pair_producer_kept') != name
+            and not member(steps.get(name), 'checkpoint', 'pair')):
+        return False
+    reader = steps.get(prefix+'reader')
+    return not (passed_in(reader) and (reader.get('accepted') is True or type(reader.get('checkpoint')) is dict))
+
+
 def adoption_settled(before, now):
     """An adoption can be killed after it extends the catalogue and before its journal knows."""
     was = (before or {}).get('interval-catalog.json')
@@ -2148,6 +2147,7 @@ class Chain:
         return list(found.values())
 
     finished = late = None      # class defaults: the reused step whose checks had ended; the one owed its checkpoint
+    _converting_reader = None
 
     @staticmethod
     def acceptance_ended(step, doc):
@@ -2198,10 +2198,9 @@ class Chain:
         self._events_hasher = None
         self._events_bytes = 0
         self.released = False
-        self.overlap_stages = config['overlap']['stages'] if 'overlap' in config and config.get('full_core') else []
         self.whole = None                               # o4: the pair whose producer was reused; its reader must be too
         self.run_log = None
-        self.producer_profile_words = self.reader_profile_words = ()
+        self.producer_profile_words = ()
         self.reader_profile_selected = frozenset()
         self.package_change = None                     # RP: set by resume_key when the rule applies
         self._issued_commit = self._saved_commit = None
@@ -2213,7 +2212,6 @@ class Chain:
         self._admitted_history = {}
         self._history_sp = None
         self.admission_changes = set()
-        self.reused_recorded = []                      # R-3: steps reused as recorded (place 3)
         self.pause_proved, self.brand_checked = False, False   # B-2, B-1
         self.continuation = config['continuation']
         self.source_intervals = validate_continuation(self.continuation, config.get('intervals', 1))
@@ -2406,6 +2404,8 @@ class Chain:
             if self.source_intervals is not None:
                 require(not admission_changes,
                         f'package change continuation refuses shared resource admission changes: {sorted(admission_changes)}')
+            last = self.earlier['steps'][-1] if self.released and self.reusable else None
+            publication_boundary(change, admission_changes, self.reusable, last)
             self.brand(change)
             self.admission_changes = admission_changes
 
@@ -2555,14 +2555,11 @@ class Chain:
                     'package change: an upgrade needs a diagnostic profile and no capture')
         require(self.continuation is not True, 'package change: a continuation is refused')
         files, profile, readers = change.get('files'), change.get('earlier_profile'), record.get('readers')
-        only = change.get('reader_files_only', False)                       # RFO
-        require(type(only) is bool, 'package change: reader_files_only must be true or false')
         earliest = change.get('earliest_affected_step')
         if earliest is not None:
             require(is_step(earliest, self.config.get('intervals', 1)),
                     f'package change: earliest_affected_step {earliest!r} is not a configured step')
-            require(not only or earliest in FIRST_LAUNCH,
-                    f'package change: reader_files_only cannot target earliest_affected_step {earliest!r}')
+        cause = {'named_affected_step': change['named_affected_step']} if 'named_affected_step' in change else {}
         keeps = change.get('keeps_queries', True)                          # KQ (U-3)
         require(type(keeps) is bool, 'package change: keeps_queries must be true or false')
         reason = change.get('keeps_queries_reason', KEPT_BY_DEFAULT if 'keeps_queries' not in change else None)
@@ -2591,7 +2588,6 @@ class Chain:
                     'package change continuation requires a diagnostic profile')
             require(record.get('status') == REVIEWED,
                     'package change continuation requires a REVIEWED issue record')
-            require(not only, 'package change continuation refuses reader_files_only')
             require(not keeps_m, 'package change continuation refuses keeps_measurements')   # its issuer writes false
             keeps_m, reason_m = False, None                     # a continuation resumes no producer part way
             require(earliest is not None and is_step(earliest, self.config.get('intervals', 1)),
@@ -2651,8 +2647,8 @@ class Chain:
             admission = extension_admission(root, self.config['package']['top_level'], members, now_tree != then_tree)
             return {'record_sha256': record_sha, 'reviewed': record.get('status') == REVIEWED, 'mode': UPGRADE,
                     'files': files, 'earlier_tree_sha256': then_tree, 'earlier_profile': profile,
-                    'runtime_identity': earlier_identity, 'reader_files_only': only,
-                    'earliest_affected_step': earliest, 'execution_identity_matched': identity_matched,
+                    'runtime_identity': earlier_identity,
+                    'earliest_affected_step': earliest, **cause, 'execution_identity_matched': identity_matched,
                     'interpreter_matched': 'interpreter' not in changed,
                     'upgrade': {'mode': UPGRADE, 'changed': changed, 'admission_dependencies': admission,
                                 'earlier_tree_sha256': then_tree, 'current_tree_sha256': now_tree,
@@ -2680,8 +2676,8 @@ class Chain:
                                'runtime_constituents': 'matched'}
         return {'record_sha256': record_sha, 'reviewed': record.get('status') == REVIEWED,
                 'files': files, 'earlier_tree_sha256': then_tree, 'earlier_profile': profile,
-                'runtime_identity': earlier_identity, 'reader_files_only': only,
-                'earliest_affected_step': earliest, 'execution_identity_matched': identity_matched,
+                'runtime_identity': earlier_identity,
+                'earliest_affected_step': earliest, **cause, 'execution_identity_matched': identity_matched,
                 **({'execution_identity': identity_change} if identity_change is not None else {}),
                 'keeps_queries': keeps, 'keeps_queries_reason': reason if keeps else None,       # KQ
                 'keeps_enclosure': keeps_e, 'keeps_enclosure_reason': reason_e if keeps_e else None,
@@ -2698,7 +2694,7 @@ class Chain:
         self.journal['resume']['package_change'] = {
             'record_sha256': change['record_sha256'], 'files': change['files'],
             'earlier_tree_sha256': change['earlier_tree_sha256'], 'earlier_profile_sha256': change['earlier_profile']['sha256'],
-            'reader_files_only': change['reader_files_only'], 'keeps_queries': change['keeps_queries'],   # KQ
+            'keeps_queries': change['keeps_queries'],   # KQ
             'keeps_queries_reason': change['keeps_queries_reason'],
             'keeps_enclosure': change['keeps_enclosure'], 'keeps_enclosure_reason': change['keeps_enclosure_reason'],
             'keeps_heat_faces': change['keeps_heat_faces'],
@@ -2707,6 +2703,8 @@ class Chain:
             'keeps_measurements_reason': change['keeps_measurements_reason']}
         if change.get('earliest_affected_step') is not None:
             self.journal['resume']['package_change']['earliest_affected_step'] = change['earliest_affected_step']
+        if 'named_affected_step' in change:
+            self.journal['resume']['package_change']['named_affected_step'] = change['named_affected_step']
         if 'execution_identity' in change:
             self.journal['resume']['package_change']['execution_identity'] = change['execution_identity']
         if 'upgrade' in change:         # each upgrade in its own journal; an existing brand file stays as it is (S-7)
@@ -2926,15 +2924,6 @@ class Chain:
         for item in items:
             self.prior(False, entry['step'], item)
 
-    def added_words(self, finalise=False):
-        """Words appended only to a launched command and journaled as added_argv: never compared by reuse."""
-        words = ['--record-failed-prior'] if self.config['record_failed_steps'] else []
-        change = self.package_change
-        if finalise and change is not None and change['reader_files_only']:
-            words += ['--reuse-previous-run', change['earlier_profile']['path'],
-                      '--reuse-previous-run-sha256', change['earlier_profile']['sha256']]
-        return words
-
     def note_child(self, identity):
         """R-1: a probe's identity, journaled before it is waited on (once the journal folder exists)."""
         self.journal['child_identities'].append(identity)
@@ -3100,20 +3089,12 @@ class Chain:
         doc = mixed.original_doc if deferred else self.earlier
         old, why = (mixed.original[name] if deferred else self.reusable.get(name)), None
         recorded = old.get('outputs') if type(old) is dict else None
-        bare = type(old) is dict and passed_in(old) and 'checkpoint' not in old and not self.continuation
-        paired = name.endswith('-producer') and (
-            name[:-len('-producer')] + '-overlap' in self.reusable
-            or member(self.earlier, 'resume', 'pair_producer_kept') == name)
-        pair_half = (bare and paired and                                     # R-4: its reader did not pass
-                     not passed_in(self.reusable.get(name[:-len('-producer')]+'-reader')))
-        late = (self.released and bare and not paired and                    # R-2: killed before its checkpoint
-                old is self.earlier['steps'][-1])
-        passed = passed_in(old) and (type(old.get('checkpoint')) is dict or old.get('accepted') is True
-                                     or self.continuation is True or late or pair_half)
-        ended = (self.config['record_failed_steps'] and type(old) is dict and type(old.get('exit')) is int and   # place 3
-                 (self.package_change is None or self.package_change['reader_files_only']) and   # r25 F-4: a fix reruns it
-                 type(old.get('end_utc')) is str and not self.released and not name.endswith('-adopt')
-                 and '--commit-interval' not in (old.get('argv') or ()))
+        last = doc['steps'][-1] if self.released and not self.continuation and doc['steps'] else None
+        passed = reusable_pass(old, last, self.continuation)
+        late = passed and old is last and 'checkpoint' not in old
+        ended = (name.endswith('-producer') and self.config['record_failed_steps'] and
+                 self.package_change is None and not self.released and type(old) is dict and
+                 type(old.get('exit')) is int and type(old.get('end_utc')) is str)
         unit = name.endswith('-reader') and '--commit-interval' in ((old or {}).get('argv') or ())
         affected_admission, affected_step = self._affected(name, unit)
         affected = (affected_admission or affected_step) and (mixed is None or deferred)
@@ -3131,6 +3112,8 @@ class Chain:
                    else f'affected by package_change earliest_affected_step ({self.earliest_affected_step})')
         elif old is None:                                           # r21: e.g. steps 9-12 after an eight-step journal
             why = 'no entry in the earlier journal'
+        elif unfinished_overlap(name, self.reusable, doc.get('resume')):
+            why = 'unfinished overlap pair restarts at its producer'
         elif not passed and not ended:
             why = 'not journaled as passed with a checkpoint'
         elif not deferred and not self.same_command(name, old.get('argv'), argv, written_root(self.move, old)):
@@ -3189,8 +3172,6 @@ class Chain:
                                             or self._producer_node(name, old, from_sha)['sha256'])
         self.finished = name if self.acceptance_ended(old, doc) else None
         self.late = name if late else None
-        if not passed:
-            self.reused_recorded.append(name)                     # R-3
         if deferred:
             entry['original_checkpoint'] = entry.pop('checkpoint')
         elif 'checkpoint' in old:                                 # place 3: the last checkpoint stays a passed step's
@@ -3198,8 +3179,6 @@ class Chain:
         pair = member(old, 'checkpoint', 'pair')                  # o4: a reused producer of a pair binds its reader
         self.whole = pair if type(pair) is list and pair[0] == name else None
         self.journal['resume']['reused'].append(name)
-        if pair_half:                                             # R-4: K-2 sets its reader's files aside
-            self.journal['resume']['pair_producer_kept'] = name
         self.prior(old['exit'] == 0, name, f'{name} exited {old["exit"]}')
         if completing:
             del self.journal['resume']['pending_commit_restore']
@@ -3269,13 +3248,14 @@ class Chain:
         require(earlier is not None, f'package change P-3: {name}\'s journaled command does not hold the earlier profile')
         return _commands_match(earlier, profile_words(now, self.profile_path, self.profile_sha))
 
-    def passed(self, entry, pair=None):
-        """R2, after a step's acceptance: the three trees' file sizes (r16 D1); the checkpoint marks the step passed. o4: pair is
-        an overlap producer's entry; the one checkpoint, taken after both ended, marks both."""
+    def passed(self, entry):
+        """Checkpoint an accepted step, retaining historical paired checkpoints on reuse."""
         name, reused = entry['step'], 'reused_from' in entry
         restored = reused and self.mixed_restart is not None and self.mixed_restart.deferred(name)
         retained = reused and self.continuation is True                       # K1: one checkpoint, after step 5
-        if self.recorded_step(name) or retained and name != RETAINED[-1]:
+        require(not self.recorded_step(name),
+                f'{name}: recorded failure. Set record_failed_steps to false to run this producer again')
+        if retained and name != RETAINED[-1]:
             return
         if reused and not (restored or retained or name == self.late):
             entry['accepted'] = True                                          # the next save records it
@@ -3287,9 +3267,6 @@ class Chain:
         entry['accepted'] = True
         if name == self.late:                                                 # R-2
             self.journal['resume']['checkpoint_taken'] = name
-        if pair is not None:
-            self.checkpoint['pair'] = [pair['step'], name]
-            pair.update(checkpoint=self.checkpoint, accepted=True)
         if retained:                                                          # K5
             self.checkpoint['covers'] = list(RETAINED)
             for step in self.journal['steps']:
@@ -3336,12 +3313,15 @@ class Chain:
                   read_checkpoint(self.checkpoint, save=save))
         # A child can report success before driver acceptance stops. R4 journals predate checkpoints.
         stopped_journal = self.earlier.get('status') == 'STOPPED' and self.earlier.get('schema') != CONTINUE_FROM
+        rerun_from = self.journal['resume'].get('rerun_from')
+        # Rebooking an issued reader parks its old receipts. Only the publication stays live.
+        reissued = rerun_from if rerun_from and rerun_from == self._issued_commit == self._saved_commit else None
         produced = [Path(path) for step in self.earlier['steps']
-                    if passed_in(step) and (not stopped_journal or type(step.get('checkpoint')) is dict)
+                    if step['step'] != reissued and passed_in(step)
+                    and (not stopped_journal or type(step.get('checkpoint')) is dict)
                     for path in (step.get('outputs') or {})]
         reused = {_norm_path(path) for step in self.journal['steps'] if 'reused_from' in step
                   for path in (step.get('outputs') or {})}
-        rerun_from = self.journal['resume'].get('rerun_from')
         # reopened by the build that stopped: package_change is then the first restart's, against the original run
         same_build = self.package_change is None or (self.mixed_restart is not None and self.mixed_restart.resuming)
         s3_verdict = None
@@ -3350,14 +3330,13 @@ class Chain:
             parsed = _parse_step(rerun_from)
             if parsed is not None:
                 _, k, _, phase = parsed
-                recovering = phase == 'reader' and same_build and rerun_from == self._issued_commit
-                if recovering or (phase == 'finalise'
-                        and (same_build or self.package_change['reader_files_only'])):
+                if phase == 'reader' and same_build and rerun_from == self._issued_commit:
                     s3_verdict = f'reader-verdict-interval-{k:04d}.json'
-                if recovering or (phase == 'adopt' and same_build):
                     s4_hold = {'interval-catalog.json', 'interval-catalog.json.lock',
                                f'adopted-interval-{k:04d}.json'}
-        rollback_outputs = set()
+        # Same-build conversion may set aside only the old reader's own journalled files.
+        rollback_outputs = ({_norm_path(path) for path in self._converting_reader['outputs']}
+                            if self._converting_reader and self.package_change is None else set())
         if self.package_change is not None and type(rerun_from) is str:
             old_steps = self.earlier['steps']
             complete_intervals = complete_adopted_intervals(old_steps)
@@ -3442,7 +3421,8 @@ class Chain:
                     norm_path = _norm_path(path)
                     if norm_path in rollback_outputs:
                         continue
-                    require(not path.name.startswith(OWNED), f'leftover {path} is an adoption or verdict file: a person decides')
+                    require(not path.name.startswith(OWNED), f'leftover {path} is an adoption or verdict file: '
+                            'a person decides how to settle the historical publication on its original build')
                     require(norm_path in reused             # r18: held below
                             or not any(same_path(path, out) for out in produced),
                             f'leftover {path} is an output of a step journaled as passed: a person decides')
@@ -3790,16 +3770,9 @@ class Chain:
         return ['--booking-bytes', str(value['bytes']), '--booking-basis', value['basis']], value['bytes']
 
     def first_launch(self, name):
-        """Once, before the first launch, whether a step or a pair (o4): settle leftovers."""
+        """Settle leftovers before the first launch."""
         if self.launched:
             return
-        if self.package_change is not None and self.package_change['reader_files_only'] and name not in FIRST_LAUNCH:
-            require(not self.reused_recorded,                     # R-3 (N-13): before anything moves or launches
-                    f'R-3: {self.reused_recorded} reused as recorded under reader files only: a person decides')
-            self.package_change['reader_files_only'] = False      # an ordinary package change from here (D-1b, D-3)
-            self.journal['resume']['package_change']['reader_files_only'] = False
-            self.journal['resume']['reader_files_only_dropped'] = name
-            self.save()
         if self.earlier is not None:
             self.journal['resume']['rerun_from'] = name
             if self.mixed_restart is None or self.mixed_restart.resuming:   # reopened: what its stopped step had left
@@ -3841,12 +3814,10 @@ class Chain:
             self.journal['steps'].append(entry)
             self.log_reused(entry)
             return entry
-        require(self.whole is None, f'{name}: a pair is reused whole or launched whole: {self.whole} share one checkpoint')
+        require(self.whole is None, f'{name}: a historical pair must be reused whole: {self.whole} share one checkpoint')
         if '--commit-interval' in argv and self._issued_commit != name and self.earlier is not None:
             if self._saved_commit == name:
                 self._recover_commit(name, step_interval(name), stage_mode(name.split('-')[1]))
-            if self._issued_commit != name and not self._uses_commit_interval(name.split('-')[1]):
-                return None
         added = self._begin_non_reused_step(name, added)
         if self.config['capture'] and name == '5-interval-producer':        # C-1: the record judged is this launch's
             require(not os.path.lexists(self.attempt/'run-interval'/CAPTURE_FAILURE),
@@ -3879,12 +3850,13 @@ class Chain:
         entry['end_utc'] = utc()
         entry['outputs'] = {str(path): sha_file(path) for path in outputs if Path(path).is_file()}
         self.save()
-        self.log_finished(entry, can_record=self.config['record_failed_steps'],
+        producer = name.endswith('-producer')
+        self.log_finished(entry, can_record=producer and self.config['record_failed_steps'],
                           stdout=f'{name}.stdout.log', stderr=f'{name}.stderr.log')
-        if '--commit-interval' in argv:
-            require(entry['exit'] == 0, f'{name} exited {entry["exit"]}')
+        if producer:
+            self.prior(entry['exit'] == 0, name, f'{name} exited {entry["exit"]}')
         else:
-            self.prior(entry['exit'] == 0, name, f'{name} exited {entry["exit"]}')                   # place 1
+            require(entry['exit'] == 0, f'{name} exited {entry["exit"]}')
         require(len(entry['outputs']) == len(outputs), f'{name} did not write every expected output')
         return entry
 
@@ -3902,8 +3874,6 @@ class Chain:
     def stage(self, mode, parent=None):
         n = stage_index(mode)
         pkg_mode = stage_mode(mode)
-        if self.config.get('commit_interval') and mode in self.overlap_stages:
-            self._uses_commit_interval(mode)
         receipt_path = self.attempt/folder('run', mode)/'run.json'
         store_names = [self.store/f'{kind}-interval-{n:04d}.json' for kind in ('runner-record', 'sealed-awaiting-reader')]
         _, peak = self.booking(mode)
@@ -3911,22 +3881,15 @@ class Chain:
         if pkg_mode == 'interval':
             expected_outputs.extend(check3_artifacts(receipt_path).values())
         name, argv = f'{n*4+1}-{mode}-producer', self.producer_argv(mode, parent)
-        if mode in self.overlap_stages:                                   # o4
-            entry = self.reuse(name, argv, expected_outputs)              # a pair is reused whole or launched whole
-            if entry is None:
-                return self.overlap_stage(mode, expected_outputs)
-            self.journal['steps'].append(entry)
-            self.log_reused(entry)
-        else:
-            entry = self.run(name, argv, expected_outputs, peak,
-                             lambda: (*self.earlier_save_words(mode), *self.producer_profile_words))
+        entry = self.run(name, argv, expected_outputs, peak,
+                         lambda: (*self.earlier_save_words(mode), *self.producer_profile_words))
         receipt, producer_sha = self.producer_checks(mode, entry)
         self.passed(entry)
         if self.config.get('stop_after') == name:                          # r20: the step limit
             raise StepLimit(name)
         if self._interval_uses_commit_helper(n, mode):
             return self.commit_interval_steps(mode, receipt, producer_sha)
-        return self.reader_steps(mode, receipt, producer_sha)
+        return self._reuse_split(mode, receipt, producer_sha)
 
     def record_check3(self, n, checked):
         measured = checked['result']['measured']
@@ -3942,6 +3905,10 @@ class Chain:
         require(not (self.config['capture'] and pkg_mode == 'interval'),    # CAP: before any acceptance (C-3: not reusable)
                 'capture: step 5 passed under pins issued for another identity')
         step = entry['step']
+        if member(entry, 'check3', 'status') == 'INVALID_EVIDENCE':
+            # An earlier failed reception is distinct from an interrupted first reception.
+            self.prior(False, step, 'interval CHECK3 INVALID_EVIDENCE: '+entry['check3']['error'])
+            return None, entry['outputs'][str(receipt_path)]
         if step == self.finished:
             if pkg_mode == 'interval':
                 self.record_check3(n, entry['check3'])
@@ -4001,20 +3968,6 @@ class Chain:
             self.save()
         return receipt, producer_sha
 
-    def _uses_commit_interval(self, mode):
-        config = self.config
-        if not config.get('commit_interval'):
-            return False
-        for reason, excluded in (
-                ('overlap', mode in self.overlap_stages),
-                ('record_failed_steps', config['record_failed_steps']),
-                ('reader_files_only', self.package_change is not None and self.package_change['reader_files_only']),
-                ('tree', 'tree' in self.reader_profile_selected)):
-            if excluded:
-                self.journal['commit_interval'] = {'enabled': False, 'reason': reason}
-                return False
-        return True
-
     def _affected(self, name, unit):
         admission = (not self.admission_changes.isdisjoint(PHASES[1:]) if unit else
                      name.rsplit('-', 1)[-1] in self.admission_changes)
@@ -4034,9 +3987,8 @@ class Chain:
                     'Settle the promotion on the original build first, then roll back from the interval producer')
 
     def _interval_uses_commit_helper(self, k, mode):
-        eligible = self._uses_commit_interval(mode)
         if self.earlier is None:
-            return eligible
+            return True
         reader = interval_steps(k)[1]
         mixed = self.mixed_restart
         deferred = mixed is not None and mixed.deferred(reader)
@@ -4045,20 +3997,27 @@ class Chain:
         saved_argv = (old or {}).get('argv') or ()
         unit = '--commit-interval' in saved_argv
         same = self.package_change is None or (mixed is not None and mixed.resuming)
-        affected = (mixed is None or deferred) and any(self._affected(reader, unit))
-        if passed_in(old):
-            checked = type(old.get('checkpoint')) is dict or old.get('accepted') is True
-            if not affected and (checked or self.continuation is True or
-                                 (self.released and old is self.earlier['steps'][-1])):
-                if unit and self.config.get('full_core'):
-                    require('--full-core' in saved_argv, 'full-core requires a full reader command')
-                if unit and same and not deferred:
-                    self._saved_commit = reader
-                return unit
-        if same and (mixed is not None or not (affected or (not unit and any(self._affected(reader, True))))):
-            if self._recover_commit(reader, k, stage_mode(mode)):
+        affected = (mixed is None or deferred) and any(self._affected(reader, True))
+        last = self.earlier['steps'][-1] if self.released and self.earlier['steps'] else None
+        if old is not None and not unit:
+            adopt = interval_steps(k)[3]
+            adoption = mixed.original.get(adopt) if mixed and mixed.deferred(adopt) else saved.get(adopt)
+            if not affected and reusable_pass(adoption, last, self.continuation):
+                return False
+            require(self.whole is None, 'settle the historical overlap pair on its original build')
+            if mixed is None:
+                if passed_in(old):
+                    self._converting_reader = old
                 return True
-        return eligible
+        elif not affected and reusable_pass(old, last, self.continuation):
+            if self.config.get('full_core'):
+                require('--full-core' in saved_argv, 'full-core requires a full reader command')
+            if same and not deferred:
+                self._saved_commit = reader
+            return True
+        if same and (mixed is not None or not affected):
+            self._recover_commit(reader, k, stage_mode(mode))
+        return True
 
     def _recover_commit(self, reader, k, mode):
         path = self.store/f'reader-verdict-interval-{k:04d}.json'
@@ -4079,8 +4038,6 @@ class Chain:
         status = COMMIT_READER_PASS[stage_mode(mode)]
         added = ['--run-profile', 'stacks'] if 'stacks' in self.reader_profile_selected else []
         entry = self.run(reader, argv, [], peak, added=added)
-        if entry is None:  # a reuse miss cannot authorise a fresh helper under an exclusion
-            return self.reader_steps(mode, receipt, producer_sha)
         if 'reused_from' not in entry:
             directory = self.attempt/folder('reader', mode)
             files = (directory/name for name in ('reopen.json', 'reopen.guard.json', 'reopen.guard-control.json'))
@@ -4119,20 +4076,25 @@ class Chain:
             self.passed(entry)
         return receipt, producer_sha
 
-    def reader_steps(self, mode, receipt, producer_sha, entry=None, pair=None):
-        """o4: stage()'s reader, finalise and adopt steps, moved; an overlap reader (entry) has already run, and its
-        producer's entry (pair) shares the reader's checkpoint."""
+    def _reuse_split(self, mode, receipt, producer_sha):
+        """Match a complete historical publication without a launch path."""
+        def match(name, argv, outputs):
+            entry = self.reuse(name, argv, outputs)
+            require(entry is not None, f'{name}: settle the historical publication on its original build')
+            self.journal['steps'].append(entry)
+            self.log_reused(entry)
+            return entry
+
         n = stage_index(mode)
         pkg_mode = stage_mode(mode)
         reader_dir = self.attempt/folder('reader', mode)            # r16 D2; r21: -0002 at interval 2
-        if entry is None:
-            args, peak = self.booking('reader-'+mode)
-            words = ['--producer-receipt-sha256', producer_sha, '--launch']
-            if self.whole is not None:                  # o4: a reused pair's reader, in its form (the spec set aside)
-                words = ['--overlap-spec', '', '--launch']
-            entry = self.run(f'{n*4+2}-{mode}-reader', self.reader_command(mode)+words+args,
-                             [reader_dir/'reopen.json', reader_dir/'reopen.guard.json',
-                              reader_dir/'reopen.guard-control.json'], peak, [*self.added_words(), *self.reader_profile_words])
+        args, _ = self.booking('reader-'+mode)
+        words = ['--producer-receipt-sha256', producer_sha, '--launch']
+        if self.whole is not None:                  # o4: a reused pair's reader, in its form (the spec set aside)
+            words = ['--overlap-spec', '', '--launch']
+        entry = match(f'{n*4+2}-{mode}-reader', self.reader_command(mode)+words+args,
+                         [reader_dir/'reopen.json', reader_dir/'reopen.guard.json',
+                          reader_dir/'reopen.guard-control.json'])
         reopen_path = reader_dir/'reopen.json'
         step = entry['step']
         if step == self.finished:
@@ -4141,25 +4103,21 @@ class Chain:
                         if '--overlap-spec' in entry['argv'] else None)
         else:
             reopen, reopen_sha = check_receipt(reopen_path, REOPENED[pkg_mode], pin=entry['outputs'][str(reopen_path)],
-                                               prior=lambda ok, what: self.prior(ok, step, what))
+                                               prior=require)
             gate_sha = member(reopen, 'overlap_gate', 'gate_sha256')
             self.package_recorded(entry, reopen)
             entry['status'] = reopen['status']
         guard_sha = entry['outputs'][str(reader_dir/'reopen.guard.json')]
         control_sha = entry['outputs'][str(reader_dir/'reopen.guard-control.json')]
-        self.passed(entry, pair)
-        if pair is not None and 'checkpoint' not in pair:       # r15: the reader was recorded, so the pair got no checkpoint
-            self.passed(pair)                                   # the producer passed: it gets one
-            pair['checkpoint']['pair'] = [pair['step'], step]   # a resume still reuses the two together
-            self.save()
+        self.passed(entry)
         verdict_path = self.store/f'reader-verdict-interval-{n:04d}.json'
-        entry = self.run(f'{n*4+3}-{mode}-finalise', self.reader_command(mode)+
+        entry = match(f'{n*4+3}-{mode}-finalise', self.reader_command(mode)+
                          ['--producer-receipt-sha256', producer_sha,
                           '--reopen-receipt-sha256', reopen_sha,
                            '--guard-receipt-sha256', guard_sha,
                            '--guard-control-sha256', control_sha,
                           '--finalise']+([] if gate_sha is None else ['--overlap-gate-sha256', gate_sha]),   # o4
-                         [reader_dir/'reopen-final.json', verdict_path], None, self.added_words(finalise=True))
+                         [reader_dir/'reopen-final.json', verdict_path])
         if entry['step'] != self.finished:
             final = load_json(reader_dir/'reopen-final.json')
             require(final.get('status') == READER_PASS[pkg_mode] and final.get('errors') == [], f'{mode} finalise did not pass')
@@ -4169,13 +4127,10 @@ class Chain:
         verdict_sha = entry['outputs'][str(verdict_path)]
         self.passed(entry)
         adopted_path = self.store/f'adopted-interval-{n:04d}.json'
-        entry = self.run(f'{n*4+4}-{mode}-adopt', self.command('reader', mode)+
+        entry = match(f'{n*4+4}-{mode}-adopt', self.command('reader', mode)+
                          ['--verdict-sha256', verdict_sha, '--adopt'], [adopted_path])
         if entry['step'] != self.finished:
             entry['status'] = ADOPTED
-            if 'reused_from' not in entry and not self.recorded_step(entry['step']):
-                receipt = receipt or load_json(self.attempt/folder('run', mode)/'run.json')
-                self.retire_adopted_interval_scratch(mode, receipt, entry)
             self.save()
         self.passed(entry)
         return receipt, producer_sha
@@ -4340,142 +4295,6 @@ class Chain:
                         self._kept_dumps.add(dump)
         return not errors
 
-    def overlap_stage(self, mode, expected_outputs):
-        """o4 (chain_overlap_r4.py:953-1072): the producer and an admitted-ahead reader, each through its entry's own
-        --launch wrapper (launch route r1 option B). Overlap launcher r1 s2 steps 1-7; the post-producer and reader
-        checks are stage()'s own. r13: the first-launch work first; no profile hash or probe before the launch or the
-        gate (K43; review W-2); each step journaled with its command; one checkpoint for the pair."""
-        n = stage_index(mode)
-        producer_argv = self.producer_argv(mode)
-        producer_name = f'{n*4+1}-{mode}-producer'
-        self.pause_point(producer_name)
-        self.first_launch(producer_name)
-        measurements = self.measurement_words(producer_name)
-        self.brand_resume()                                                  # B-1
-        OG, OR, OC, LP, shas = overlap_modules(self.config)
-        settings = self.config['overlap']
-        run, reader = tree_paths(self.attempt, 'run', mode), tree_paths(self.attempt, 'reader', mode)
-        store_names = [self.store/f'{kind}-interval-{n:04d}.json' for kind in ('runner-record', 'sealed-awaiting-reader')]
-        attempt = str(self.attempt.resolve())
-        spec = {'schema': OR.SPEC_SCHEMA, 'gate_path': str(OR.gate_path(attempt, mode, n)), 'attempt': attempt,
-                'stage': mode, 'interval': n, 'profile_sha256': self.profile_sha,
-                'launcher': OG.process_identity(os.getpid()), 'launcher_nonce': secrets.token_hex(32),
-                'timeout_seconds': settings['wait_seconds'][mode], 'wait_basis': settings['wait_basis']}
-        record = {'step': f'{n*4+1}-{mode}-overlap', 'wait_spec': spec, 'gate_sources': shas,
-                  'helpers': {name: value['sha256'] for name, value in settings['helpers'].items()}}
-        self.journal['steps'].append(record)
-        self.save()
-        Path(spec['gate_path']).parent.mkdir(exist_ok=False)
-        proved = exit_proved(OG, LP)
-        tasks = []
-
-        def start(name, argv, paths, step, added=()):             # D-3: added words beside the command
-            task = OC.start(argv+list(added), self.env, paths, await_running=LP._await_running, track=LP._track,
-                            confirm_exit=proved, emit=lambda line: None)
-            tasks.append(task)
-            record[name] = {'argv': argv, **({'added_argv': list(added)} if added else {}), 'tracking': task.tracking, 'running_seconds': round(time.monotonic()-task.started, 3)}
-            self.save()
-            self.log_event('INFO', 'step_started', stamp=record['start_utc'], step=step,
-                           detail={'log': str(paths['log'])})
-            return task
-
-        def finished(name, task, paths, outputs, role):
-            code, seconds = OC.wait(task, check_sources=lambda: None)
-            entry = {'step': name, 'argv': record[role]['argv'], 'start_utc': record['start_utc'], 'exit': code,
-                     **{key: record[role][key] for key in ('added_argv',) if key in record[role]},
-                     'wall_seconds': round(seconds, 3), 'end_utc': utc(), 'log': str(paths['log']),
-                     'outputs': {str(path): sha_file(path) for path in outputs if Path(path).is_file()}}
-            self.journal['steps'].append(entry)
-            self.save()
-            self.log_finished(entry, can_record=role == 'reader' and self.config['record_failed_steps'],
-                              log=entry['log'])
-            if role == 'reader':                    # r15 (decision 322): place 1, as run() has it
-                self.prior(code == 0, name, f'{name} exited {code}')
-            else:                                   # a producer of a pair: the pair stops; a resume records it (place 3)
-                require(code == 0, f'{name} exited {code}')
-            require(len(entry['outputs']) == len(outputs), f'{name} did not write every expected output')
-            require(proved(paths, task.tracking), f'{name}: guard exit and cleanup proof absent or failed')
-            return entry
-
-        try:
-            require(not LP._matching_processes([attempt+os.sep]), 'a process already names this attempt')
-            pair = settings['bookings'][mode]['bytes']
-            MM, RG = machine_modules(self.config)
-            record['ram_wait_seconds'], record['free_ram_at_launch'] = wait_for_ram(
-                MM, RG.start_need(pair), self.config['ram_wait_seconds'], self.config['ram_poll_seconds'])
-            record['start_gate_bytes'] = RG.start_need(pair)
-            record['start_utc'] = utc()
-            producer = start('producer', producer_argv, run, producer_name,
-                             [*self.earlier_save_words(mode), *measurements,
-                              *self.producer_profile_words])
-            args, _ = self.booking('reader-'+mode)
-            began = time.monotonic()
-            try:
-                reader_task = start('reader', self.reader_command(mode)+
-                                    ['--overlap-spec', OR.encode_spec(spec), '--launch']+args, reader,
-                                    f'{n*4+2}-{mode}-reader', self.reader_profile_words)
-            except OC.CohortRefused as refused:                              # launch-route r2 s3: no out, no guard
-                notes = list(getattr(refused, '__notes__', ()))
-                if not any('nothing was started' in note for note in notes):
-                    raise
-                require(not LP._matching_processes([str(reader['out'])+os.sep]), 'a process names the unstarted reader output')
-                booked = self.config['bookings']['reader-'+mode]['bytes']
-                with open(reader['log'], 'rb') as stream:                    # the entry's start-gate refusal text
-                    stream.seek(max(0, stream.seek(0, 2)-4096))
-                    reason = stream.read().decode('utf-8', 'replace')
-                record['reader'] = {'status': 'NOT_STARTED', 'error': str(refused), 'notes': notes,
-                                    'log': str(reader['log']), 'refusal_reason': reason,   # dec 78: reported, never silent
-                                    'seconds': round(time.monotonic()-began, 3),
-                                    'start_gate': {'booking_bytes': booked, 'gate_bytes': RG.start_need(booked),
-                                                   'free_ram_after_refusal': MM.free_memory()}}
-                record['counts_as_overlap'] = False                          # dec 78: never an overlap measurement
-                self.journal['overlap_measurement'] = False
-                self.save()
-                self.log_event('WARNING', 'reader_not_started', step=f'{n*4+2}-{mode}-reader',
-                               detail=record['reader'])
-                reader_task = None
-            produced = finished(f'{n*4+1}-{mode}-producer', producer, run, expected_outputs, 'producer')
-            guard = LP._read(run['guard']) or {}
-            require(guard.get('status') == 'STOPPED' and guard.get('workload_exit_confirmed') is True,
-                    'producer guard receipt is not STOPPED with workload_exit_confirmed')
-            receipt, producer_sha = self.producer_checks(mode, produced)
-            require(reader_task is None or not self.recorded_step(produced['step']),         # r15 (review W-3)
-                    f'{produced["step"]} was recorded while its reader waits: no gate; a resume runs the reader after it')
-            pins = dict(zip(('producer_receipt_sha256', 'guard_receipt_sha256', 'runner_sha256', 'sealed_sha256'),
-                            (sha_file(path) for path in (run['receipt'], run['guard'], *store_names)), strict=True))
-            require(pins['producer_receipt_sha256'] == producer_sha, 'producer receipt changed after its checks')
-            if reader_task is None:                                          # launch-route r2 s3.3: sequential reader
-                record['reader_route'] = 'SEQUENTIAL_AFTER_NOT_STARTED'
-            else:
-                require(reader_task.process.poll() is None, 'overlap reader exited before gate publication')
-                expected = OR.expected_gate(spec, reader_task.tracking['parent'])
-                gate = dict(expected, schema=OG.SCHEMA, **pins)
-                OG.atomic_publish(spec['gate_path'], gate)
-                record['gate_sha256'] = OG.gate_sha256(gate)
-                record['gate_utc'] = utc()
-                self.save()
-                entry = finished(f'{n*4+2}-{mode}-reader', reader_task, reader,
-                                 [reader['receipt'], reader['guard'], reader['control']], 'reader')
-                reopen, _ = read_json(reader['receipt'], entry['outputs'][str(reader['receipt'])])
-                record.update({name: reopen.get(name) for name in ('admitted_ahead', 'gate_wait_seconds')})
-            require(not LP._matching_processes([attempt+os.sep]), 'a process still names this attempt after the pair')
-            self.save()
-        except BaseException:
-            cleanup = []
-            for task in reversed(tasks):                                     # reader first, then producer
-                try:
-                    cleanup.append(OC.cancel_and_confirm(task, timeout_seconds=CANCEL_SECONDS))
-                except BaseException as failure:  # noqa: BLE001 - recorded; no process is killed by guess
-                    cleanup.append({'output': str(task.paths['out']), 'unconfirmed': repr(failure)})
-            record['cleanup'] = cleanup
-            self.save()
-            raise
-        if reader_task is None:                                              # its own start gate, same output path
-            self.passed(produced)                                            # an ordinary reader: its producer's own checkpoint
-            self.log_event('WARNING', 'reader_sequential_fallback', step=f'{n*4+2}-{mode}-reader')
-            return self.reader_steps(mode, receipt, producer_sha)
-        return self.reader_steps(mode, receipt, producer_sha, entry=entry, pair=produced)
-
     def execute(self, run_profile='off', profile_tool=None):
         require(not self.journal_dir.exists(), f'journal directory exists: {self.journal_dir}')
         self.journal_dir.mkdir(parents=True)
@@ -4511,11 +4330,13 @@ class Chain:
                     selection = profile_source_selection(self.config, self.profile)
                 profiler = selected_diagnostic(selection, 'profiling')
                 requested = profiler.profile_selection(run_profile)
-                tool = ['--profile-tool', str(profiler.profile_tool(requested, profile_tool))] if 'tree' in requested else []
-                self.producer_profile_words = [*profiler.profile_words(requested), *tool]
-                self.reader_profile_selected = requested.intersection(('stacks', 'tree'))
-                self.reader_profile_words = [*profiler.profile_words(self.reader_profile_selected), *tool]
-            else:
+                self.producer_profile_words = profiler.profile_words(requested)
+                self.reader_profile_selected = requested.intersection(('stacks',))
+                if 'tree' in requested:
+                    tool = profiler.profile_tool(requested, profile_tool)
+                    self.producer_profile_words.extend(['--profile-tool', str(tool)])
+                    self.log_event('INFO', 'producer_tree_profile', detail='Tree profiling excludes the reader')
+            if run_profile == 'off' or 'tree' not in requested:
                 require(profile_tool is None, '--profile-tool needs --run-profile tree')
             self.env = child_environment(self.config['environment'])
             for name in THREADS:            # a continued save keeps its own thread counts where this launch sets none
@@ -4548,9 +4369,6 @@ class Chain:
                 if self.mixed_restart is not None:
                     self.mixed_restart.park()
             intervals = self.config.get('intervals', 1)
-            require(intervals == 1 or self.package_change is None or not self.package_change['reader_files_only'],   # r27 (D-10; D-3 lifts D-7)
-                    'intervals >= 2: no change of reader files only (decision 617, D-10): after a change of reader files only, step 11 '
-                    'would get --reuse-previous-run, which the package takes at interval 1 only')
             self.save()
             if adopted_parent is not None:
                 self.stage('interval2', parent=adopted_parent)
@@ -4563,7 +4381,7 @@ class Chain:
                 self.stage(stage_name(k), parent=self.adopted_pin(k - 1))
             if not self.launched and self.mixed_restart is None:
                 self.brand_resume()
-            self.journal['status'] = 'COMPLETED_RECORDED' if 'recorded' in self.journal else 'PASS'   # K7; decision 285
+            self.journal['status'] = 'PASS'
             self.journal.pop('unfinished_step', None)
         except Paused as pause:                                             # B-2: ended by itself, no release needed
             self.journal.update(status='PAUSED', stop=str(pause))
@@ -4629,50 +4447,10 @@ class Chain:
                 detail[key] = self.journal[key]
         if last and 'exit' in last:
             detail['last_step_exit'] = last['exit']
-        self.log_event('ERROR' if stopped else 'WARNING' if status == 'COMPLETED_RECORDED' else 'INFO',
+        self.log_event('ERROR' if stopped else 'INFO',
                        'run_stopped' if stopped else 'run_finished', stamp=self.journal['ended_utc'],
                        step=last.get('step'), detail=detail)
         return code
-
-
-OVERLAP_FIELDS = {'stages', 'wait_seconds', 'wait_basis', 'bookings', 'helpers'}   # o4 (overlap launcher r1 s2)
-OVERLAP_HELPERS = ('overlap_cohort', 'launch_pieces')
-CANCEL_SECONDS = 30                                       # overlap launcher r1 s2.7
-GUARD_ENDED = ('STOPPED', 'PARENT_EXITED', 'HARD_STOPPED', 'GUARDIAN_FAILED')
-
-
-def overlap_config(config):
-    """o4: closed `overlap` key; the sequential route is untouched when it is absent. r13: not with a capture of the
-    interval stage (its step 5 is expected to fail). r15: with record_failed_steps it is allowed (decision 322)."""
-    overlap = shape(config['overlap'], OVERLAP_FIELDS, 'overlap')
-    stages = overlap['stages']
-    require(type(stages) is list and stages and len(set(stages)) == len(stages) and set(stages) <= {'root', 'interval'},
-            'overlap stages must be distinct names from root, interval')
-    require(not (config['capture'] and 'interval' in stages), 'capture refuses an interval overlap')
-    shape(overlap['wait_seconds'], set(stages), 'overlap wait_seconds')
-    shape(overlap['bookings'], set(stages), 'overlap bookings')
-    for stage in stages:
-        seconds = overlap['wait_seconds'][stage]
-        require(type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0,
-                f'overlap wait for {stage} must be a positive finite number')
-        value = shape(overlap['bookings'][stage], {'bytes', 'basis'}, f'overlap booking {stage}')
-        require(type(value['bytes']) is int and value['bytes'] > 0 and type(value['basis']) is str and value['basis'],
-                f'overlap booking for {stage} is not a positive integer with a basis')
-    require(type(overlap['wait_basis']) is str and overlap['wait_basis'].strip(), 'overlap wait_basis required')
-    shape(overlap['helpers'], set(OVERLAP_HELPERS), 'overlap helpers')
-    for name in OVERLAP_HELPERS:
-        pinned(overlap['helpers'][name], f'overlap helper {name}')
-
-
-def load_pinned(name, path, pin):
-    """Execute exactly the hashed bytes as module `name` (the helpers import the gate by this plain name)."""
-    raw = Path(path).read_bytes()
-    require(hashlib.sha256(raw).hexdigest() == pin, f'{name} differs from its pin')
-    module = types.ModuleType(name)
-    module.__file__ = str(path)
-    sys.modules[name] = module
-    exec(compile(raw, str(path), 'exec'), module.__dict__)
-    return module
 
 
 def load_module(name, path):
@@ -4763,67 +4541,6 @@ def selected_diagnostic(source_selection, name):
     return module
 
 
-def overlap_modules(config):
-    """Load gate and wait-spec code from the arm's selected members, with its pinned helpers."""
-    package = config['package']
-    native = Path(package['root'])
-    checked = _package_tree.get(package['root'])
-    if checked is None:
-        binding = config['profile']
-        profile, _ = read_json(binding['path'], binding['sha256'])
-        _, native = profile_source_selection(config, profile)
-        digest, _, _, members = tree_digest(native)
-        _package_tree[package['root']] = (digest, members)        # hashed once per run, as package_checks does
-    else:
-        members = checked[1]
-    private = native/'atlas_tectonics'/'_private'/'integration'/'geometry'
-    shas = {name: members.get(relative(private/(name+'.py'), native))   # tree_digest keys are native-relative
-            for name in ('reader_overlap_gate', 'overlap_reader')}
-    require(all(is_sha(pin) for pin in shas.values()), 'overlap gate and reader must be selected sources')
-    shared_modules(native, ('atlas_shared.errors',))
-    OG = load_pinned('reader_overlap_gate', private/'reader_overlap_gate.py', shas['reader_overlap_gate'])
-    geometry = 'atlas_tectonics._private.integration.geometry'
-    stubs = {name: types.ModuleType(name) for name in
-             ('atlas_tectonics', 'atlas_tectonics._private', 'atlas_tectonics._private.integration', geometry)}
-    require(not set(stubs) & set(sys.modules), 'the chain driver must not have imported atlas_tectonics')
-    stubs[geometry].reader_overlap_gate = OG   # overlap_reader's only Atlas import
-    sys.modules.update(stubs)
-    try:
-        OR = load_pinned('overlap_reader', private/'overlap_reader.py', shas['overlap_reader'])
-    finally:
-        for name in stubs:
-            del sys.modules[name]
-    helpers = config['overlap']['helpers']
-    OC = load_pinned('overlap_cohort', helpers['overlap_cohort']['path'], helpers['overlap_cohort']['sha256'])
-    LP = load_pinned('launch_pieces', helpers['launch_pieces']['path'], helpers['launch_pieces']['sha256'])
-    return OG, OR, OC, LP, shas
-
-
-def tree_paths(attempt, kind, mode):
-    """Launch route r1 s2.2: the entry's --launch wrapper creates `out`; it runs from the sibling `launch` folder."""
-    out, stem = attempt/f'{kind}-{mode}', ('run' if kind == 'run' else 'reopen')
-    launch = attempt/f'launch-{kind}-{mode}'
-    return {'launch': launch, 'log': launch/'wrapper.log', 'out': out, 'receipt': out/f'{stem}.json',
-            'guard': out/f'{stem}.guard.json', 'control': out/f'{stem}.guard-control.json',
-            'abort': out/f'{stem}.guard-abort.json', 'cancel': out/f'{stem}.cancel',
-            'tracking': attempt/f'{kind}-{mode}.tracking.json'}
-
-
-def exit_proved(OG, LP):
-    """Plan11 cancellation_proved (launch_fresh_interval.py:644-655): exact exits plus the guardian's cleanup proof."""
-    def proved(p, tracking):
-        guard = OG._retry_sharing(lambda: LP._read(p['guard']), 'guard read') or {}
-        control = OG._retry_sharing(lambda: LP._read(p['control']), 'control read') or {}
-        return (guard.get('schema') == LP.GUARD_SCHEMA and guard.get('status') in GUARD_ENDED and
-                guard.get('workload_exit_confirmed') is True and guard.get('cleanup') == LP.CLEAN and
-                'cleanup_error' not in guard and guard.get('parent') == tracking.get('parent') and
-                guard.get('guardian', {}).get('pid') == tracking.get('guardian', {}).get('pid') and
-                guard.get('nonce') == control.get('nonce') and control.get('parent') == guard.get('parent') and
-                not any(OG.process_alive(identity) for identity in guard.get('launch_cohort', [])) and
-                not LP._matching_processes([str(p['out'])+os.sep]))
-    return proved
-
-
 def shape(value, fields, name):
     require(type(value) is dict and set(value) == fields, f'{name} must hold exactly {sorted(fields)}')
     return value
@@ -4837,11 +4554,10 @@ def pinned(value, name):
 def load_config(path, pin):
     """Closed configuration: every member and nested member named, typed and pinned before any step runs."""
     config, digest = read_json(path, pin)
-    shape(config, FIELDS | ({'overlap', 'keep_query_leftovers', 'stop_after', 'intervals', 'open_proofs',
-                             'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root', 'cores_sample_seconds', 'commit_interval',
+    shape(config, FIELDS | ({'keep_query_leftovers', 'stop_after', 'intervals', 'open_proofs',
+                             'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root', 'cores_sample_seconds',
                             'pth_substitution', 'diagnostic_captures', 'full_core', 'data_only'} & set(config)),
-          'the configuration')                                       # o4, MSS, r20, r21: optional
-    require(type(config.get('commit_interval', False)) is bool, 'commit_interval must be boolean')
+          'the configuration')                                       # MSS, r20, r21: optional
     require(config['schema'] == CONFIG_SCHEMA, f'configuration schema is not {CONFIG_SCHEMA}')
     require(type(config.get('save_root', '')) is str and ('save_root' not in config or Path(config['save_root']).is_absolute()),
             'save_root must be an absolute path')
@@ -4911,8 +4627,8 @@ def load_config(path, pin):
     pinned(config['profile'], 'profile')
     intervals = validate_intervals(config.get('intervals', 1))
     multi = intervals >= 2
-    require(not multi or not (config['capture'] or config['continuation'] is True or 'stop_after' in config or
-                              'overlap' in config), 'intervals >= 2 refuses capture, legacy continuation=true, stop_after and overlap')
+    require(not multi or not (config['capture'] or config['continuation'] is True or 'stop_after' in config),
+            'intervals >= 2 refuses capture, legacy continuation=true and stop_after')
     if 'adopted_interval_one_sha256' in config:
         require(multi and is_sha(config['adopted_interval_one_sha256']) and config['resume_from'] is None
                 and not config.get('open_proofs', False) and not config['record_failed_steps'],
@@ -4950,8 +4666,8 @@ def load_config(path, pin):
             'diagnostic_captures must be true or false')
     if 'stop_after' in config:                                       # r20
         require(config['stop_after'] == '1-root-producer', "stop_after must be '1-root-producer'")
-        require(config['resume_from'] is None and not config['capture'] and 'overlap' not in config,
-                'stop_after needs a fresh sequential run: no resume_from, capture or overlap')
+        require(config['resume_from'] is None and not config['capture'],
+                'stop_after needs a fresh sequential run: no resume_from or capture')
     if config['resume_release'] is not None:                              # K9
         pinned(config['resume_release'], 'resume_release')
         require(config['resume_from'] is not None and not config['continuation'],
@@ -4961,8 +4677,6 @@ def load_config(path, pin):
             Path(issue['path']).is_absolute() and Path(issue['grid_path']).is_absolute(),
             'issue_record needs an absolute record path, its sha256 and the absolute grid path run B reads')
     check3_config(config)
-    if 'overlap' in config:                                          # o4
-        overlap_config(config)
     return config, digest
 
 
@@ -5234,7 +4948,7 @@ def changed_admission_steps(change, *, require_reviewed=True):
     affected = set().union(*(dependencies[path] for path in paths & dependencies.keys()))
     if not affected:
         return affected
-    require((not require_reviewed or change['reviewed']) and not change['reader_files_only'],
+    require(not require_reviewed or change['reviewed'],
             'a shared resource admission edit requires a reviewed change covering its actual callers')
     unclassified = sorted(path for path in paths - dependencies.keys()
                           if re.fullmatch(r'[^/]+\.dist-info/RECORD', path) is None)
@@ -5287,7 +5001,7 @@ class MixedRestart:
             return None
         accepted = old[:complete_intervals*4]
         require(diagnostic_profile(chain.profile) and not chain.config['capture'] and not chain.continuation
-                and not chain.config.get('open_proofs', False) and not chain.overlap_stages and
+                and not chain.config.get('open_proofs', False) and
                 all(not ({'covers', 'pair'} & step['checkpoint'].keys()) for step in accepted),
                 'mixed restart requires original sequential diagnostic checkpoint groups and a quiescent home')
         identities, unknown = recorded_identities(chain.earlier)
@@ -5762,7 +5476,7 @@ def main(argv=None):
     parser.add_argument('--config', required=True)
     parser.add_argument('--config-sha256', required=True)
     parser.add_argument('--run-profile', default='off')
-    parser.add_argument('--profile-tool', type=Path, help='with --run-profile tree: the sampling profiler executable')
+    parser.add_argument('--profile-tool', type=Path, help='with --run-profile tree: the producer sampling profiler executable')
     args = parser.parse_args(argv)
     try:
         issue_record.cache_clear()

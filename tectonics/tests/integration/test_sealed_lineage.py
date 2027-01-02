@@ -1,4 +1,4 @@
-"""Sealed-lineage reads and external review-approval checks for adopted intervals."""
+"""Sealed-lineage reads for adopted intervals, including legacy approval digests."""
 import tempfile
 import unittest
 from hashlib import sha256
@@ -68,15 +68,14 @@ class SealedLineage(unittest.TestCase):
             pin = save(F.adopted_path, {'schema': F.ADOPTED_SCHEMA, 'catalog_digest': 'd1', 'catalog_sha256': 'f1',
                                         'runner_record_sha256': runner_sha, 'verdict_sha256': verdict_sha,
                                         'review_approval_sha256': approval_sha})
-            with mock.patch.object(F, 'review_approval', side_effect=AssertionError('must not re-read')):
-                found = F.sealed_lineage(store, 2, pin)
+            found = F.sealed_lineage(store, 2, pin)
             parent_link = found['lineage']['records'][-1]
             self.assertEqual(parent_link['runner_sha256'], runner_sha)
             self.assertEqual(parent_link['verdict_sha256'], verdict_sha)
             self.assertEqual(parent_link['review_approval_sha256'], approval_sha)
             self.assertNotIn('diagnosis_sha256', parent_link)
 
-    def test_read_record_skips_canonical_reencode_while_review_approval_keeps_it(self):
+    def test_read_record_skips_canonical_reencode(self):
         with tempfile.TemporaryDirectory() as folder:
             store = Path(folder)
             pretty = b'{\n  "schema": "' + F.ADOPTED_SCHEMA.encode() + b'",\n  "ok": true\n}\n'
@@ -86,27 +85,6 @@ class SealedLineage(unittest.TestCase):
                                            expected_sha256=sha256(pretty).hexdigest())['ok'], True)
             with self.assertRaisesRegex(F.FreshRefused, 'recorded SHA-256'):
                 F.read_record(path, schema=F.ADOPTED_SCHEMA, expected_sha256='0' * 64)
-            approval_raw = b'{\n  "schema": "' + F.REVIEW_APPROVAL_SCHEMA.encode() + b'"\n}\n'
-            approval = F.approval_path(store, 1)
-            approval.write_bytes(approval_raw)
-            with self.assertRaisesRegex(F.FreshRefused, 'canonical'):
-                F.review_approval(store, 1, sha256(approval_raw).hexdigest(),
-                                  entry={'file_sha256': '0' * 64}, verdict_sha256='1' * 64)
-            base_approval = {'schema': F.REVIEW_APPROVAL_SCHEMA, 'interval': 1, 'file_sha256': '0' * 64,
-                             'verdict_sha256': '1' * 64, 'approver': F.REVIEW_APPROVERS[0],
-                             'approved_at': '2026-12-25T00:00:00Z'}
-            for bad_diag in (None, 'text', {}, {'sha256': 'short'}):
-                value = dict(base_approval) if bad_diag is None else dict(base_approval, diagnosis=bad_diag)
-                raw = F.canonical(value)
-                approval.write_bytes(raw)
-                with self.assertRaisesRegex(F.FreshRefused, 'written diagnosis'):
-                    F.review_approval(store, 1, sha256(raw).hexdigest(),
-                                      entry={'file_sha256': '0' * 64}, verdict_sha256='1' * 64)
-            good = dict(base_approval, diagnosis={'sha256': '2' * 64})
-            good_raw = F.canonical(good)
-            approval.write_bytes(good_raw)
-            self.assertEqual(F.review_approval(store, 1, sha256(good_raw).hexdigest(),
-                                               entry={'file_sha256': '0' * 64}, verdict_sha256='1' * 64), good)
 
 
 if __name__ == '__main__':

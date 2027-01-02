@@ -585,6 +585,8 @@ def main():
     p.add_argument('--interval', type=int)
     p.add_argument('--launch', action='store_true')
     p.add_argument('--finalise', action='store_true')
+    p.add_argument('--commit-interval', action='store_true')
+    p.add_argument('--full-core', action='store_true')
     p.add_argument('--adopt', action='store_true')
     p.add_argument('--producer-receipt-sha256')
     p.add_argument('--reopen-receipt-sha256')
@@ -593,9 +595,6 @@ def main():
     p.add_argument('--verdict-sha256')
     p.add_argument('--booking-bytes', type=int)
     p.add_argument('--booking-basis')
-    p.add_argument('--reuse-previous-run')
-    p.add_argument('--reuse-previous-run-sha256')
-    p.add_argument('--record-failed-prior', action='store_true')
     args, _ = p.parse_known_args()
     profile = json.loads(Path(args.profile).read_bytes())
     if args.save_root:      # #126, as atlas_runtime: the profile where the save now is, the workspace this checkout
@@ -611,11 +610,19 @@ def main():
 
     fail_step = os.environ.get('TEST_CHAIN_FAIL_STEP')
     step_mode = 'root' if n == 0 else ('interval' if n == 1 else f'interval{{n}}')
-    step_kind = 'reader' if args.launch else ('finalise' if args.finalise else 'adopt')
-    step_offset = 2 if args.launch else (3 if args.finalise else 4)
+    step_kind = 'reader' if args.launch or args.commit_interval else ('finalise' if args.finalise else 'adopt')
+    step_offset = 2 if args.launch or args.commit_interval else (3 if args.finalise else 4)
     if fail_step == f'{{n*4+step_offset}}-{{step_mode}}-{{step_kind}}':
         return 2
 
+    cut = os.environ.get('TEST_COMMIT_CUT') if args.commit_interval and n == 0 else None
+    issued = store / f'reader-verdict-interval-{{n:04d}}.json'
+    if args.commit_interval:
+        args.adopt = True
+        if issued.exists():
+            args.verdict_sha256 = _sha_bytes(issued.read_bytes())
+        else:
+            args.launch = args.finalise = True
     if args.launch:
         status = 'PASS_ROOT_REOPENED_PENDING_FINALISE' if args.mode == 'root' else 'PASS_INTERVAL_REOPENED_PENDING_FINALISE'
         _write_json(reader_dir / 'reopen.json', {{
@@ -628,7 +635,11 @@ def main():
         }})
         _write_json(reader_dir / 'reopen.guard.json', {{'status': 'STOPPED'}})
         _write_json(reader_dir / 'reopen.guard-control.json', {{'ok': True}})
-        return 0
+        if not args.commit_interval:
+            return 0
+        if cut == '2':
+            return 2
+        args.reopen_receipt_sha256 = _sha_bytes((reader_dir / 'reopen.json').read_bytes())
 
     if args.finalise:
         sealed = json.loads((store / f'sealed-awaiting-reader-interval-{{n:04d}}.json').read_bytes())
@@ -644,6 +655,9 @@ def main():
             'reader_pid': reopen['pid'], 'widths': reopen['widths'], 'width_gate': reopen['width_gate'],
         }}
         verdict_file = store / f'reader-verdict-interval-{{n:04d}}.json'
+        if args.commit_interval:
+            verdict['status'] = 'PASS_ROOT_COMMIT_RECORDS' if n == 0 else 'PASS_INTERVAL_COMMIT_RECORDS'
+            verdict['reader_core'] = 'full' if args.full_core else 'records'
         verdict_raw = _canonical(verdict)
         if os.path.lexists(verdict_file) and verdict_file.read_bytes() == verdict_raw:
             verdict_sha = _sha_bytes(verdict_raw)
@@ -652,12 +666,17 @@ def main():
                 s.write(verdict_raw)
                 flush_file(s)
             verdict_sha = _sha_bytes(verdict_raw)
-        _write_json(reader_dir / 'reopen-final.json', {{
+        if cut == '3':
+            return 2
+        if args.commit_interval:
+            args.verdict_sha256 = verdict_sha
+        else:
+            _write_json(reader_dir / 'reopen-final.json', {{
             'schema': 'atlas.fresh-interval-reopen-final.v1',
             'status': verdict['status'], 'mode': args.mode, 'errors': [],
             'verdict_sha256': verdict_sha, 'width_gate_passed': True,
-        }})
-        return 0
+            }})
+            return 0
 
     if args.adopt:
         verdict = json.loads((store / f'reader-verdict-interval-{{n:04d}}.json').read_bytes())
@@ -691,6 +710,10 @@ def main():
             'runner_record_sha256': verdict['runner_record_sha256'],
             'adopter_pid': os.getpid(),
         }}
+        if cut == '4':
+            return 2
+        if args.commit_interval:
+            value['status'] = 'ADOPTED_AFTER_COMMIT_RECORDS'
         if adopted_path.exists():
             earlier = json.loads(adopted_path.read_bytes())
             if not (earlier.keys() == value.keys() and all(earlier[k] == value[k] for k in value if k != 'adopter_pid')):
@@ -702,7 +725,9 @@ def main():
                 s.write(raw)
                 flush_file(s)
             pin = _sha_bytes(raw)
-        print(json.dumps({{'status': 'ADOPTED_AFTER_INDEPENDENT_READER', 'adopted': str(adopted_path), 'sha256': pin}}), flush=True)
+        if cut == '5':
+            return 2
+        print(json.dumps({{'status': value['status'], 'adopted': str(adopted_path), 'sha256': pin}}), flush=True)
         return 0
     return 1
 
@@ -1024,15 +1049,18 @@ def _fast_chain_patches(env_data: dict, *, live_procs=None):
             sys.modules.update(saved_mods)
 
 
-def _run_chain_inprocess(config_ref: dict, env_data: dict, *, env_override=None, live_procs=None) -> tuple[int, dict]:
+def _run_chain_inprocess(config_ref: dict, env_data: dict, *, env_override=None, live_procs=None,
+                         run_profile='off', profile_tool=None) -> tuple[int, dict]:
     buf = io.StringIO()
     with _fast_chain_patches(env_data, live_procs=live_procs):
         old_env = os.environ.copy()
         try:
             if env_override:
                 os.environ.update(env_override)
+            tool = [] if profile_tool is None else ['--profile-tool', profile_tool]
             with contextlib.redirect_stdout(buf):
-                rc = iv1_chain.main(['--config', config_ref['path'], '--config-sha256', config_ref['sha256']])
+                rc = iv1_chain.main(['--config', config_ref['path'], '--config-sha256', config_ref['sha256'],
+                                     '--run-profile', run_profile, *tool])
         finally:
             os.environ.clear()
             os.environ.update(old_env)
@@ -1073,7 +1101,7 @@ def _refresh_delivery_and_config(env_data: dict, *, version=None, runtime_tag=No
 
 def _stage_and_run_inprocess(env_data: dict, *, journal_path: Path, config_ref: dict, earlier_pkg: Path,
                              earliest_step: str, keeps=None, release_record=None, release_sha=None,
-                             reader_files_only=False, live_procs=None) -> tuple[dict, int, dict]:
+                             live_procs=None) -> tuple[dict, int, dict]:
     with _fast_chain_patches(env_data, live_procs=live_procs):
         staged = chain_restart.stage_restart(
             source_journal=journal_path,
@@ -1085,7 +1113,6 @@ def _stage_and_run_inprocess(env_data: dict, *, journal_path: Path, config_ref: 
             keeps=keeps,
             release_record=release_record,
             release_sha256=release_sha,
-            reader_files_only=reader_files_only,
             launch=False,
         )
     if not staged['ok']:
@@ -1094,11 +1121,65 @@ def _stage_and_run_inprocess(env_data: dict, *, journal_path: Path, config_ref: 
     return staged, rc, out
 
 
+def _historical_split(config, env, *, env_override=None):
+    """Seed a sequential save with the stand-in package only. Resume uses the current driver."""
+    def publish(chain, mode, receipt, producer_sha):
+        k = iv1_chain.stage_index(mode)
+        _, read, finalise, adopt = iv1_chain.interval_steps(k)
+        directory = chain.attempt / iv1_chain.folder('reader', mode)
+        booking, peak = chain.booking('reader-' + mode)
+        argv = chain.reader_command(mode) + ['--producer-receipt-sha256', producer_sha]
+        files = [directory / name for name in ('reopen.json', 'reopen.guard.json', 'reopen.guard-control.json')]
+        entry = chain.run(read, argv + ['--launch'] + booking, files, peak)
+        entry['status'] = iv1_chain.REOPENED[iv1_chain.stage_mode(mode)]
+        chain.passed(entry)
+        reopen, guard, control = (entry['outputs'][str(path)] for path in files)
+        verdict = chain.store / f'reader-verdict-interval-{k:04d}.json'
+        entry = chain.run(finalise, argv + ['--reopen-receipt-sha256', reopen, '--guard-receipt-sha256', guard,
+                                            '--guard-control-sha256', control, '--finalise'],
+                          [directory / 'reopen-final.json', verdict])
+        entry.update(status=iv1_chain.READER_PASS[iv1_chain.stage_mode(mode)], width_gate_passed=True)
+        chain.passed(entry)
+        entry = chain.run(adopt, chain.command('reader', mode) +
+                          ['--verdict-sha256', entry['outputs'][str(verdict)], '--adopt'],
+                          [chain.store / f'adopted-interval-{k:04d}.json'])
+        entry['status'] = iv1_chain.ADOPTED
+        chain.retire_adopted_interval_scratch(mode, receipt, entry)
+        chain.save()
+        chain.passed(entry)
+        return receipt, producer_sha
+
+    with mock.patch.object(iv1_chain.Chain, '_interval_uses_commit_helper', return_value=False), mock.patch.object(
+            iv1_chain.Chain, '_reuse_split', publish):
+        return _run_chain_inprocess(config, env, env_override=env_override)
+
+
 class ChainRestartTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(lambda: (_clear_readonly(Path(self.temp.name)), self.temp.cleanup()))
         self.root = Path(self.temp.name)
+
+    def test_retired_reader_tree(self):
+        from atlas_shared.execution import profiling
+
+        original = iv1_chain.selected_diagnostic
+
+        def diagnostic(source, name):
+            return profiling if name == 'profiling' else original(source, name)
+
+        for selection, producer, reader in (
+            ('tree', 'tree', []),
+            ('tree,stacks', 'stacks,tree', ['--run-profile', 'stacks']),
+        ):
+            with self.subTest(selection=selection), mock.patch.object(iv1_chain, 'selected_diagnostic', diagnostic):
+                env = _build_home(self.root / selection)
+                rc, out = _run_chain_inprocess(env['config_ref'], env, run_profile=selection, profile_tool=sys.executable)
+                self.assertEqual(rc, 0, out)
+                journal, _ = iv1_chain.read_journal(Path(out['journal']))
+                first, second = journal['steps'][:2]
+                self.assertEqual(first['added_argv'], ['--run-profile', producer, '--profile-tool', sys.executable])
+                self.assertEqual(second.get('added_argv', []), reader)
 
     def _run_cli(self, *args: str, check3_sha: str | None = None, inprocess: bool = False) -> tuple[int, dict]:
         if inprocess:
@@ -1413,19 +1494,8 @@ class ChainRestartTests(unittest.TestCase):
         self.assertTrue(Path(out['issue_record']['path']).is_file())
         self.assertFalse(Path(out['journal']).exists())
 
-        # reader_files_only refusal on producer + launch=True contract (actual_rerun_from, rerun_from_mismatch, exit 0/75/1)
+        # launch=True contract (actual_rerun_from, rerun_from_mismatch, exit 0/75/1)
         with mock.patch.object(iv1_chain, 'CHECK3_READER_SHA', env['check3_sha']):
-            refused_rfo = chain_restart.stage_restart(
-                source_journal=j_path,
-                config_template=new_cfg['path'],
-                package_root=env['pkg'],
-                earlier_package_root=earlier_pkg,
-                earliest_affected_step='5-interval-producer',
-                reader_files_only=True,
-            )
-            self.assertFalse(refused_rfo['ok'])
-            self.assertIn('reader_files_only', refused_rfo['reason'])
-
             def _mock_launch_journal(journal_json_obj, returncode, stdout_text):
                 def fake_run(cmd, **_kw):
                     cfg_arg = cmd[cmd.index('--config') + 1]
@@ -1671,14 +1741,14 @@ class ChainRestartTests(unittest.TestCase):
                 _, code, d3c = restart(twin, bump, fail='6-interval-reader')
                 self.assertEqual(d3c['resume']['reused'], [], d3c.get('stop'))
                 self.assertIn('journaled as passed', d3c['stop'])
-        s3, code, d3 = restart(Path(s2['journal']), new, fail='7-interval-finalise')   # J3: same build, unmoved
+        s3, code, d3 = restart(Path(s2['journal']), new, fail='6-interval-reader')   # J3: same build, unmoved
         self.assertEqual((code, s3['package_change'], d3['resume']['reused']), (1, False, four + ['5-interval-producer']))
         self.assertNotIn('package_change', json.loads(Path(s3['issue_record']['path']).read_bytes()))
         self.assertNotIn('package_change', d3['resume'])
         checkpoints_outside(Path(s3['journal']), new)                       # moved here
         shutil.rmtree(v1)                                                    # the first checkout gone altogether
         s4, code, d4 = restart(Path(s3['journal']), new)
-        self.assertEqual((code, d4['status'], d4['resume']['rerun_from']), (0, 'PASS', '7-interval-finalise'), d4.get('stop'))
+        self.assertEqual((code, d4['status'], d4['resume']['rerun_from']), (0, 'PASS', '6-interval-reader'), d4.get('stop'))
         self.assertEqual(d4['save_roots'], [str(bump['home'])])              # rebased for its checkout, never copied
 
         # 3a) A killed run (RUNNING journal) whose interpreter was updated in place. The layout tool the save names is
@@ -1837,7 +1907,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual((code, doc['resume']['package_change']['upgrade']['changed']), (0, ['package']), doc.get('stop'))
         # 4d) A rollback across adopted intervals under an update, interrupted, then reopened on the same build: what
         # the new build's step left behind goes to a fresh folder and the first parking stays as it was
-        mixed, j_mixed = first_run('mixed', fail='11-interval2-finalise', intervals=2)
+        mixed, j_mixed = first_run('mixed', fail='10-interval2-reader', intervals=2)
         leftovers(mixed['home'], 'old build')
         sole_fail = mixed['home'] / 'outputs' / 'run-interval-0002' / 'joint-advance-failure-02.json.gz'
         sole_fail.write_bytes(b'sole-trailing-failure')
@@ -1961,7 +2031,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertFalse(carried['pkg'].exists() or carried['interp_dir'].exists())
         # ... moved again after that upgrade and continued on the same build: the upgraded run's step is reused
         again, j_again = moved_to(dict(there, home=carried_at), Path(staged['journal']), 'carried_again')
-        s3, code, d3 = restart(j_again, again, fail='7-interval-finalise')
+        s3, code, d3 = restart(j_again, again, fail='6-interval-reader')
         self.assertEqual((code, s3['package_change'], d3['resume']['reused']), (1, False, four + ['5-interval-producer']),
                          d3.get('stop'))
         # ... and a journaled command with one word changed is not that step's command: nothing is reused past it
@@ -2271,7 +2341,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(code, 0, (staged, result))
         steps = json.loads(Path(result['journal']).read_bytes())['steps']
         for step in steps:
-            requested = step['step'].endswith(('-reader', '-finalise'))
+            requested = step['step'].endswith(('-reader', '-finalise', '-adopt'))
             self.assertEqual('--full-core' in step['argv'], requested, step['step'])
 
     def test_changed_command_cannot_displace_protected_producer_outputs(self):
@@ -2321,8 +2391,8 @@ class ChainRestartTests(unittest.TestCase):
 
     def test_heat_left_after_the_last_producer_is_not_taken(self):
         """With no interval producer still to run, a heat folder left in place is not recorded as taken."""
-        env, j_new = self._same_package_stopped('after_last', step='7-interval-finalise')
-        self.assertEqual(j_new['resume']['rerun_from'], '7-interval-finalise')
+        env, j_new = self._same_package_stopped('after_last', step='6-interval-reader')
+        self.assertEqual(j_new['resume']['rerun_from'], '6-interval-reader')
         self.assertTrue((env['home'] / 'completed-heat' / 'saved.faces').is_file())
         self.assertNotIn('completed-heat', j_new['resume']['brand_rule']['taken'])
         self.assertNotIn('query leftovers', j_new['resume']['brand_rule']['taken'])
@@ -2467,7 +2537,7 @@ class ChainRestartTests(unittest.TestCase):
         #    (c) unchanged package respects frontier without orphaned attempts;
         #    (b) MixedRestart rollback to 5-interval-producer parks IV1 & passed trailing 9-10
         env = _build_home(self.root / 'rollback_iv2', intervals=2)
-        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
+        rc, _ = _historical_split(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
         self.assertEqual(rc, 1)
         j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
         j_before = json.loads(j_path.read_bytes())
@@ -2499,26 +2569,27 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(attempts_after_refusal - attempts_before, {Path(staged_unchanged['config']['path']).parent.name})
         self.assertTrue(staged_unchanged['ok'], staged_unchanged)
         self.assertFalse(staged_unchanged['package_change'])
-        self.assertEqual(staged_unchanged['predicted_first_step'], '11-interval2-finalise')
+        self.assertEqual(staged_unchanged['predicted_first_step'], '10-interval2-reader')
         unchanged_issue = json.loads(Path(staged_unchanged['issue_record']['path']).read_bytes())
         self.assertNotIn('protected_home_assignment', unchanged_issue)
 
-        # (a) Resume that unchanged IV2 journal from 11-interval2-finalise cleanly reuses steps 9 & 10 (accepted('interval2')!)
+        # Resume from the unissued split reader, reusing only the producer.
         env_iv2_res = _build_home(self.root / 'iv2_direct_resume', intervals=2)
-        rc_pre, _ = _run_chain_inprocess(env_iv2_res['config_ref'], env_iv2_res,
+        rc_pre, _ = _historical_split(env_iv2_res['config_ref'], env_iv2_res,
                                          env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
         self.assertEqual(rc_pre, 1)
         j_iv2_res = Path(env_iv2_res['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
+        legacy_template = _write_json(self.root / 'old-template.json', dict(env_iv2_res['config'], commit_interval=False))
         staged_iv2, rc_iv2, out_iv2 = _stage_and_run_inprocess(
-            env_iv2_res, journal_path=j_iv2_res, config_ref=env_iv2_res['config_ref'],
-            earlier_pkg=env_iv2_res['pkg'], earliest_step='11-interval2-finalise',
+            env_iv2_res, journal_path=j_iv2_res, config_ref=legacy_template,
+            earlier_pkg=env_iv2_res['pkg'], earliest_step='10-interval2-reader',
         )
         self.assertEqual(rc_iv2, 0, out_iv2)
-        self.assertEqual(staged_iv2['predicted_first_step'], '11-interval2-finalise')
+        self.assertEqual(staged_iv2['predicted_first_step'], '10-interval2-reader')
         j_iv2_done = json.loads(Path(out_iv2['journal']).read_bytes())
-        self.assertEqual(j_iv2_done['resume']['rerun_from'], '11-interval2-finalise')
+        self.assertEqual(j_iv2_done['resume']['rerun_from'], '10-interval2-reader')
         self.assertIn('9-interval2-producer', j_iv2_done['resume']['reused'])
-        self.assertIn('10-interval2-reader', j_iv2_done['resume']['reused'])
+        self.assertNotIn('10-interval2-reader', j_iv2_done['resume']['reused'])
 
         # (b) Now patch env with source-only edit affecting 5-interval-producer while 9 & 10 passed in earlier journal
         earlier_pkg = self.root / 'rollback_iv2_old'
@@ -2554,7 +2625,7 @@ class ChainRestartTests(unittest.TestCase):
 
         # 2) Unadopted steps 5..7 passed, 8 failed, fix affects 5-interval-producer -> settles 5..7 cleanly to aside
         env_un = _build_home(self.root / 'rollback_unadopted')
-        rc, _ = _run_chain_inprocess(env_un['config_ref'], env_un, env_override={'TEST_CHAIN_FAIL_STEP': '8-interval-adopt'})
+        rc, _ = _historical_split(env_un['config_ref'], env_un, env_override={'TEST_CHAIN_FAIL_STEP': '8-interval-adopt'})
         self.assertEqual(rc, 1)
         j_un_path = Path(env_un['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
         earlier_un = self.root / 'rollback_unadopted_old'
@@ -2570,15 +2641,59 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(j_un_new['resume']['rerun_from'], '5-interval-producer')
         self.assertTrue((env_un['home'] / 'a1' / 'store' / 'reader-verdict-interval-0001.json').is_file())
 
+    def test_affected_complete_split_restarts_at_producer(self):
+        for named in ('7-interval-finalise', '8-interval-adopt'):
+            with self.subTest(named=named):
+                env = _build_home(self.root / named, intervals=2)
+                rc, out = _historical_split(env['config_ref'], env,
+                                            env_override={'TEST_CHAIN_FAIL_STEP': '9-interval2-producer'})
+                self.assertEqual(rc, 1, out)
+                earlier = shutil.copytree(env['pkg'], env['tmp'] / 'old')
+                changed = _refresh_delivery_and_config(env, logic_tag='logic-v2')
+                staged, rc, result = _stage_and_run_inprocess(
+                    env, journal_path=Path(out['journal']), config_ref=changed, earlier_pkg=earlier,
+                    earliest_step=named)
+                self.assertEqual(rc, 0, (staged, result))
+                self.assertEqual(staged['predicted_first_step'], '5-interval-producer')
+                journal, _ = iv1_chain.read_journal(Path(result['journal']))
+                self.assertEqual(journal['resume']['rerun_from'], '5-interval-producer')
+                self.assertIn('--commit-interval', journal['steps'][5]['argv'])
+
+    def test_late_split_adoption_is_reused_on_release(self):
+        env = _build_home(self.root / 'late')
+        rc, out = _historical_split(env['config_ref'], env)
+        self.assertEqual(rc, 0, out)
+        source = Path(out['journal'])
+        saved = json.loads(source.read_bytes())
+        adoption = saved['steps'][-1]
+        adoption.pop('checkpoint', None)
+        adoption.pop('accepted', None)
+        saved.update(status='INTERRUPTED', unfinished_step=adoption['step'], child_identities=[],
+                     driver_identity={'pid': 99999999, 'created_ticks': 1})
+        saved.pop('ended_utc', None)
+        for step in saved['steps']:
+            step['identity'] = saved['driver_identity']
+        release = _write_json(env['tmp'] / 'release.json', {
+            'schema': 'atlas.chain-release.r1', 'journal_sha256': _write_json(source, saved)['sha256'],
+            'ticket': 'T-LATE', 'killed_utc': '2026-12-10T20:00:00Z', 'reason': 'late adoption'})
+        staged, rc, result = _stage_and_run_inprocess(
+            env, journal_path=source, config_ref=env['config_ref'], earlier_pkg=env['pkg'],
+            earliest_step=None, release_record=release['path'], release_sha=release['sha256'],
+            live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}])
+        self.assertEqual(rc, 0, (staged, result))
+        journal, _ = iv1_chain.read_journal(Path(result['journal']))
+        self.assertEqual(journal['resume']['reused'], list(iv1_chain.chain_steps(1)))
+
     def test_s3_s4_recovery_and_tamper_refusals(self):
         # 1) S-3 interrupted during 7-interval-finalise (verdict written, reopen-final.json partial)
         env3 = _build_home(self.root / 's3')
-        rc, _ = _run_chain_inprocess(env3['config_ref'], env3)
+        rc, _ = _historical_split(env3['config_ref'], env3)
         self.assertEqual(rc, 0)
         # Reconstruct interrupted S-3 state from clean PASS run (steps 1..6 passed, step 7 interrupted)
         j3_path = Path(env3['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
         j3 = json.loads(j3_path.read_bytes())
-        j3['steps'] = j3['steps'][:6]
+        published = j3['steps']
+        j3['steps'] = published[:6]
         j3['status'] = 'INTERRUPTED'
         j3['unfinished_step'] = '7-interval-finalise'
         j3.pop('ended_utc', None)
@@ -2590,7 +2705,9 @@ class ChainRestartTests(unittest.TestCase):
         # Remove interval 1 adoption & catalog entry 1 so store is at pre-adopt S-3 state
         store3 = env3['home'] / 'store'
         (store3 / 'adopted-interval-0001.json').unlink()
-        _write_prefix_catalog(store3 / 'interval-catalog.json', 1)
+        catalogue = store3 / 'interval-catalog.json'
+        promoted = catalogue.read_bytes()
+        _write_prefix_catalog(catalogue, 1)
         # Keep verdict in place, keep partial reopen-final.json in attempt
         rel_ref = _write_json(self.root / 'release_s3.json', {
             'schema': 'atlas.chain-release.r1',
@@ -2603,163 +2720,25 @@ class ChainRestartTests(unittest.TestCase):
             release_record=rel_ref['path'], release_sha=rel_ref['sha256'],
             live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}],
         )
-        self.assertEqual(rc, 0, out3)
-        j3_new = json.loads(Path(out3['journal']).read_bytes())
-        self.assertEqual(j3_new['resume']['rerun_from'], '7-interval-finalise')
-        self.assertEqual(j3_new['resume']['brand_rule']['kinds_not_proved'],
-                         ['step-boundary', 'before-seal', 'saving-units unproved'])
-        self.assertIn('not_scientifically_permissible', j3_new)
-        self.assertIn('reader-verdict-interval-0001.json', j3_new['resume']['kept']['store'])
-        self.assertTrue((env3['home'] / 'a1' / 'attempt' / 'reader-interval' / 'reopen-final.json').is_file())
+        self.assertEqual(rc, 1, out3)
+        self.assertIn('original build', staged3['reason'])
 
-        # 2) S-4 interrupted during 8-interval-adopt (sub-state A: catalog [0, 1] promoted before adopted file written)
-        j4_path = Path(out3['journal'])
-        j4 = json.loads(j4_path.read_bytes())
-        j4['steps'] = j4['steps'][:7]
-        j4['status'] = 'STOPPED'
-        j4['unfinished_step'] = '8-interval-adopt'
-        j4_path.write_bytes((json.dumps(j4, indent=1, sort_keys=True) + '\n').encode('utf-8'))
-        adopted_p = env3['home'] / 'store' / 'adopted-interval-0001.json'
-        adopted_p.unlink()
-        (env3['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'\0')
-        _, rc, out4a = _stage_and_run_inprocess(
-            env3, journal_path=j4_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
-            earliest_step='8-interval-adopt',
-        )
-        self.assertEqual(rc, 0, out4a)
-        self.assertEqual(json.loads(Path(out4a['journal']).read_bytes())['resume']['rerun_from'], '8-interval-adopt')
+        # A moved catalogue must also settle on the original build before conversion.
+        catalogue.write_bytes(promoted)
+        j3['steps'] = published[:7]
+        j3['unfinished_step'] = '8-interval-adopt'
+        j3['status'] = 'STOPPED'
+        _write_json(j3_path, j3)
+        staged4, rc, out4 = _stage_and_run_inprocess(
+            env3, journal_path=j3_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
+            earliest_step='8-interval-adopt')
+        self.assertEqual(rc, 1, out4)
+        self.assertIn('original build', staged4['reason'])
+        self.assertTrue((store3 / 'interval-0001.sqlite').is_file())
 
-        # Sub-state B: adopted-interval-0001.json also written before driver noticed
-        j4b = json.loads(Path(out4a['journal']).read_bytes())
-        j4b['steps'] = j4b['steps'][:7]
-        j4b['status'] = 'STOPPED'
-        j4b['unfinished_step'] = '8-interval-adopt'
-        j4b_path = Path(_write_json(j4_path.with_name('CHAIN-JOURNAL-S4B.json'), j4b)['path'])
-        (env3['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'')
-        _, rc, out4 = _stage_and_run_inprocess(
-            env3, journal_path=j4b_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
-            earliest_step='8-interval-adopt',
-        )
-        self.assertEqual(rc, 0, out4)
-        j4_new = json.loads(Path(out4['journal']).read_bytes())
-        self.assertEqual(j4_new['resume']['rerun_from'], '8-interval-adopt')
-
-        # 2b) S-3 with reader_files_only=True preserves verdict when interrupted mid-step-7
-        env3_rfo = _build_home(self.root / 's3_rfo')
-        rc_pre, _ = _run_chain_inprocess(env3_rfo['config_ref'], env3_rfo,
-                                         env_override={'TEST_CHAIN_FAIL_STEP': '7-interval-finalise'})
-        self.assertEqual(rc_pre, 1)
-        j3_rfo_path = Path(env3_rfo['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
-        j3_rfo = json.loads(j3_rfo_path.read_bytes())
-        j3_rfo['status'] = 'INTERRUPTED'
-        j3_rfo['unfinished_step'] = '7-interval-finalise'
-        j3_rfo_path.write_bytes((json.dumps(j3_rfo, indent=1, sort_keys=True) + '\n').encode('utf-8'))
-        # Seed pre-finalise reader-verdict-interval-0001.json (written before kill)
-        store_rfo = env3_rfo['home'] / 'store'
-        sealed_rfo = json.loads((store_rfo / 'sealed-awaiting-reader-interval-0001.json').read_bytes())
-        runner_rfo_sha = _sha_file(store_rfo / 'runner-record-interval-0001.json')
-        reopen_rfo_p = env3_rfo['home'] / 'outputs' / 'reader-interval' / 'reopen.json'
-        reopen_rfo = json.loads(reopen_rfo_p.read_bytes())
-        (store_rfo / 'reader-verdict-interval-0001.json').write_bytes(
-            json.dumps({
-                'schema': 'atlas.fresh-interval-reader-verdict.v1',
-                'status': 'PASS_INTERVAL_INDEPENDENT_REOPEN',
-                'interval': 1, 'entry': sealed_rfo['entry'], 'runner_record_sha256': runner_rfo_sha,
-                'view_digest': reopen_rfo['view_digest'],
-                'accepted_catalog_digest': reopen_rfo['accepted_catalog_digest'],
-                'producer_receipt_sha256': j3_rfo['steps'][4]['outputs'][str(env3_rfo['home'] / 'outputs' / 'run-interval' / 'run.json')],
-                'reopen_receipt_sha256': j3_rfo['steps'][5]['outputs'][str(reopen_rfo_p)],
-                'reader_pid': reopen_rfo['pid'], 'widths': reopen_rfo['widths'],
-                'width_gate': reopen_rfo['width_gate'],
-            }, sort_keys=True, separators=(',', ':')).encode('utf-8')
-        )
-        earlier_s3 = self.root / 's3_rfo_old'
-        shutil.copytree(env3_rfo['pkg'], earlier_s3)
-        cfg_s3_rfo = _refresh_delivery_and_config(env3_rfo, logic_tag='reader-fix')
-        rel_rfo = _write_json(self.root / 'rel_s3_rfo.json', {
-            'schema': 'atlas.chain-release.r1', 'journal_sha256': _sha_file(j3_rfo_path),
-            'ticket': 'T-S3-rfo', 'killed_utc': '2026-12-10T20:00:00Z', 'reason': 's3 rfo',
-        })
-        _, rc_rfo, out_rfo = _stage_and_run_inprocess(
-            env3_rfo, journal_path=j3_rfo_path, config_ref=cfg_s3_rfo, earlier_pkg=earlier_s3,
-            earliest_step='7-interval-finalise', reader_files_only=True,
-            release_record=rel_rfo['path'], release_sha=rel_rfo['sha256'],
-            live_procs=[{'p': os.getpid(), 'q': 0, 't': 1, 'c': 'python.exe'}],
-        )
-        self.assertEqual(rc_rfo, 0, out_rfo)
-        self.assertIn('reader-verdict-interval-0001.json',
-                      json.loads(Path(out_rfo['journal']).read_bytes())['resume']['kept']['store'])
-
-        # 2c) S-4 k=0 (4-root-adopt) interrupted holding .lock before interval-catalog.json exists
-        env0 = _build_home(self.root / 's4_k0')
-        rc0, _ = _run_chain_inprocess(env0['config_ref'], env0, env_override={'TEST_CHAIN_FAIL_STEP': '4-root-adopt'})
-        self.assertEqual(rc0, 1)
-        j0_path = Path(env0['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
-        j0 = json.loads(j0_path.read_bytes())
-        j0['steps'] = j0['steps'][:3]
-        j0['status'] = 'STOPPED'
-        j0_path.write_bytes((json.dumps(j0, indent=1, sort_keys=True) + '\n').encode('utf-8'))
-        (env0['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'\0')
-        _, rc0_res, out0_res = _stage_and_run_inprocess(
-            env0, journal_path=j0_path, config_ref=env0['config_ref'], earlier_pkg=env0['pkg'],
-            earliest_step='4-root-adopt',
-        )
-        self.assertEqual(rc0_res, 0, out0_res)
-
-        # 3) S-4 negative controls: tampered catalog / mutated adopted-interval-0001.json refused cleanly by adopt on rerun
-        cat_backup = (env3['home'] / 'store' / 'interval-catalog.json').read_bytes()
-        (env3['home'] / 'store' / 'interval-catalog.json').write_bytes(b'not json')
-        _, rc_cat, out_cat = _stage_and_run_inprocess(
-            env3, journal_path=j4_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
-            earliest_step='8-interval-adopt',
-        )
-        self.assertEqual(rc_cat, 1)
-        self.assertEqual(out_cat['status'], 'STOPPED')
-        (env3['home'] / 'store' / 'interval-catalog.json').write_bytes(cat_backup)
-        for bad_field, bad_val in (('verdict_sha256', 'f' * 64), ('entry', {'bad': 1})):
-            orig_bytes = adopted_p.read_bytes()
-            try:
-                bad_doc = json.loads(orig_bytes)
-                bad_doc[bad_field] = bad_val
-                adopted_p.write_bytes(json.dumps(bad_doc, sort_keys=True, separators=(',', ':')).encode('utf-8'))
-                _, rc_bad, out_bad = _stage_and_run_inprocess(
-                    env3, journal_path=j4_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
-                    earliest_step='8-interval-adopt',
-                )
-                self.assertEqual(rc_bad, 1)
-                self.assertEqual(out_bad['status'], 'STOPPED')
-                err_log = (Path(out_bad['journal']).parent / '8-interval-adopt.stderr.log').read_text(encoding='utf-8')
-                self.assertIn('S-4:', err_log)
-            finally:
-                adopted_p.write_bytes(orig_bytes)
-
-        # 4) Promoted catalog at wrong step refuses without discarding segment; unpromoted OWNED leftover refuses
-        j_wrong = json.loads(j4_path.read_bytes())
-        j_wrong['steps'] = j_wrong['steps'][:5]  # stops at 6-interval-reader, while catalog/verdict/adopted exist!
-        j_wrong_path = Path(_write_json(j4_path.parent / 's4_wrong.json', j_wrong)['path'])
-        _, rc_wrong, out_wrong = _stage_and_run_inprocess(
-            env3, journal_path=j_wrong_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
-            earliest_step='6-interval-reader',
-        )
-        self.assertEqual(rc_wrong, 1)
-        self.assertIn('interval-catalog.json', out_wrong['stop'])
-        self.assertTrue((env3['home'] / 'store' / 'interval-0001.sqlite').is_file())
-        # Revert catalog to [0], restore .lock to 1 byte (\0), and remove adopted-interval-0001.json so verdict hits OWNED
-        (env3['home'] / 'store' / 'adopted-interval-0001.json').unlink()
-        (env3['home'] / 'store' / 'interval-catalog.json.lock').write_bytes(b'\0')
-        _write_prefix_catalog(env3['home'] / 'store' / 'interval-catalog.json', 1)
-        _, rc_owned, out_owned = _stage_and_run_inprocess(
-            env3, journal_path=j_wrong_path, config_ref=env3['config_ref'], earlier_pkg=env3['pkg'],
-            earliest_step='6-interval-reader',
-        )
-        self.assertEqual(rc_owned, 1)
-        self.assertIn('adoption or verdict file', out_owned['stop'])
-
-        # 5) Direct unit verification of reopen_fresh_restart.py:1333-1337 S-4 check (205924b4)
+        # Direct S-4 tamper controls on the shared promotion helper.
         src = (TECTONICS_SRC / 'atlas_tectonics' / '_private' / 'integration' / 'reopen_fresh_restart.py').read_text(encoding='utf-8')
         tree = ast.parse(src)
-        adopt_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'adopt')
-        adopt_node.decorator_list = []
         promote = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_promote_and_adopt')
         s4_store = self.root / 'direct_s4_store'
         s4_store.mkdir()
@@ -2776,11 +2755,8 @@ class ChainRestartTests(unittest.TestCase):
             'ADOPTED_STATUS': 'ADOPTED_AFTER_INDEPENDENT_READER',
             'require': lambda ok, msg: (_ for _ in ()).throw(ValueError(msg)) if not ok else None,
             'adopted_path': lambda s, i: s / f'adopted-interval-{i:04d}.json',
-            '_UNSET': object(),
-            'adoption_inputs': lambda s, i, v, a: ({'runner_record_sha256': runner_sha, 'status': 'cold'}, {'workflow_id': 'w', 'head': {}}, {'entry': entry_val, 'expected_catalog_digest': '0' * 64}),
             'publish_closed_graph': lambda *a, **kw: None,
             'emit': lambda *a: None,
-            'MONITOR': type('M', (), {'machine_memory': staticmethod(lambda: 1 << 20)})(),
             'RUN': type('R', (), {'file_hash': staticmethod(_sha_file), 'ordinary': staticmethod(lambda p: p)})(),
             'F': type('F', (), {
                 'FreshSources': staticmethod(lambda p: None),
@@ -2807,12 +2783,30 @@ class ChainRestartTests(unittest.TestCase):
         saved_mods = dict(sys.modules)
         try:
             for pkg in ('atlas_tectonics', 'atlas_tectonics._private', 'atlas_tectonics._private.codecs'):
-                sys.modules.setdefault(pkg, types.ModuleType(pkg))
+                sys.modules[pkg] = types.ModuleType(pkg)
             sys.modules['atlas_tectonics._private.codecs.interval_store_set'] = fake_is
             sys.modules['atlas_tectonics._private.codecs.content_cache'] = fake_cc
             sys.modules['atlas_tectonics._private.codecs.compact_contracts'] = fake_contracts
-            exec(compile(ast.Module(body=[adopt_node, promote], type_ignores=[]), 'rfr_adopt', 'exec'), ns)
+            exec(compile(ast.Module(body=[promote], type_ignores=[]), 'rfr_adopt', 'exec'), ns)
             prof_obj = type('P', (), {'record': staticmethod(lambda: {'store_directory': str(s4_store)})})()
+            inputs = ({'runner_record_sha256': runner_sha, 'status': 'cold'},
+                      {'workflow_id': 'w', 'head': {}},
+                      {'entry': entry_val, 'expected_catalog_digest': '0' * 64})
+
+            def replay():
+                return ns['_promote_and_adopt'](
+                    prof_obj, mode='interval', interval=1, verdict_sha256=verdict_pin,
+                    preloaded=inputs, closed_graph_capture=None,
+                    memory_limits={'logical_budget_bytes': 1 << 20, 'rss_bytes': 1 << 20})
+
+            valid = {
+                'schema': 'atlas.fresh-interval-adopted.v1',
+                'status': 'ADOPTED_AFTER_INDEPENDENT_READER',
+                'interval': 1, 'entry': entry_val,
+                'catalog_digest': cat_sha, 'catalog_sha256': cat_sha,
+                'verdict_sha256': verdict_pin, 'runner_record_sha256': runner_sha,
+                'adopter_pid': 9999999,
+            }
             for field, bad_v in (
                 ('verdict_sha256', '9' * 64),
                 ('entry', dict(entry_val, file_sha256='8' * 64)),
@@ -2820,41 +2814,13 @@ class ChainRestartTests(unittest.TestCase):
                 ('catalog_sha256', '6' * 64),
                 ('runner_record_sha256', '5' * 64),
             ):
-                bad = {
-                    'schema': 'atlas.fresh-interval-adopted.v1',
-                    'status': 'ADOPTED_AFTER_INDEPENDENT_READER',
-                    'interval': 1, 'entry': entry_val,
-                    'catalog_digest': cat_sha, 'catalog_sha256': cat_sha,
-                    'verdict_sha256': verdict_pin, 'runner_record_sha256': runner_sha,
-                    'adopter_pid': 123,
-                }
-                bad[field] = bad_v
-                adopted_file.write_bytes(json.dumps(bad, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+                adopted_file.write_bytes(ns['F'].canonical({**valid, field: bad_v}))
                 with self.assertRaisesRegex(ValueError, 'S-4: the adoption record on disk is not this adoption'):
-                    ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin)
-            # Also verify review_approval_sha256 mismatch and valid idempotent replay with changed adopter_pid
-            approval_sha = 'a' * 64
-            valid_with_approval = {
-                'schema': 'atlas.fresh-interval-adopted.v1',
-                'status': 'ADOPTED_AFTER_INDEPENDENT_READER',
-                'interval': 1, 'entry': entry_val,
-                'catalog_digest': cat_sha, 'catalog_sha256': cat_sha,
-                'verdict_sha256': verdict_pin, 'runner_record_sha256': runner_sha,
-                'adopter_pid': 9999999, 'review_approval_sha256': approval_sha,
-            }
-            adopted_file.write_bytes(json.dumps(valid_with_approval, sort_keys=True, separators=(',', ':')).encode('utf-8'))
-            # Without approval_sha256 -> key mismatch refuses; with mismatched approval_sha256 -> refuses
-            with self.assertRaisesRegex(ValueError, 'S-4: the adoption record on disk is not this adoption'):
-                ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin)
-            with self.assertRaisesRegex(ValueError, 'S-4: the adoption record on disk is not this adoption'):
-                ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin, approval_sha256='b' * 64)
-            # Valid idempotent replay with changed adopter_pid succeeds!
+                    replay()
+            # Valid idempotent replay with a different adopter PID.
+            adopted_file.write_bytes(ns['F'].canonical(valid))
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin,
-                                             approval_sha256=approval_sha), 0)
-                valid_plain = {k: v for k, v in valid_with_approval.items() if k != 'review_approval_sha256'}
-                adopted_file.write_bytes(json.dumps(valid_plain, sort_keys=True, separators=(',', ':')).encode('utf-8'))
-                self.assertEqual(ns['adopt'](prof_obj, mode='interval', verdict_sha256=verdict_pin), 0)
+                self.assertEqual(replay(), 0)
         finally:
             sys.modules.clear()
             sys.modules.update(saved_mods)
@@ -3167,7 +3133,7 @@ class ChainRestartTests(unittest.TestCase):
 
         # Full IV2 chain + MixedRestart rollback with 8.3 short profile/template and resolved/unresolved args
         env = _build_home(alias_root, intervals=2)
-        rc, _ = _run_chain_inprocess(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
+        rc, _ = _historical_split(env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
         self.assertEqual(rc, 1)
         j_path = Path(env['config']['journal_directory']) / 'CHAIN-JOURNAL.json'
 
@@ -3485,6 +3451,11 @@ class ChainRestartTests(unittest.TestCase):
             self.assertEqual(loaded3['intervals'], 3)
             self.assertEqual(set(loaded3['bookings']), set(iv1_chain.booking_stages(3)))
 
+            for key in ('overlap', 'commit_interval'):
+                retired = _write_json(self.root / f'{key}.json', dict(env3['config'], **{key: True}))
+                with self.assertRaisesRegex(iv1_chain.ChainStop, 'the configuration must hold exactly'):
+                    iv1_chain.load_config(retired['path'], retired['sha256'])
+
             bad_cfg = copy.deepcopy(env3['config'])
             del bad_cfg['bookings']['reader-interval3']
             bad_ref = _write_json(self.root / 'bad_cfg_missing_booking.json', bad_cfg)
@@ -3510,7 +3481,7 @@ class ChainRestartTests(unittest.TestCase):
     def test_iv3_execution_parent_binding_check3_and_recovery(self):
         # 1) Run n=3 failing at 15-interval3-finalise, verify IV2->IV3 parent binding & distinct check3 keys
         env = _build_home(self.root / 'iv3_exec', intervals=3)
-        rc, out_fail = _run_chain_inprocess(
+        rc, out_fail = _historical_split(
             env['config_ref'], env, env_override={'TEST_CHAIN_FAIL_STEP': '15-interval3-finalise'},
         )
         self.assertEqual(rc, 1)
@@ -3539,18 +3510,18 @@ class ChainRestartTests(unittest.TestCase):
         self.assertTrue((env['home'] / 'outputs' / 'run-interval-0003' / 'run.json').is_file())
         self.assertTrue((env['home'] / 'outputs' / 'reader-interval-0003' / 'reopen.json').is_file())
 
-        # 2) Recover cleanly at 15-interval3-finalise, reusing 1..14 and completing IV3 adoption
+        # 2) Recover cleanly at 14-interval3-reader, reusing 1..13 and completing IV3 adoption
         staged, rc_rec, out_rec = _stage_and_run_inprocess(
             env, journal_path=j_fail_path, config_ref=env['config_ref'],
-            earlier_pkg=env['pkg'], earliest_step='15-interval3-finalise',
+            earlier_pkg=env['pkg'], earliest_step='14-interval3-reader',
         )
         self.assertEqual(rc_rec, 0, out_rec)
         self.assertEqual(out_rec['status'], 'PASS')
-        self.assertEqual(staged['predicted_first_step'], '15-interval3-finalise')
+        self.assertEqual(staged['predicted_first_step'], '14-interval3-reader')
         j_done = json.loads(Path(out_rec['journal']).read_bytes())
-        self.assertEqual(j_done['resume']['rerun_from'], '15-interval3-finalise')
-        self.assertEqual(len(j_done['resume']['reused']), 14)
-        self.assertEqual(j_done['resume']['reused'][-2:], ['13-interval3-producer', '14-interval3-reader'])
+        self.assertEqual(j_done['resume']['rerun_from'], '14-interval3-reader')
+        self.assertEqual(len(j_done['resume']['reused']), 13)
+        self.assertEqual(j_done['resume']['reused'][-1], '13-interval3-producer')
         self.assertEqual(iv1_chain.complete_adopted_intervals(j_done['steps']), 4)
         for key in ('check3', 'check3_interval2', 'check3_interval3'):
             self.assertEqual(j_done[key]['status'], 'RECORDED')
@@ -3899,6 +3870,43 @@ class ChainRestartTests(unittest.TestCase):
         rc, out = _run_chain_inprocess(staged['config'], env_data, env_override=env_override)
         return staged, rc, out
 
+    def test_commit_split_save_extension(self):
+        env = _build_home(self.root / 'split_save', intervals=1)
+        rc, split = _historical_split(env['config_ref'], env)
+        self.assertEqual(rc, 0, split)
+        store = env['home'] / 'store'
+        catalog = store / 'interval-catalog.json'
+        prefix, _ = _read_real_catalog(catalog)
+        parent_pin = _sha_file(store / 'adopted-interval-0001.json')
+
+        earlier = shutil.copytree(env['pkg'], self.root / 'split_pkg')
+        config = _refresh_delivery_and_config(
+            env, version='0.2.0', logic_tag='logic-v2', extra_config={'commit_interval': False})
+        staged, rc, out = self._stage_cont_and_run_inprocess(
+            env, journal_path=Path(split['journal']), config_ref=config, extend_to=2,
+            earlier_pkg=earlier, earliest_step='9-interval2-producer',
+            keeps={'queries': (True, 'queries unchanged')},
+            bookings={'interval2': {'bytes': 1024, 'basis': 'iv2'},
+                      'reader-interval2': {'bytes': 1024, 'basis': 'riv2'}})
+        self.assertTrue(staged['ok'], staged)
+        self.assertEqual(rc, 0, out)
+        journal, _ = iv1_chain.read_journal(Path(out['journal']))
+        self.assertEqual(journal['resume']['reused'], list(iv1_chain.chain_steps(1)))
+        self.assertIn('--launch', journal['steps'][5]['argv'])
+        producer, reader, _, adoption = journal['steps'][8:]
+        argv = producer['argv']
+        self.assertEqual(argv[argv.index('--parent-adopted-sha256') + 1], parent_pin)
+        receipt = env['home'] / 'outputs' / 'run-interval-0002' / 'run.json'
+        argv = reader['argv']
+        self.assertEqual(argv[argv.index('--mode'):], [
+            '--mode', 'interval', '--interval', '2', '--producer-receipt-sha256',
+            producer['outputs'][str(receipt)], '--commit-interval',
+            '--booking-bytes', '1024', '--booking-basis', 'riv2'])
+        self.assertEqual(adoption['status'], iv1_chain.COMMIT_ADOPTED)
+        extended, _ = _read_real_catalog(catalog)
+        self.assertEqual([e.to_wire() for e in extended.entries[:-1]], [e.to_wire() for e in prefix.entries])
+        self.assertEqual(extended.entries[-1].parent_seal, prefix.entries[-1].logical_seal)
+
     def test_ivn_clean_pass_continuation_and_argv_parity(self):
         # 1) Argv parity: with the same home/profile/journal_dir, Chain(intervals=k) and
         #    Chain(intervals=n) generate byte-identical argv for all Steps 1..4*(k+1), and fresh runs for
@@ -4097,7 +4105,7 @@ class ChainRestartTests(unittest.TestCase):
             staged, rc, out = self._stage_cont_and_run_inprocess(
                 env_b, journal_path=Path(out1['journal']), extend_to=2, bookings=bookings,
                 config_ref=_write_json(self.root / 'cfg_reader_b_carried.json', cfg_b),
-                env_override={'TEST_CHAIN_FAIL_STEP': '11-interval2-finalise'})
+                env_override={'TEST_CHAIN_FAIL_STEP': '10-interval2-reader'})
         self.assertTrue(staged['ok'], staged)
         self.assertEqual((rc, out['status']), (1, 'STOPPED'), out)
         received = {s['step']: s for s in json.loads(Path(out['journal']).read_bytes())['steps']}['9-interval2-producer']
@@ -4106,7 +4114,7 @@ class ChainRestartTests(unittest.TestCase):
             again = chain_restart.stage_restart(
                 source_journal=Path(out['journal']), config_template=staged['config']['path'],
                 config_template_sha256=staged['config']['sha256'], package_root=env['pkg'],
-                earliest_affected_step='11-interval2-finalise', launch=False)
+                earliest_affected_step='10-interval2-reader', launch=False)
         self.assertTrue(again['ok'], again)
         carried = json.loads(Path(again['config']['path']).read_bytes())['check3']['reader']['path']
         self.assertTrue(iv1_chain.inside(carried, env['home']) and not iv1_chain.same_path(carried, reader_b), carried)
@@ -4128,10 +4136,10 @@ class ChainRestartTests(unittest.TestCase):
         cfg3_tmpl['bookings'] = {s: {'bytes': 1024, 'basis': 'test'} for s in iv1_chain.booking_stages(3)}
         cfg3_tmpl_ref = _write_json(self.root / 'cfg3_tmpl.json', cfg3_tmpl)
 
-        # Fail mid-IV3 during 2 -> 3 continuation at 15-interval3-finalise
+        # Fail mid-IV3 during 2 -> 3 continuation at 14-interval3-reader
         cont_staged, rc_fail, out_fail = self._stage_cont_and_run_inprocess(
             env, journal_path=j2_path, config_ref=cfg3_tmpl_ref, extend_to=3,
-            env_override={'TEST_CHAIN_FAIL_STEP': '15-interval3-finalise'},
+            env_override={'TEST_CHAIN_FAIL_STEP': '14-interval3-reader'},
         )
         self.assertTrue(cont_staged['ok'], cont_staged)
         self.assertEqual(rc_fail, 1)
@@ -4147,11 +4155,11 @@ class ChainRestartTests(unittest.TestCase):
                 config_template=emitted_cfg,
                 config_template_sha256=cont_staged['config']['sha256'],
                 package_root=env['pkg'],
-                earliest_affected_step='15-interval3-finalise',
+                earliest_affected_step='14-interval3-reader',
                 launch=False,
             )
         self.assertTrue(rec_staged['ok'], rec_staged)
-        self.assertEqual(rec_staged['predicted_first_step'], '15-interval3-finalise')
+        self.assertEqual(rec_staged['predicted_first_step'], '14-interval3-reader')
         rec_cfg_doc = json.loads(Path(rec_staged['config']['path']).read_bytes())
         self.assertIs(rec_cfg_doc['continuation'], False)
         self.assertEqual(rec_cfg_doc['intervals'], 3)
@@ -4161,8 +4169,8 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(rc_rec, 0, out_rec)
         self.assertEqual(out_rec['status'], 'PASS')
         j_rec = json.loads(Path(out_rec['journal']).read_bytes())
-        self.assertEqual(j_rec['resume']['rerun_from'], '15-interval3-finalise')
-        self.assertEqual(j_rec['resume']['reused'], list(iv1_chain.chain_steps(3)[:14]))
+        self.assertEqual(j_rec['resume']['rerun_from'], '14-interval3-reader')
+        self.assertEqual(j_rec['resume']['reused'], list(iv1_chain.chain_steps(3)[:13]))
         self.assertEqual(iv1_chain.complete_adopted_intervals(j_rec['steps']), 4)
         cat_rec, _ = _read_real_catalog(env['home'] / 'store' / 'interval-catalog.json')
         self.assertEqual(len(cat_rec.entries), 4)
@@ -4268,7 +4276,7 @@ class ChainRestartTests(unittest.TestCase):
         self.assertEqual(out_d['status'], 'STOPPED')
         self.assertIn('adopted intervals', out_d['stop'])
 
-        # 2b) keeps.measurements=True, unreviewed issue_record, non-diagnostic profile, reader_files_only=True refused
+        # 2b) keeps.measurements=True, unreviewed issue_record, non-diagnostic profile refused
         with _fast_chain_patches(env_neg):
             refused_km = chain_restart.stage_continuation(
                 source_journal=jn_path, config_template=cfg_n['path'],
@@ -4291,21 +4299,6 @@ class ChainRestartTests(unittest.TestCase):
             )
         self.assertFalse(refused_unrev['ok'])
         self.assertIn('REVIEWED', refused_unrev['reason'])
-
-        # Direct iv1_chain refuses reader_files_only=True on package_change continuation
-        rfo_pc = copy.deepcopy(direct_pkg_change)
-        rfo_pc['earliest_affected_step'] = '13-interval3-producer'
-        rfo_pc['reader_files_only'] = True
-        rfo_issue = copy.deepcopy(json.loads(Path(env_neg['issue_ref']['path']).read_bytes()))
-        rfo_issue['package_change'] = rfo_pc
-        rfo_issue_ref = _write_json(self.root / 'rfo_cont_issue.json', rfo_issue)
-        rfo_cfg = copy.deepcopy(direct_cfg)
-        rfo_cfg['journal_directory'] = str(env_neg['home'] / 'attempts' / 'direct_rfo' / 'journal')
-        rfo_cfg['issue_record'] = {**rfo_issue_ref, 'grid_path': env_neg['config']['issue_record']['grid_path']}
-        rfo_cfg_ref = _write_json(self.root / 'rfo_cont_cfg.json', rfo_cfg)
-        rc_rfo, out_rfo = _run_chain_inprocess(rfo_cfg_ref, env_neg)
-        self.assertEqual(rc_rfo, 1)
-        self.assertIn('reader_files_only', out_rfo['stop'])
 
         # 2c) Non-empty changed_admission_steps refused without branding home
         gate_file = env_neg['pkg'] / 'atlas_shared' / 'machine' / 'resources_gate.py'

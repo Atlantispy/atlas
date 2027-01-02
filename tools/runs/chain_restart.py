@@ -300,7 +300,6 @@ def prepare_package_change(
     staging_dir,
     earlier_package_root=None,
     keeps=None,
-    reader_files_only=False,
     package_tree=None,
 ):
     """Build mechanical P-1 package_change metadata, old copies, and unified diffs.
@@ -360,7 +359,6 @@ def prepare_package_change(
         'earlier_tree_sha256': earlier_tree_sha256,
         'earlier_profile': {'path': earlier_profile['path'], 'sha256': earlier_profile['sha256']},
         'earliest_affected_step': earliest_affected_step,
-        'reader_files_only': reader_files_only,
         'keeps_queries': parsed_keeps['queries'][0],
         'keeps_queries_reason': parsed_keeps['queries'][1],
         'keeps_enclosure': parsed_keeps['enclosure'][0],
@@ -433,36 +431,16 @@ def _resolve_earlier_profile(earlier, journal_path, template, within=None):
     raise RestartRefused(f'could not locate earlier profile matching journal sha256 {expected_sha}')
 
 
-def _saved_frontier(earlier, intervals):
-    by_name = {s['step']: s for s in earlier['steps']}
-    released = earlier.get('status') in ('RUNNING', 'INTERRUPTED')
-    last_entry = earlier['steps'][-1] if earlier['steps'] else None
-    frontier = None
+def _saved_frontier(earlier, intervals, by_name=None):
+    if by_name is None:
+        by_name = {s['step']: s for s in earlier['steps']}
+    last = earlier['steps'][-1] if earlier.get('status') in ('RUNNING', 'INTERRUPTED') and earlier['steps'] else None
     for k in range(intervals + 1):
         for name in chain.interval_steps(k):
             old = by_name.get(name)
-            if not chain.passed_in(old):
-                frontier = name
-                break
-            if old.get('accepted') is True or isinstance(old.get('checkpoint'), dict):
-                continue
-            bare_late = (
-                released and 'checkpoint' not in old
-                and old is last_entry
-                and not (name.endswith('-producer') and f'{name[:-len("-producer")]}-overlap' in by_name)
-            )
-            if not bare_late:
-                frontier = name
-                break
-        if frontier is not None:
-            break
-    if frontier is None:
-        frontier = chain.interval_steps(intervals)[-1]
-    unfinished = earlier.get('unfinished_step')
-    if isinstance(unfinished, str) and chain.is_step(unfinished, intervals):
-        if chain.step_number(unfinished) < chain.step_number(frontier):
-            frontier = unfinished
-    return frontier
+            if not chain.reusable_pass(old, last) or chain.unfinished_overlap(name, by_name, earlier.get('resume')):
+                return chain.split_boundary(name, by_name, last)
+    return chain.interval_steps(intervals)[-1]
 
 
 def _verify_source_settled(check_config, profile, earlier, earlier_sha, trees, copied, upgrade=False):
@@ -667,7 +645,6 @@ def _upgrade_record(earlier, earlier_profile, earliest_affected_step, parsed_kee
         'earlier_interpreter_tree_sha256': chain.member(earlier, 'pre_checks', 'interpreter', 'tree_sha256'),
         'earlier_profile': {'path': earlier_profile['path'], 'sha256': earlier_profile['sha256']},
         'earliest_affected_step': earliest_affected_step,
-        'reader_files_only': False,
         **{key: value for family in KEEPS_FAMILIES for key, value in (
             (f'keeps_{family}', parsed_keeps[family][0]), (f'keeps_{family}_reason', parsed_keeps[family][1]))},
         'files': [],
@@ -771,6 +748,8 @@ def _load_common_inputs(
     pkg_root = Path(os.path.abspath(package_root))
     _require(isinstance(template.get('package'), dict), 'config template lacks a package mapping')
     check_config = copy.deepcopy(template)
+    check_config.pop('overlap', None)  # Historical templates resume sequentially.
+    check_config.pop('commit_interval', None)
     issue_map = target = None
     here = {'copied': False, 'write_pth': None, 'verify': save is not None, 'target': None,
             'written_at': None,
@@ -1087,7 +1066,6 @@ def stage_restart(
     release_sha256=None,
     issue_record_path=None,
     readers=None,
-    reader_files_only=False,
     launch=False,
     imported=None,
     earlier_head=None,
@@ -1103,13 +1081,10 @@ def stage_restart(
         _require(earliest_affected_step is None
                  or isinstance(earliest_affected_step, str) and bool(earliest_affected_step.strip()),
                  'earliest_affected_step must be a non-empty string')
-        _require(earliest_affected_step is not None or not reader_files_only,
-                 'reader_files_only requires earliest_affected_step')
         _require((release_record is None) == (release_sha256 is None),
                  'release_record and release_sha256 must be provided together')
         if release_sha256 is not None:
             _require(chain.is_sha(release_sha256), 'release_sha256 must be a 64-hex SHA-256')
-        _require(type(reader_files_only) is bool, 'reader_files_only must be true or false')
 
         (journal_path, earlier, earlier_sha, template, earlier_profile_ref,
          source_profile, source_trees, home, pkg_root, check_config, tmpl_issue, issue_doc, here) = _load_common_inputs(
@@ -1136,8 +1111,6 @@ def stage_restart(
 
         _require(earliest_affected_step is None or chain.is_step(earliest_affected_step, intervals),
                  f'earliest_affected_step {earliest_affected_step!r} is not a configured step for intervals={intervals}')
-        _require(not reader_files_only or earliest_affected_step in chain.FIRST_LAUNCH,
-                 f'reader_files_only cannot target earliest_affected_step {earliest_affected_step!r}')
 
         chain.validate_resume_extent(earlier, journal_path, intervals, home)
 
@@ -1151,14 +1124,24 @@ def stage_restart(
             check_config.pop('stop_after', None)        # that limit is spent: the save continues past it
         package_tree, has_pkg_change, upgrade = _plan_build(
             check_config, earlier, source_profile, pkg_root, imported, earlier_package_root, here)
-        _require(not (upgrade and reader_files_only), 'an upgrade to another build is not a change of reader files only')
         then_tree = chain.member(earlier, 'pre_checks', 'package', 'tree_sha256')
         _verify_source_settled(check_config, source_profile, earlier, earlier_sha, source_trees, here['copied'], upgrade)
 
         keeps = None if keeps is None else _parse_json_mapping(keeps, 'keeps')     # read once
         parsed_keeps = _parse_keeps(keeps, default_keep=not upgrade)
         parsed_readers = _parse_readers(readers)
-        frontier = _saved_frontier(earlier, intervals)
+        saved = {step['step']: step for step in earlier['steps']}
+        frontier = _saved_frontier(earlier, intervals, saved)
+        changed = has_pkg_change or upgrade
+        k = chain.step_interval(frontier)
+        producer, reader, finalise, adopt = chain.interval_steps(k)
+        old = saved.get(reader)
+        if old is not None and '--commit-interval' not in (old.get('argv') or ()) and not chain.passed_in(saved.get(adopt)):
+            store = Path(source_trees['store'])
+            _require(not chain.member(saved.get(producer), 'checkpoint', 'pair')
+                     and (changed and chain.passed_in(saved.get(finalise))
+                          or not os.path.lexists(store/f'reader-verdict-interval-{k:04d}.json')),
+                     'settle the historical publication on its original build')
         if earliest_affected_step is None:
             _require(earlier.get('status') != 'PASS',
                      'the save is finished and nothing is left to continue: a step is redone only after a package change, '
@@ -1166,7 +1149,22 @@ def stage_restart(
             _require(upgrade or not has_pkg_change,
                      'the package differs from the one the save was written with: name earliest_affected_step')
             earliest_affected_step = frontier       # an upgrade too: completed work stays, the first unfinished step runs
-        changed = has_pkg_change or upgrade
+        packet_dir = new_attempt(home)
+        pkg_change = _upgrade_record(earlier, earlier_profile_ref, earliest_affected_step, parsed_keeps) if upgrade else \
+            prepare_package_change(
+                package_root=pkg_root,
+                package_tree=package_tree,
+                earlier_tree_sha256=then_tree,
+                earlier_profile=earlier_profile_ref,
+                earliest_affected_step=earliest_affected_step,
+                staging_dir=packet_dir / 'package-change',
+                earlier_package_root=earlier_package_root,
+                keeps=parsed_keeps,
+            )
+        if changed:
+            last = earlier['steps'][-1] if earlier.get('status') in ('RUNNING', 'INTERRUPTED') and saved else None
+            admission = set() if upgrade else chain.changed_admission_steps(pkg_change, require_reviewed=False)
+            earliest_affected_step = chain.publication_boundary(pkg_change, admission, saved, last)
         predicted_first_step = (
             earliest_affected_step
             if changed and chain.step_number(earliest_affected_step) < chain.step_number(frontier)
@@ -1183,20 +1181,6 @@ def stage_restart(
             _require(chain.step_number(predicted_first_step) % 4 == 1,
                      f'affected rollback across adopted interval(s) must start at an interval producer, got {predicted_first_step}')
 
-        packet_dir = None
-        packet_dir = new_attempt(home)
-        pkg_change = _upgrade_record(earlier, earlier_profile_ref, earliest_affected_step, parsed_keeps) if upgrade else \
-            prepare_package_change(
-                package_root=pkg_root,
-                package_tree=package_tree,
-                earlier_tree_sha256=then_tree,
-                earlier_profile=earlier_profile_ref,
-                earliest_affected_step=earliest_affected_step,
-                staging_dir=packet_dir / 'package-change',
-                earlier_package_root=earlier_package_root,
-                keeps=parsed_keeps,
-                reader_files_only=reader_files_only,
-            )
         staged_issue = copy.deepcopy(issue_doc)
         if parsed_readers is not None:
             staged_issue['readers'] = parsed_readers
@@ -1317,8 +1301,7 @@ def stage_continuation(
         _require('unfinished_step' not in earlier and 'post_check_failure' not in earlier and 'recorded' not in earlier,
                  'continuation refuses a journal with unfinished_step, post_check_failure, or recorded items')
         _require(template.get('continuation', False) is not True, 'continuation refuses legacy continuation=true')
-        _require('overlap' not in template and 'stop_after' not in template,
-                 'continuation refuses overlap and stop_after templates')
+        _require('stop_after' not in template, 'continuation refuses stop_after templates')
 
         extent, max_recorded = chain.earlier_extent(earlier, journal_path, home)
         if extent is not None:
@@ -1392,7 +1375,6 @@ def stage_continuation(
                 staging_dir=packet_dir / 'package-change',
                 earlier_package_root=earlier_package_root,
                 keeps=parsed_keeps,
-                reader_files_only=False,
             )
             admission_changes = chain.changed_admission_steps(
                 dict(pkg_change, reviewed=True), require_reviewed=True,
@@ -1498,7 +1480,6 @@ def main(argv=None):
                         help='restart an unmoved, unchanged save with the package and Python it names (without '
                              '--config-template); the default continues it as data on this machine\'s Atlas')
     parser.add_argument('--readers', '--reader', action='append', dest='readers')
-    parser.add_argument('--reader-files-only', action='store_true')
     parser.add_argument('--extend-to', type=int)
     parser.add_argument('--bookings-json')
     launch_group = parser.add_mutually_exclusive_group()
@@ -1523,7 +1504,6 @@ def main(argv=None):
         if args.extend_to is not None:
             _require(args.release_record is None and args.release_sha256 is None,
                      'continuation refuses --release-record / --release-sha256')
-            _require(not args.reader_files_only, 'continuation refuses --reader-files-only')
             result = stage_continuation(
                 source_journal=args.source_journal,
                 source_journal_sha256=args.source_journal_sha256,
@@ -1559,7 +1539,6 @@ def main(argv=None):
                 release_sha256=args.release_sha256,
                 issue_record_path=args.issue_record,
                 readers=args.readers,
-                reader_files_only=args.reader_files_only,
                 launch=bool(args.launch),
                 imported=imported,
                 earlier_head=earlier_head,

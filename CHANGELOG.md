@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev888 - 2027-01-02
+
+### Changes
+
+One supervisor runs the guarded fresh reader and publishes its verdict and adoption. New runs no longer use split launches, manual review or reader tree profiling. Full proofs and stack sampling remain available.
+
+Fresh readers run sequentially. The chain stops before reading a failed producer and on reader or publication failure, including when recording failed steps. Reader-only package changes and new overlap requests are retired.
+
 ## 0.1.0.dev887 - 2027-01-02
 
 ### Bugfixes

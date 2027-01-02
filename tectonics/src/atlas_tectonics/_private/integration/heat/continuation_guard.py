@@ -628,12 +628,7 @@ def _guarded_destination(profile, output, command):
             raise ValueError('fresh guard has no selected interval destination')
         suffix = '' if number is None or int(number) <= 1 else f'-{int(number):04d}'
         if name == 'reopen_fresh_restart.py':
-            if any(word.startswith('--reader-fallback=') or
-                   (word.startswith('--') and word != '--reader-fallback' and '--reader-fallback'.startswith(word))
-                   for word in command) or command.count('--reader-fallback') > 1:
-                raise ValueError('guard workload has no unambiguous reader fallback')
-            fallback = '-fallback' if '--reader-fallback' in command else ''
-            expected = producer/f'reader-{mode}{suffix}{fallback}'/'reopen.json'
+            expected = producer/f'reader-{mode}{suffix}'/'reopen.json'
         else:
             expected = producer/f'run-{mode}{suffix}'/'run.json'
     else:

@@ -1,7 +1,6 @@
-"""#118: start-gate admission and overlap finalisation enforce seed 0 and recorded seed evidence."""
+"""#118: start-gate admission and route 2 enforce seed 0 and recorded seed evidence."""
 from __future__ import annotations
 
-import ast
 import contextlib
 import hashlib
 import importlib
@@ -144,48 +143,6 @@ def _canonical_sha(value):
     return hashlib.sha256(raw).hexdigest()
 
 
-def _overlap_fixture(folder):
-    attempt = str(Path(folder).resolve())
-    launcher = {'pid': 101, 'created_ticks': 202}
-    waiter = {'pid': 303, 'created_ticks': 404}
-    producer_pins = {
-        'producer_receipt_sha256': 'c' * 64,
-        'guard_receipt_sha256': 'd' * 64,
-        'runner_sha256': 'e' * 64,
-        'sealed_sha256': 'f' * 64,
-    }
-    expected = {
-        'attempt': attempt,
-        'stage': 'root',
-        'interval': 0,
-        'profile_sha256': 'a' * 64,
-    }
-    gate_payload = {
-        'schema': OG.SCHEMA,
-        'launcher': launcher,
-        'launcher_nonce': 'b' * 64,
-        'waiter': waiter,
-        **expected,
-        **producer_pins,
-    }
-    gate_file = Path(attempt) / 'GATE'
-    OG.atomic_publish(gate_file, gate_payload)
-    gate_pin = OG.gate_sha256(gate_payload)
-    spec = {
-        'schema': OR.SPEC_SCHEMA,
-        'gate_path': str(gate_file),
-        'launcher': launcher,
-        'launcher_nonce': 'b' * 64,
-        'timeout_seconds': 5.0,
-        **expected,
-    }
-    return {
-        'gate_payload': gate_payload,
-        'gate_pin': gate_pin,
-        'spec': spec,
-    }
-
-
 def _route2_fixture(folder, admitted):
     out_dir = Path(folder).resolve() / 'r2'
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -241,9 +198,8 @@ def _child_env(pythonhashseed=None):
 
 
 _CHILD_HARNESS = r"""
-import contextlib, importlib.util, json, os, sys, types
+import importlib.util, json, os, sys, types
 from pathlib import Path
-from unittest import mock
 
 action = sys.argv[1]
 payload = json.loads(sys.stdin.read())
@@ -261,7 +217,6 @@ if 'atlas_tectonics' not in sys.modules and importlib.util.find_spec('shapely') 
         ('atlas_tectonics', base),
         ('atlas_tectonics._private', base / '_private'),
         ('atlas_tectonics._private.integration', base / '_private' / 'integration'),
-        ('atlas_tectonics._private.integration.geometry', base / '_private' / 'integration' / 'geometry'),
     ):
         package = types.ModuleType(name)
         package.__path__ = [str(folder)]
@@ -269,8 +224,6 @@ if 'atlas_tectonics' not in sys.modules and importlib.util.find_spec('shapely') 
 
 from atlas_tectonics._private.integration import route2_gate as RG
 from atlas_tectonics._private.integration import start_gate as SG
-from atlas_tectonics._private.integration.geometry import overlap_reader as OR
-from atlas_tectonics._private.integration.geometry import reader_overlap_gate as OG
 
 
 def capture(fn):
@@ -319,56 +272,15 @@ if action == 'admit_matrix':
         out['child_mem_fail'] = capture(lambda: SG.child_admit(encoded, gate - 1))
     print(json.dumps(out))
 
-elif action == 'overlap_path1':
-    encoded = SG.encode(payload['decision'])
-    free_bytes = payload['decision']['gate_bytes']
-    record = {}
-    saves = []
-    entered = False
-    guard = types.SimpleNamespace(phase=lambda name: None, check=lambda force=False: None)
-    with mock.patch.object(OG, 'process_alive', return_value=True):
-        try:
-            with OR.admitted_before_gate(
-                admission=contextlib.nullcontext('rebuilt'),
-                spec=payload['spec'],
-                record=record,
-                save=lambda: saves.append(dict(record)),
-                guard=guard,
-                producer_inputs=lambda pin: {'receipt_sha256': pin},
-                memory_admit=lambda free: SG.child_admit(encoded, free),
-                available_memory=lambda: free_bytes,
-            ) as (rebuilt, producer):
-                entered = True
-            res = {'ok': True, 'rebuilt': rebuilt, 'producer': producer}
-        except Exception as exc:
-            res = {'ok': False, 'type': type(exc).__name__, 'message': str(exc)}
-    obs = record.get('memory_before_open_pending')
-    print(json.dumps({
-        'res': res,
-        'entered': entered,
-        'save_count': len(saves),
-        'has_memory_before_open_pending': 'memory_before_open_pending' in record,
-        'seed': obs['hash_randomization'] if isinstance(obs, dict) and 'hash_randomization' in obs else None,
-        'seed_type': type(obs['hash_randomization']).__name__ if isinstance(obs, dict) and 'hash_randomization' in obs else None,
-    }))
+elif action == 'route2_pass':
+    print(json.dumps(capture(lambda: RG._validate(payload['route2_key'], payload['route2_snapshots']))))
 
-elif action == 'overlap_path2_pass':
-    out = {}
-    for label, record in payload['records'].items():
-        out[label] = capture(lambda r=record: OR.validate_finalise(r, memory_validator=SG.admit))
-    out['route2'] = capture(lambda: RG._validate(payload['route2_key'], payload['route2_snapshots']))
-    print(json.dumps(out))
-
-elif action == 'overlap_path2_refusals':
-    results = []
-    for item in payload['cases']:
-        res = capture(lambda r=item['record']: OR.validate_finalise(r, memory_validator=SG.admit))
-        results.append({'name': item['name'], **res})
+elif action == 'route2_refusals':
     route2_results = []
     for item in payload['route2_cases']:
         res = capture(lambda snaps=item['snapshots']: RG._validate(payload['route2_key'], snaps))
         route2_results.append({'name': item['name'], **res})
-    print(json.dumps({'finalise': results, 'route2': route2_results}))
+    print(json.dumps(route2_results))
 """
 
 
@@ -497,63 +409,11 @@ class StartGateSeedInProcessTests(_SeedGateTestCase):
             with self.assertRaisesRegex(OG.GateRefused, 'byte limit'):
                 OR.read_json(record, limit=len(raw)-1)
 
-    def test_adoption_requires_verdict_pin_before_read(self):
+    def test_commit_requires_producer_pin_before_read(self):
         from atlas_tectonics._private.integration import reopen_fresh_restart as reader
-        with self.assertRaisesRegex(reader.ReaderRefused, 'verdict pin'):
-            reader.adoption_inputs(Path('absent'), 1, None)
-
-    def test_finalise_refuses_an_omitted_receipt_pin(self):
-        from atlas_tectonics._private.integration import reopen_fresh_restart as reader
-        pins = ('--reopen-receipt-sha256', '--guard-receipt-sha256', '--guard-control-sha256')
-        for omitted in pins:
-            words = [word for pin in pins if pin != omitted for word in (pin, '0' * 64)]
-            with self.subTest(omitted=omitted), self.assertRaisesRegex(reader.ReaderRefused, 'receipt pins'):
-                reader.main(['--profile', 'absent.json', '--profile-sha256', '0' * 64, '--mode', 'root',
-                             '--finalise', *words])
-
-    def test_overlap_reader_keeps_reader_overlap_gate_as_sole_atlas_import(self):
-        overlap_path = Path(OR.__file__).resolve()
-        tree = ast.parse(overlap_path.read_text(encoding='utf-8'))
-        atlas_imports = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.startswith('atlas_tectonics'):
-                        atlas_imports.append(alias.name)
-            elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('atlas_tectonics'):
-                for alias in node.names:
-                    atlas_imports.append(f'{node.module}.{alias.name}')
-        self.assertEqual(
-            atlas_imports,
-            ['atlas_tectonics._private.integration.geometry.reader_overlap_gate'],
-        )
-
-        # Mimic tools/runs/iv1_chain.py:3498-3512 isolated loader where start_gate is absent.
-        saved = _atlas_modules_snapshot()
-        try:
-            _clear_atlas_modules()
-            stubs = {name: types.ModuleType(name) for name in _ATLAS_SUBMODULE_PACKAGES}
-            stubs[_ATLAS_SUBMODULE_PACKAGES[-1]].reader_overlap_gate = OG
-            sys.modules.update(stubs)
-            isolated = types.ModuleType('isolated_overlap_reader')
-            isolated.__file__ = str(overlap_path)
-            exec(compile(overlap_path.read_bytes(), str(overlap_path), 'exec'), isolated.__dict__)
-        finally:
-            _restore_atlas_modules(saved)
-
-        with tempfile.TemporaryDirectory() as folder:
-            fix = _overlap_fixture(folder)
-            obs = _admitted_observation(_decision(), seed=0)
-            record = {
-                'overlap_gate': {'gate': fix['gate_payload'], 'gate_sha256': fix['gate_pin']},
-                'start_gate': obs,
-                'memory_before_open_pending': obs,
-            }
-            binding = isolated.validate_finalise(record, memory_validator=SG.admit)
-            self.assertEqual(binding['gate_sha256'], fix['gate_pin'])
-            tampered = dict(record, memory_before_open_pending=_admitted_observation(_decision(), seed=1))
-            with self.assertRaisesRegex(SG.StartGateRefused, 'seed 0'):
-                isolated.validate_finalise(tampered, memory_validator=SG.admit)
+        with self.assertRaisesRegex(reader.ReaderRefused, 'producer receipt pin'):
+            reader.main(['--profile', 'absent.json', '--profile-sha256', '0' * 64, '--mode', 'root',
+                         '--commit-interval'])
 
 
 class StartGateSeedSubprocessTests(_SeedGateTestCase):
@@ -652,129 +512,25 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
                     self.assertEqual(res[fn_name]['type'], 'StartGateRefused')
                     self.assertIn('seed 0', res[fn_name]['message'])
 
-    def test_overlap_path1_admitted_before_gate(self):
+    def test_route2_pass_under_unseeded_process(self):
         decision = _decision()
         with tempfile.TemporaryDirectory() as folder:
-            fix = _overlap_fixture(folder)
-            ok = _run_child(
-                'overlap_path1',
-                {'decision': decision, 'spec': fix['spec']},
-                pythonhashseed='0',
-            )
-            self.assertTrue(ok['res']['ok'], ok['res'])
-            self.assertTrue(ok['entered'])
-            self.assertTrue(ok['has_memory_before_open_pending'])
-            self.assertEqual((ok['seed'], ok['seed_type']), (0, 'int'))
-            self.assertEqual(ok['save_count'], 2)
-
-            for seed in ('1', None):
-                with self.subTest(seed=seed):
-                    bad = _run_child(
-                        'overlap_path1',
-                        {'decision': decision, 'spec': fix['spec']},
-                        pythonhashseed=seed,
-                    )
-                    self.assertFalse(bad['res']['ok'], bad)
-                    self.assertEqual(bad['res']['type'], 'StartGateRefused')
-                    self.assertIn('seed 0', bad['res']['message'])
-                    self.assertFalse(bad['entered'])
-                    self.assertFalse(bad['has_memory_before_open_pending'])
-                    self.assertEqual(bad['save_count'], 1)
-
-    def test_overlap_path2_and_route2_pass_under_unseeded_finalise(self):
-        decision = _decision()
-        pre_limits = _pre_limits(decision)
-        with tempfile.TemporaryDirectory() as folder:
-            fix = _overlap_fixture(folder)
             full_obs = _admitted_observation(decision, seed=0)
-            pre_obs = _admitted_observation(pre_limits, seed=0)
-            records = {
-                'full': {
-                    'overlap_gate': {'gate': fix['gate_payload'], 'gate_sha256': fix['gate_pin']},
-                    'start_gate': full_obs,
-                    'memory_before_open_pending': full_obs,
-                },
-                'pre_limits': {
-                    'overlap_gate': {'gate': fix['gate_payload'], 'gate_sha256': fix['gate_pin']},
-                    'start_gate': pre_obs,
-                    'memory_before_open_pending': pre_obs,
-                },
-            }
             r2_key, r2_snaps = _route2_fixture(folder, full_obs)
             payload = {
-                'records': records,
                 'route2_key': r2_key,
                 'route2_snapshots': r2_snaps,
             }
             for seed, flags in (('1', ()), (None, ()), ('0', ('-E',))):
                 with self.subTest(seed=seed, flags=flags):
-                    res = _run_child('overlap_path2_pass', payload, pythonhashseed=seed, python_flags=flags)
-                    self.assertTrue(res['full']['ok'], res['full'])
-                    self.assertEqual(res['full']['value']['gate_sha256'], fix['gate_pin'])
-                    self.assertTrue(res['pre_limits']['ok'], res['pre_limits'])
-                    self.assertEqual(res['pre_limits']['value']['gate_sha256'], fix['gate_pin'])
-                    self.assertTrue(res['route2']['ok'], res['route2'])
-                    self.assertEqual(res['route2']['value'], 123456)
+                    res = _run_child('route2_pass', payload, pythonhashseed=seed, python_flags=flags)
+                    self.assertTrue(res['ok'], res)
+                    self.assertEqual(res['value'], 123456)
 
-    def test_overlap_path2_and_route2_refuse_tampered_missing_and_memory_under_seeded_process(self):
+    def test_route2_refuses_tampered_or_missing_seed_under_seeded_process(self):
         decision = _decision()
         with tempfile.TemporaryDirectory() as folder:
-            fix = _overlap_fixture(folder)
             good = _admitted_observation(decision, seed=0)
-            base_record = {
-                'overlap_gate': {'gate': fix['gate_payload'], 'gate_sha256': fix['gate_pin']},
-                'start_gate': good,
-                'memory_before_open_pending': good,
-            }
-            cases = []
-            for field in ('start_gate', 'memory_before_open_pending'):
-                for label, bad_seed in (
-                    ('one', 1),
-                    ('omitted', _OMIT),
-                    ('none', None),
-                    ('bool_false', False),
-                    ('float_zero', 0.0),
-                    ('str_zero', '0'),
-                    ('neg_one', -1),
-                ):
-                    rec = dict(base_record)
-                    rec[field] = _admitted_observation(decision, seed=bad_seed)
-                    cases.append({
-                        'name': f'{field}:seed:{label}',
-                        'record': rec,
-                        'want_type': 'StartGateRefused',
-                        'want_text': 'seed 0',
-                    })
-                for label, bad_obs in (('none', None), ('str', 'bad'), ('list', []), ('int', 0)):
-                    rec = dict(base_record)
-                    rec[field] = bad_obs
-                    cases.append({
-                        'name': f'{field}:nondict:{label}',
-                        'record': rec,
-                        'want_type': 'GateRefused',
-                        'want_text': 'by-need observations required',
-                    })
-                mem_rec = dict(base_record)
-                mem_rec[field] = _admitted_observation(decision, available=decision['gate_bytes'] - 1, seed=0)
-                cases.append({
-                    'name': f'{field}:memory_below_gate',
-                    'record': mem_rec,
-                    'want_type': 'StartGateRefused',
-                    'want_text': 'start gate refused',
-                })
-                for label, bad_obs in (
-                    ('sparse', {'hash_randomization': 0}),
-                    ('gate_zero_avail_zero', dict(good, gate_bytes=0, available_bytes=0)),
-                ):
-                    bad_rec = dict(base_record)
-                    bad_rec[field] = bad_obs
-                    cases.append({
-                        'name': f'{field}:malformed_gate:{label}',
-                        'record': bad_rec,
-                        'want_type': 'StartGateRefused',
-                        'want_text': 'gate_bytes',
-                    })
-
             r2_key, r2_snaps = _route2_fixture(folder, good)
             route2_cases = []
             for label, bad_seed in (('one', 1), ('omitted', _OMIT), ('none', None), ('bool_false', False),
@@ -785,22 +541,14 @@ class StartGateSeedSubprocessTests(_SeedGateTestCase):
                 route2_cases.append({'name': f'route2:{label}', 'snapshots': bad_snaps})
 
             out = _run_child(
-                'overlap_path2_refusals',
+                'route2_refusals',
                 {
-                    'cases': [{'name': c['name'], 'record': c['record']} for c in cases],
                     'route2_key': r2_key,
                     'route2_cases': route2_cases,
                 },
                 pythonhashseed='0',
             )
-            by_name = {row['name']: row for row in out['finalise']}
-            for expected in cases:
-                row = by_name[expected['name']]
-                with self.subTest(case=expected['name']):
-                    self.assertFalse(row['ok'], row)
-                    self.assertEqual(row['type'], expected['want_type'])
-                    self.assertIn(expected['want_text'], row['message'])
-            for row in out['route2']:
+            for row in out:
                 with self.subTest(case=row['name']):
                     self.assertFalse(row['ok'], row)
                     self.assertEqual(row['type'], 'StartGateRefused')

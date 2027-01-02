@@ -3705,29 +3705,30 @@ nor its numerical tolerances.
 ### Request a full fresh reader proof
 
 Set `"full_core": true` in the pinned chain configuration for independent
-workflow proof. Direct callers pass `--full-core` at launch and finalisation
-or once with the optional `--commit-interval` supervisor. Both routes run
-the proof in a guarded child process.
+workflow proof. Direct callers pass `--commit-interval --full-core`.
+The supervisor starts a guarded child and publishes only after it succeeds.
+The `COMMIT_RECORDS` suffix identifies the publication route. The
+`reader_core` field identifies the proof performed.
+
 Keep that choice on restart. The producer's `open_proofs` option is separate.
 
 By default all profiles, including non-diagnostic runs, use a sequential
 records-only reader for Root and for intervals with producer widths.
-A new overlap configuration schedules overlapping work only with full proof
-enabled. A direct `--overlap-spec` launch requires `--full-core`. An old
-completed overlap pair can still finalise with its gate pin.
+New readers run sequentially. Completed historical overlap pairs retain
+their saved gate evidence. Settle unfinished publication on the original build.
 
 Older intervals without widths reopen to recover them and evaluate the gate.
 This uses `open_proofs=False` and streams widths with `prove=False`. A
 `reader_core: widths` receipt is valid only for such an interval without
-`--full-core`, `--overlap-gate-sha256` or `--review`. A historical full
-receipt still works there. Explicit proof and review require `reader_core: full`.
+`--full-core`. A historical full
+receipt still works there. Explicit proof requires `reader_core: full`.
 
 The full reader prepares plans and funding, restores the saved owner and
 opens the pending head with proofs enabled. It records identities and widths
-without comparing them with the producer's records. Finalisation of a full
-read requires `reader_core: full`, a pass status and no errors. A review-only
-interval records its compact identities for diagnosis and still requires
-review approval for adoption. A reader pass alone cannot establish accuracy.
+without comparing them with the producer's records. A full read
+requires `reader_core: full`, a pass status and no errors. An interval held
+for review after a pre-seal refusal can no longer be read or adopted.
+A reader pass alone cannot establish accuracy.
 
 ### Read the retained balance of adopted intervals
 

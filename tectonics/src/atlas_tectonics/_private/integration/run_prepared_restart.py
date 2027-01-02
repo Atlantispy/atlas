@@ -1000,13 +1000,9 @@ def _workload_error(error):
     return payload
 
 
-def _record_workload_failure(record, error, guard, save, *, format_error=_workload_error, failure_reason=None):
+def _record_workload_failure(record, error, guard, save, *, format_error=_workload_error):
     record['status'] = 'FAILED'
     record['errors'].append(format_error(error))
-    if failure_reason is not None:
-        reason = failure_reason(error)
-        if reason is not None:
-            record['overlap_failure_reason'] = reason
     if guard is not None and guard.budget is not None:
         record['logical_budget_at_failure'] = guard.budget.statistics()
     save()

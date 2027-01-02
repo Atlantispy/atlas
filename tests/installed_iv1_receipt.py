@@ -1,4 +1,10 @@
-"""Run with a completed sequential IV1 pilot's rt/python.exe -I -B tests/installed_iv1_receipt.py."""
+"""Run from the checkout using a trusted, completed sequential IV1 pilot of this build.
+
+rt/python.exe -I -B tests/installed_iv1_receipt.py
+Qualify the command preview, producer pin refusal and lost adoption reply on a moved copy.
+The outer test can be isolated. The reader needs the declared booking and hash seed zero.
+First promotion and workload admission belong to the actual chain.
+"""
 
 from hashlib import sha256
 import json
@@ -18,45 +24,41 @@ class InstalledReceiptTest(unittest.TestCase):
     def test_interval_reader_recovery(self):
         home = Path(sys.executable).parent.parent
         output = Path('attempt/reader-interval')
-        terminal = output / 'reopen-final.json'
         verdict = Path('store/reader-verdict-interval-0001.json')
         catalog = Path('store/interval-catalog.json')
         adoption = Path('store/adopted-interval-0001.json')
-        original = {name: (home / name).read_bytes() for name in (terminal, catalog, adoption)}
-        if (home / verdict).exists():
-            original[verdict] = (home / verdict).read_bytes()
+        original = {name: (home / name).read_bytes() for name in (catalog, adoption, verdict)}
         for name, data in original.items():
             self.addCleanup(lambda path, before: self.assertEqual(path.read_bytes(), before, str(path)),
                             home / name, data)
 
-        final = json.loads(original[terminal])
-        self.assertEqual(final['status'], 'PASS_INTERVAL_INDEPENDENT_REOPEN')
-        self.assertIsNone(final.get('reuse_previous_run'))
-        sequential = 'Moved-copy finalisation requires a sequential non-overlap pilot'
-        self.assertIsNone(final.get('overlap_gate_sha256'), sequential)
+        self.addCleanup(setattr, sys, 'path', sys.path.copy())
+        sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'tools'), str(home / 'native')]
+        from runs import iv1_chain as chain
+        from atlas_shared.execution.save_points import canonical
+
+        config = json.loads((home / 'CHAIN-CONFIG.json').read_bytes())
+        env = chain.child_environment(config['environment'])
+        booking = config['bookings']['reader-interval']
+        issued = json.loads(original[verdict])
+        adopted = json.loads(original[adoption])
+        pin = issued['producer_receipt_sha256']
+        self.assertEqual(sha256(original[verdict]).hexdigest(), adopted['verdict_sha256'])
         reopened = json.loads((home / output / 'reopen.json').read_bytes())
         self.assertFalse(reopened.get('review_only'))
+        self.assertIsNone(reopened.get('reuse_previous_run'))
         overlap = {'overlap_gate', 'overlap_wait_spec', 'admitted_ahead', 'gate_wait_seconds'}
-        self.assertTrue(overlap.isdisjoint(reopened), sequential)
-        pin = final['producer_receipt_sha256']
-        verdict_pin = final['verdict_sha256']
-        if verdict in original:
-            self.assertEqual(sha256(original[verdict]).hexdigest(), verdict_pin)
-        self.assertEqual(json.loads(original[adoption])['verdict_sha256'], verdict_pin)
+        self.assertTrue(overlap.isdisjoint(reopened), 'Recovery requires a sequential pilot')
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(home / 'native', root / 'native')
-            # Finalisation must create both the terminal record and the verdict itself.
+            # --save-root rebases the mutable files while the installed package stays in place.
             for name in (
                 'profile.json',
                 'ac/p31-hi-data-r1/HISTORICAL-INPUTS-r1.json',
                 'attempt/run-interval/run.json',
                 'attempt/run-interval/run.guard.json',
                 'attempt/run-interval/run.guard-control.json',
-                output / 'reopen.json',
-                output / 'reopen.guard.json',
-                output / 'reopen.guard-control.json',
                 'store/runner-record-interval-0000.json',
                 'store/reader-verdict-interval-0000.json',
                 'store/interval-0000.sqlite',
@@ -69,15 +71,15 @@ class InstalledReceiptTest(unittest.TestCase):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(home / name, root / name)
 
-            private = root / 'native/atlas_tectonics/_private/integration'
-            reader = private / 'reopen_fresh_restart.py'
+            reader = home / 'native/atlas_tectonics/_private/integration/reopen_fresh_restart.py'
 
             def run_reader(*args):
                 return subprocess.run(
-                    [sys.executable, '-I', '-B', str(reader), '--profile', str(root / 'profile.json'),
-                     '--profile-sha256', final['profile_sha256'], '--save-root', str(root),
-                     '--mode', 'interval', *args],
-                    cwd=root, capture_output=True, text=True, timeout=120,
+                    [sys.executable, '-s', '-P', '-B', str(reader), '--profile', str(root / 'profile.json'),
+                     '--profile-sha256', config['profile']['sha256'], '--save-root', str(root),
+                     '--mode', 'interval', '--booking-bytes', str(booking['bytes']),
+                     '--booking-basis', booking['basis'], *args],
+                    env=env, cwd=root, capture_output=True, text=True, timeout=120,
                 )
 
             valid = run_reader('--producer-receipt-sha256', pin)
@@ -86,45 +88,43 @@ class InstalledReceiptTest(unittest.TestCase):
             self.assertEqual(result['status'], 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION')
             self.assertIs(result['production_acceptance'], False)
             command = result['command']
-            self.assertEqual(command[command.index('--launch') - 1], str(private / 'heat/continuation_guard.py'))
-            self.assertEqual(command[command.index('--output') + 1], str(root / 'attempt/reader-interval/reopen.json'))
-            self.assertEqual(command[command.index('--workload') - 1], str(reader))
+            self.assertEqual(Path(command[command.index('--commit-interval') - 1]).resolve(), reader.resolve())
             self.assertEqual(command[command.index('--producer-receipt-sha256') + 1], pin)
 
             wrong = run_reader('--producer-receipt-sha256', altered(pin))
             self.assertEqual(wrong.returncode, 1, wrong.stderr)
             self.assertIn('GateRefused: JSON record SHA-256 differs from supplied pin', wrong.stderr)
 
-            finished = run_reader(
-                '--finalise', '--producer-receipt-sha256', pin,
-                '--reopen-receipt-sha256', final['reopen_receipt_sha256'],
-                '--guard-receipt-sha256', sha256((home / output / 'reopen.guard.json').read_bytes()).hexdigest(),
-                '--guard-control-sha256', sha256((home / output / 'reopen.guard-control.json').read_bytes()).hexdigest(),
-            )
-            self.assertEqual(finished.returncode, 0, finished.stderr + finished.stdout)
-            summary = ('status', 'errors', 'verdict_sha256', 'width_gate_passed')
-            self.assertEqual(json.loads(finished.stdout), {key: final[key] for key in summary})
-            self.assertEqual((root / terminal).read_bytes(), original[terminal])
-            written = (root / verdict).read_bytes()
-            if verdict in original:
-                self.assertEqual(written, original[verdict])
-            else:
-                self.assertEqual(sha256(written).hexdigest(), verdict_pin)
-
-            refused = run_reader('--adopt', '--verdict-sha256', altered(verdict_pin))
+            # There is no caller-supplied verdict pin now. Break its link to the producer.
+            commit = ('--commit-interval', '--producer-receipt-sha256', pin)
+            (root / verdict).write_bytes(canonical(dict(issued, producer_receipt_sha256=altered(pin))))
+            refused = run_reader(*commit)
             self.assertEqual(refused.returncode, 1, refused.stderr)
-            self.assertIn('durable record differs from its recorded SHA-256', refused.stderr)
+            self.assertIn('issued reader verdict differs from this producer', refused.stderr)
             self.assertEqual((root / catalog).read_bytes(), original[catalog])
 
-            # S-4: promotion succeeded but the caller missed the reply.
-            replay = run_reader('--adopt', '--verdict-sha256', verdict_pin)
-            self.assertEqual(replay.returncode, 0, replay.stderr)
-            reply = json.loads(replay.stdout)
-            self.assertEqual(reply['status'], 'ADOPTED_AFTER_INDEPENDENT_READER')
-            self.assertEqual(Path(reply['adopted']).resolve(), root / adoption)
-            self.assertEqual(reply['sha256'], sha256(original[adoption]).hexdigest())
-            for name in (catalog, adoption):
-                self.assertEqual((root / name).read_bytes(), original[name], str(name))
+            # S-4 recovery uses the issued status family. Exercise the original pair and
+            # its counterpart in the other format with the same proof and catalogue.
+            families = {chain.COMMIT_READER_PASS['interval']: chain.COMMIT_ADOPTED,
+                        chain.READER_PASS['interval']: chain.ADOPTED}
+            self.assertEqual(adopted['status'], families[issued['status']])
+            for status in families:
+                with self.subTest(status=status):
+                    raw, saved = original[verdict], original[adoption]
+                    if status != issued['status']:
+                        raw = canonical(dict(issued, status=status))
+                        saved = canonical(dict(adopted, status=families[status],
+                                               verdict_sha256=sha256(raw).hexdigest()))
+                    (root / verdict).write_bytes(raw)
+                    (root / adoption).write_bytes(saved)
+                    replay = run_reader(*commit)
+                    self.assertEqual(replay.returncode, 0, replay.stderr)
+                    reply = json.loads(replay.stdout)
+                    self.assertEqual(reply['status'], families[status])
+                    self.assertEqual(Path(reply['adopted']).resolve(), root / adoption)
+                    self.assertEqual(reply['sha256'], sha256(saved).hexdigest())
+                    for name, before in ((catalog, original[catalog]), (verdict, raw), (adoption, saved)):
+                        self.assertEqual((root / name).read_bytes(), before, str(name))
 
 
 if __name__ == '__main__':

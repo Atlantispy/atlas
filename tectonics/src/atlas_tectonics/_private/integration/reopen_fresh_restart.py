@@ -3,13 +3,13 @@
 Sequential runs normally read records only for a root or an interval with
 producer widths, regardless of profile. Legacy widthless intervals reopen with
 proofs disabled to recover widths and evaluate the gate (reader_core='widths').
-Full proof (reader_core='full') requires --full-core (sequential or overlap) or --review.
+Full proof (reader_core='full') requires --full-core.
 
 The runner (run_fresh_interval.py) sealed its interval file without promoting it,
 after recording durably the head and identities it asserts (the runner record);
-the sealed record followed the seal. In a NEW guarded process with the same
-pinned sources and limits (the by-need start gate, 12 GiB RSS / 1 GiB free guard,
-16 GiB ledger) this reader:
+the sealed record followed the seal. In a new guarded process with the
+pinned sources and the RSS, free memory and ledger limits selected by
+the reader's start gate, this reader:
 
 - validates the producer's run.json, guard records and both durable records
   store-free (``producer_inputs``);
@@ -22,23 +22,18 @@ pinned sources and limits (the by-need start gate, 12 GiB RSS / 1 GiB free guard
   and widths. The records reader uses saved interval widths when available.
   Both evaluate the next width gate for intervals.
 
-``--finalise`` (store-free, after the guardian exited cleanly) validates the
-reader receipt and writes the reader verdict, which binds the pending view
-digest. ``--adopt`` then promotes the sealed file with adopt_and_promote, using
-only the runner record, the sealed record and that verdict. ``--commit-interval``
-combines the stages after guarded success. Width never blocks correct adoption:
+``--commit-interval`` validates the reader receipt after guarded success,
+writes the verdict binding the pending view and promotes the sealed file.
+An interval held for review after a pre-seal refusal can no longer be read
+or adopted by this command. Width never blocks correct adoption:
 the gate decides whether the NEXT interval may run (reviewer and owner).
 """
 import argparse
 from contextlib import ExitStack, nullcontext
-from contextlib import contextmanager
-from functools import wraps
 import gc
 import json
 import os
-import subprocess
 import sys
-import tempfile
 from hashlib import sha256
 from pathlib import Path
 
@@ -51,7 +46,7 @@ if __name__ == '__main__' and Path(__file__).resolve().parent.parts[-3:] == ('at
 from atlas_tectonics._private.integration import reopen_prepared_restart as RO
 from atlas_shared.execution import profiling
 from atlas_shared.execution.run_logging import emit
-from atlas_shared.execution.save_points import durable_move, durable_replace, flush_file
+from atlas_shared.execution.save_points import durable_replace, flush_file
 from atlas_tectonics._private.integration import run_fresh_interval as F
 from atlas_tectonics._private.integration import run_prepared_restart as RUN
 from atlas_tectonics._private.integration import start_gate as SG
@@ -61,13 +56,11 @@ from atlas_tectonics.integration.resources import is_sha256
 from atlas_shared.machine import resources_monitor as MONITOR
 from atlas_tectonics._private.integration.geometry import overlap_reader as OR
 from atlas_tectonics._private.integration.geometry import reader_overlap_gate as OG
-from atlas_tectonics._private.integration import reuse_previous_run as REUSE
 # Unit A: the shared width pass lives in width_gate, so the producer imports nothing of this reader.
 from atlas_tectonics._private.integration.width_gate import (ROOT_RECORDS, _mesh, _native_records,  # noqa: F401
     _proved_records, _scanned, root_record_identities, successor_record_identities)
 
 READER_SCHEMA = 'atlas.fresh-interval-reopen-result.v1'
-FINAL_SCHEMA = 'atlas.fresh-interval-reopen-final.v1'
 ADOPTED_SCHEMA = 'atlas.fresh-interval-adopted.v1'
 MODES = F.MODES
 WORKLOAD_STATUS = {'root': 'PASS_ROOT_REOPENED_PENDING_FINALISE',
@@ -78,14 +71,11 @@ CHECKS = {
                        'retained_scope_released')),
     'interval': frozenset(('pending_file_verified', 'widths_recorded', 'width_gate_evaluated',
                            'retained_scope_released'))}
-REVIEW_CHECKS = CHECKS['interval'] | {'compact_record_identities_recorded'}
 # Unit A (design duplicate-removal-r1 A-2): the records-only core runs no admission and opens no workflow.
 RECORDS_CHECKS = {
     'root': CHECKS['root'],
     'interval': frozenset(('pending_file_verified', 'widths_adopted', 'widths_recorded', 'width_gate_evaluated',
                            'retained_scope_released'))}
-# Human review approvals are verified at adoption.
-REVIEW_APPROVAL_SCHEMA, REVIEW_APPROVERS = F.REVIEW_APPROVAL_SCHEMA, F.REVIEW_APPROVERS
 ROOT_FIELDS = frozenset(('workflow_id', 'root_key', 'kind', 'sequence', 'inspect', 'producer_pid',
                          'root_metadata_sha256', 'store_limits', 'store_compression', 'execution_provenance',
                          'preparation_ids'))
@@ -100,12 +90,11 @@ def require(condition, message):
         raise ReaderRefused(message)
 
 
-def reader_output(row, mode, interval=None, *, fallback=False):
-    return F.mode_dir(row, 'reader', mode, F.interval_number(mode, interval),
-                      suffix='-fallback' if fallback else '')
+def reader_output(row, mode, interval=None):
+    return F.mode_dir(row, 'reader', mode, F.interval_number(mode, interval))
 
 
-adopted_path, approval_path, review_approval = F.adopted_path, F.approval_path, F.review_approval
+adopted_path = F.adopted_path
 
 
 def _said(errors):
@@ -113,16 +102,15 @@ def _said(errors):
     return '; '.join(f"{e.get('type')}: {e.get('message')}" if type(e) is dict else repr(e) for e in errors)
 
 
-def _producer_receipt(receipt, *, profile, mode, consumer_pid, review=False, interval=None, recorded=None):
-    if not review:
-        RO.prior(receipt['errors'] == [], 'producer errors: '+_said(receipt['errors']), recorded)
-        RO.prior(receipt.get('status') == F.SEALED_STATUS[mode], f"producer status {receipt.get('status')!r}", recorded)
-        RO.prior(receipt.get('final_reserved_bytes') == 0,
-                 f"producer final_reserved_bytes {receipt.get('final_reserved_bytes')!r}", recorded)
+def _producer_receipt(receipt, *, profile, mode, consumer_pid, interval=None):
+    RO.require(receipt['errors'] == [], 'producer errors: '+_said(receipt['errors']))
+    RO.require(receipt.get('status') == F.SEALED_STATUS[mode], f"producer status {receipt.get('status')!r}")
+    RO.require(receipt.get('final_reserved_bytes') == 0,
+               f"producer final_reserved_bytes {receipt.get('final_reserved_bytes')!r}")
     pid = receipt.get('pid')
     before = RO.validate_retained_accounting(receipt.get('compact_retained_before_close'), pid=pid)
     after = RO.validate_retained_accounting(receipt.get('compact_retained_after_close'), pid=pid)
-    RO.prior(RO.retained_release_agrees(before, after), 'producer compact retained scope was not released', recorded)
+    RO.require(RO.retained_release_agrees(before, after), 'producer compact retained scope was not released')
     identities = receipt.get('identities')
     require(type(identities) is dict and set(identities) == {'producer_identity', 'runtime_identity'} and
             identities['producer_identity'] == profile.sha256, 'producer identities differ from its profile')
@@ -130,18 +118,18 @@ def _producer_receipt(receipt, *, profile, mode, consumer_pid, review=False, int
 
 
 def validate_producer_receipt(receipt, *, profile, receipt_sha256, runner, sealed, guard_receipt, guard_control,
-                              consumer_pid, mode, review=False, interval=None,
-                              recorded=None, _runner_sha256=None):
+                              consumer_pid, mode, interval=None,
+                              _runner_sha256=None):
     """Read the sealed producer outcome and its recorded head."""
     number = F.interval_number(mode, interval)
-    pid = _producer_receipt(receipt, profile=profile, mode=mode, consumer_pid=consumer_pid, review=review,
-                            interval=interval, recorded=recorded)
+    pid = _producer_receipt(receipt, profile=profile, mode=mode, consumer_pid=consumer_pid,
+                            interval=interval)
     RO._producer_limits(receipt)
     interval, entry = number, sealed['entry']
     runner_sha = sha256(F.canonical(runner)).hexdigest() if _runner_sha256 is None else _runner_sha256
     expected = {'root': runner['root']} if mode == 'root' else {'advanced_endpoint': runner['advanced_endpoint']}
     return dict(expected, mode=mode, interval=interval, receipt_sha256=receipt_sha256, producer_pid=pid,
-                runner=runner, runner_sha256=runner_sha, sealed=sealed, entry=entry, review=review)
+                runner=runner, runner_sha256=runner_sha, sealed=sealed, entry=entry)
 
 
 def _parent_evidence(directory, number):
@@ -159,18 +147,13 @@ def _load_parent_evidence(directory, producer):
     producer['parent_widths'], producer['parent_balance'] = _parent_evidence(directory, number)
 
 
-def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, review=False, interval=None,
-                    reuse=None, recorded=None):
+def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, interval=None):
     """Store-free preflight using the pinned receipt, guard and durable records."""
     row = profile.record()
     number = F.interval_number(mode, interval)
     output, store_directory = F.mode_output(row, mode, interval), Path(row['store_directory'])
     receipt, receipt_pin = OR.read_json(RUN.ordinary(output/'run.json'), limit=RO.MAX_RECEIPT,
                                         pin=RUN._sha(receipt_sha256))
-    if reuse is not None:
-        reuse['record']['miss'] = reuse['record']['miss'] or REUSE.identity_miss(reuse, receipt.get('identities'))
-        if reuse['record']['miss']:
-            return None     # nothing more of the previous run is read; the caller reports the miss
     guard, _ = OR.read_json(RUN.ordinary(output/'run.guard.json'), limit=RUN.MAX_CONFIG)
     control = RO._bounded_json(output/'run.guard-control.json')
     require(not (output/'run.guard-abort.json').exists() and not (output/'run.cancel').exists(),
@@ -186,11 +169,10 @@ def producer_inputs(profile, *, sources, mode, receipt_sha256, consumer_pid, rev
     (runner, runner_pin), (sealed, _) = records
     expected = validate_producer_receipt(receipt, profile=profile, receipt_sha256=receipt_pin, runner=runner,
         sealed=sealed, guard_receipt=guard, guard_control=control, consumer_pid=consumer_pid, mode=mode,
-        review=review, interval=interval,
-        recorded=recorded,
+        interval=interval,
         _runner_sha256=runner_pin)
     expected['closed_graph_capture'] = receipt.get('closed_graph_capture')
-    expected['run_settings'] = receipt.get('run_settings')      # for finalise's report; absent in older receipts
+    expected['run_settings'] = receipt.get('run_settings')      # absent in older receipts
     return expected
 
 
@@ -199,26 +181,9 @@ def _producer_inputs_retry(profile, **kwargs):
     return OG._retry_sharing(lambda: producer_inputs(profile, **kwargs), 'producer input records')
 
 
-def _reader_options(profile, *, mode, interval, producer_receipt_sha256, review, overlap_spec,
-                    fallback, fallback_claim_sha256, full_core=False):
-    if overlap_spec is not None:
-        require(full_core, 'overlap reader requires explicit --full-core')
-        if type(overlap_spec) is str:
-            overlap_spec = OR.decode_spec(overlap_spec)
-        require(producer_receipt_sha256 is None and review is False and not fallback,
-                'overlap reader defers its producer pin and cannot review or fall back')
-        require(overlap_spec['attempt'] == str(Path(profile.record()['output_directory']).resolve()) and
-                overlap_spec['stage'] == mode and overlap_spec['interval'] == F.interval_number(mode, interval) and
-                overlap_spec['profile_sha256'] == profile.sha256,
-                'overlap specification differs from this profile, attempt or stage')
-    else:
-        require(is_sha256(producer_receipt_sha256), 'normal reader requires an exact producer receipt pin')
-    return overlap_spec
-
-
 def records_only(mode, producer, full_core):
-    """Records-only by default; missing interval widths recover widths without proofs; full workflow proof requires --full-core or review."""
-    return (not full_core and not producer['review']
+    """Records-only by default; missing interval widths recover widths without proofs; full workflow proof requires --full-core."""
+    return (not full_core
             and (mode == 'root' or 'widths' in producer['runner']))
 
 
@@ -286,45 +251,17 @@ def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, 
         save()
 
 
-def _fallback_binding(row, mode, interval, pin):
-    original = reader_output(row, mode, interval)
-    target = reader_output(row, mode, interval, fallback=True)
-    return OR.validate_fallback_claim(original/'sequential-fallback.claim.json', pin=pin,
-                                      original=original, directory=target, receipt_limit=RO.MAX_RECEIPT)
-
-
-def _read_store(row, reuse):
-    """The store this reader reads: under reuse, the previous run's."""
-    return Path((row if reuse is None else reuse['previous'].record())['store_directory'])
-
-
-def _reader_status(errors, mode, reuse):
-    return ('FAILED' if errors else WORKLOAD_STATUS[mode] if reuse is None else
-            REUSE.MISS_STATUS if reuse['record']['miss'] else REUSE.STATUS)
-
-
-def _missed(reuse):
-    return reuse is not None and reuse['record']['miss'] is not None
-
-
 def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mode, start_gate=None,
-                          overlap_spec=None, fallback=False, fallback_claim_sha256=None, scope_state=None,
-                          reuse=None, full_core=False):
+                          scope_state=None, full_core=False):
     """Fresh-process reader core; call under the live guard. ``start_gate``: the
     launcher's start_gate decision (encoded), admitted again here against this process's free memory."""
     require(type(profile) is F.FreshProfile and type(sources) is F.FreshSources and sources.profile is profile,
             'sources of this profile required')
-    if type(overlap_spec) is str:
-        overlap_spec = OR.decode_spec(overlap_spec)
-    number = overlap_spec['interval'] if overlap_spec is not None else producer['interval']
-    overlap_spec = _reader_options(profile, mode=mode, interval=_explicit(number),
-        producer_receipt_sha256=None if producer is None else producer['receipt_sha256'],
-        review=False if producer is None else producer['review'], overlap_spec=overlap_spec,
-        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, full_core=full_core)
+    require(is_sha256(producer['receipt_sha256']), 'normal reader requires an exact producer receipt pin')
     row = profile.record()
-    records = overlap_spec is None and records_only(mode, producer, full_core)
-    recover_widths = (not records and overlap_spec is None and not full_core
-                      and not producer['review'] and mode == 'interval'
+    records = records_only(mode, producer, full_core)
+    recover_widths = (not records and not full_core
+                      and mode == 'interval'
                       and 'widths' not in producer['runner'])
     bound = {name: sources.module(name) for name in
              (('compact_restart_store',) if records else (F.DRIVER, *F.FRESH_MODULES))}
@@ -348,11 +285,9 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
     record.update(guard_limits=selected_limits, start_gate=admitted,
                   memory_at_start={'available_bytes': available},
                   production_acceptance=False)                 # interpreter_gate recorded the launch environment
-    store_directory = _read_store(row, reuse)
+    store_directory = Path(row['store_directory'])
     catalog = store_directory/F.CATALOG
-    review = False if producer is None else producer['review']
-    checks = dict.fromkeys(RECORDS_CHECKS[mode] if records else REVIEW_CHECKS if review else CHECKS[mode], False)
-    record['review_only'] = review
+    checks = dict.fromkeys(RECORDS_CHECKS[mode] if records else CHECKS[mode], False)
     scope = RUN.new_retained_scope(budget)
     if scope_state is not None:
         scope_state['scope'] = scope
@@ -369,20 +304,10 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
             contexts.enter_context(COLD_BRIDGE.selected())
             guard.phase('rebuild-fresh-admission')
             admission = FRESH.admission(m, budget=budget, artifacts=output, phase=guard.phase, start_state=False)
-            if overlap_spec is not None:
-                a, producer = contexts.enter_context(OR.admitted_before_gate(
-                    admission=admission, spec=overlap_spec, record=record, save=save, guard=guard,
-                    producer_inputs=lambda pin: _producer_inputs_retry(profile, sources=sources, mode=mode,
-                        receipt_sha256=pin, consumer_pid=os.getpid(), review=False, interval=_explicit(number)),
-                    memory_admit=lambda free: SG.child_admit(start_gate, free),
-                    available_memory=MONITOR.free_memory))
-            else:
-                a = contexts.enter_context(admission)
-                # Comparable normal readers use the same admission ordering and
-                # repeat the unchanged prediction immediately before pending access.
-                guard.check(force=True)
-                record['memory_before_open_pending'] = SG.child_admit(start_gate, MONITOR.free_memory())
-                save()
+            a = contexts.enter_context(admission)
+            guard.check(force=True)
+            record['memory_before_open_pending'] = SG.child_admit(start_gate, MONITOR.free_memory())
+            save()
             _load_parent_evidence(store_directory, producer)
             record['initial_admission'] = {'route': 'restored-from-root'}
             entry, runner, sealed = producer['entry'], producer['runner'], producer['sealed']
@@ -423,10 +348,7 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                             _, mesh_scope = WG._successor_records(workflow, table, None, prove=False)
                             WG._mesh(workflow, mesh_scope, table, prove=False)
                         else:
-                            # Streaming fills the width table. A review verdict also carries these identities.
                             record['record_identities'] = successor_record_identities(workflow, table, proofs)
-                            if review:
-                                checks['compact_record_identities_recorded'] = True
                         if not recover_widths:
                             record['evidence'] = {'root' if mode == 'root' else 'endpoint': workflow.inspect()}
                         record['widths'] = table.wire()
@@ -465,79 +387,14 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 active_error.add_note('Retained scope finalisation also failed: '+repr(release_error))
 
 
-def _explicit(number):
-    """The --interval argument naming ``number``: none for the root and interval 1."""
-    return None if number <= 1 else number
-
-
-@contextmanager
-def _reader_admission(profile, reuse_previous, previous=None):
-    stores = [profile.record()['store_directory']]
-    if reuse_previous is not None:
-        if previous is None:
-            previous = F.FreshProfile.read(reuse_previous[0], reuse_previous[1], profile.save_root, profile.moved_from)    # #126
-        stores.append(previous.record()['store_directory'])
-    with admitted(stores):
-        yield previous
-
-
-def _protected_reader(function):
-    @wraps(function)
-    def protected(profile, *args, **kwargs):
-        with _reader_admission(profile, kwargs.get('reuse_previous'), kwargs.get('_previous')) as previous:
-            return function(profile, *args, **dict(kwargs, _previous=previous))
-    return protected
-
-
-@_protected_reader
-def command(profile, python, *, mode, producer_receipt_sha256, review=False, start_gate=None, interval=None,
-            overlap_spec=None, fallback=False, fallback_claim_sha256=None, reuse_previous=None,
-            record_failed_prior=False, _previous=None, run_profile=frozenset(), full_core=False):
-    """Store-free preflight and the guarded argv; never launches. ``start_gate`` goes last."""
-    sources = F.FreshSources(profile)
-    recorded = _recording(sources, record_failed_prior)
-    reuse = None if reuse_previous is None else REUSE.plan(profile, sources, *reuse_previous, previous=_previous)
-    if _missed(reuse):
-        return REUSE.miss_exit(reuse)
-    overlap_spec = _reader_options(profile, mode=mode, interval=interval,
-        producer_receipt_sha256=producer_receipt_sha256, review=review, overlap_spec=overlap_spec,
-        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, full_core=full_core)
-    if overlap_spec is None:
-        _producer_inputs_retry(profile if reuse is None else reuse['previous'], sources=sources, mode=mode,
-                               receipt_sha256=producer_receipt_sha256, consumer_pid=os.getpid(), review=review,
-                               interval=interval, reuse=reuse, recorded=recorded)
-        if _missed(reuse):
-            return REUSE.miss_exit(reuse)
-    row = profile.record()
-    if fallback:
-        _fallback_binding(row, mode, interval, fallback_claim_sha256)
-    output = reader_output(row, mode, interval, fallback=fallback)
-    RUN.ordinary(output.parent, directory=True)
-    guard = sources.path(row['modules']['private_heat_continuation_guard_r3'])
-    python = str(RUN.ordinary(python))
-    options = bytecode_options(protect_sources=True)
-    return [python, *options, str(guard), '--launch', '--output', str(output/'reopen.json'), '--diagnostic-reader-integrity', '--',
-            *_workload_argv(profile, python, options, mode=mode, producer_receipt_sha256=producer_receipt_sha256,
-                            review=review, start_gate=start_gate, interval=interval, overlap_spec=overlap_spec,
-                            fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, reuse_previous=reuse_previous,
-                            record_failed_prior=record_failed_prior, run_profile=run_profile, full_core=full_core)]
-
-
-def _workload_argv(profile, python, options, *, mode, producer_receipt_sha256, start_gate, interval=None, review=False,
-                   overlap_spec=None, fallback=False, fallback_claim_sha256=None, reuse_previous=None,
-                   record_failed_prior=False, run_profile=frozenset(), full_core=False):
+def _workload_argv(profile, python, options, *, mode, producer_receipt_sha256, start_gate, interval=None,
+                   run_profile=frozenset(), full_core=False):
     return [python, *options, '-s', '-P', str(Path(__file__).resolve()), '--workload', '--profile', str(profile.path), '--profile-sha256', profile.sha256,
             *profile.save_root_words(), '--mode', mode,
-            *(['--producer-receipt-sha256', producer_receipt_sha256] if overlap_spec is None else
-              ['--overlap-spec', OR.encode_spec(overlap_spec)]), *(['--review'] if review else []),
+            '--producer-receipt-sha256', producer_receipt_sha256,
             *(['--full-core'] if full_core else []),
-            *(['--reader-fallback', '--fallback-claim-sha256', fallback_claim_sha256] if fallback else []),
             *(['--interval', str(interval)] if interval is not None else []),
-            *([] if reuse_previous is None else
-              ['--reuse-previous-run', str(reuse_previous[0]), '--reuse-previous-run-sha256', reuse_previous[1],
-               *(['--reuse-identity-override'] if reuse_previous[2] else [])]),
-            *(['--record-failed-prior'] if record_failed_prior else []),
-            *profiling.profile_words(run_profile.intersection(('stacks', 'tree'))),
+            *profiling.profile_words(run_profile),
             *([SG.ARGUMENT, SG.encode(start_gate)] if start_gate is not None else [])]
 
 
@@ -569,25 +426,16 @@ def _reader_error(error):
                 'reporting_error': type(reporting_error).__name__}
 
 
-@_protected_reader
-def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gate=None, interval=None,
-              overlap_spec=None, fallback=False, fallback_claim_sha256=None, reuse_previous=None,
-              record_failed_prior=False, _previous=None, full_core=False):
+@protect_profile
+def _workload(profile, *, mode, producer_receipt_sha256, start_gate=None, interval=None,
+              full_core=False):
     sources = F.FreshSources(profile)
-    recorded = _recording(sources, record_failed_prior)
-    reuse = None if reuse_previous is None else REUSE.plan(profile, sources, *reuse_previous, previous=_previous)
-    if _missed(reuse):
-        return REUSE.miss_exit(reuse)
-    overlap_spec = _reader_options(profile, mode=mode, interval=interval,
-        producer_receipt_sha256=producer_receipt_sha256, review=review, overlap_spec=overlap_spec,
-        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, full_core=full_core)
     number = F.interval_number(mode, interval)
-    output = reader_output(profile.record(), mode, interval, fallback=fallback)/'reopen.json'
+    output = reader_output(profile.record(), mode, interval)/'reopen.json'
     record: dict = {'schema': READER_SCHEMA, 'status': 'STARTED', 'pid': os.getpid(), 'profile_sha256': profile.sha256,
                     'producer_receipt_sha256': producer_receipt_sha256, 'mode': mode, 'errors': [],
-                    'production_acceptance': False, 'independent_process_reopen': True, 'review_only': review,
-                    **({'interval': number} if number >= 2 else {}),
-                    **({} if reuse is None else {'reuse_previous_run': reuse['record']})}
+                    'production_acceptance': False, 'independent_process_reopen': True, 'review_only': False,
+                    **({'interval': number} if number >= 2 else {})}
     guard = budget = None
     scope_state = {}
     # The supervisor has already claimed sidecars. Receipt creation is exclusive.
@@ -600,32 +448,14 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
         context = json.loads(os.environ[G.ENV])
         record['reader_guard_binding'] = {'job_name': context['job_name'], 'nonce': guard.nonce,
                                           'parent': guard.identity}
-        if fallback:
-            evidence = _fallback_binding(profile.record(), mode, interval, fallback_claim_sha256)
-            require(evidence['profile_sha256'] == profile.sha256 and evidence['stage'] == mode and
-                    evidence['interval'] == number, 'fallback failure belongs to another profile or stage')
-            record.update(reader_fallback=True, fallback_claim_sha256=fallback_claim_sha256,
-                          fallback_evidence=evidence)
-            save()
-        producer = (None if overlap_spec is not None else
-                    _producer_inputs_retry(profile if reuse is None else reuse['previous'], sources=sources,
-                        mode=mode, receipt_sha256=producer_receipt_sha256, consumer_pid=os.getpid(),
-                        review=review, interval=interval, reuse=reuse, recorded=recorded))
-        if _missed(reuse):   # met only when run without its command's preflight; the finally records the miss
-            return REUSE.miss_exit(reuse)
-        if recorded:  # what this reader accepted of how its producer ended
-            record['recorded'] = recorded
-            save()
+        producer = _producer_inputs_retry(profile, sources=sources, mode=mode, receipt_sha256=producer_receipt_sha256,
+                                          consumer_pid=os.getpid(), interval=interval)
         budget = reopen_fresh_interval(profile, sources=sources, guard=guard, record=record, save=save,
-            producer=producer, mode=mode, start_gate=start_gate, overlap_spec=overlap_spec,
-            fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, scope_state=scope_state,
-            reuse=reuse, full_core=full_core)
+            producer=producer, mode=mode, start_gate=start_gate, scope_state=scope_state, full_core=full_core)
         del producer
         record['status'] = 'VERIFYING_FINALISATION'
     except BaseException as error:  # noqa: BLE001 - every failure, guard aborts included, is recorded
-        RUN._record_workload_failure(
-            record, error, guard, save, format_error=_reader_error,
-            failure_reason=OR.failure_reason if overlap_spec is not None else None)
+        RUN._record_workload_failure(record, error, guard, save, format_error=_reader_error)
     finally:
         # Every post-work failure is retained; none may skip an acquired guard's close.
         try:
@@ -643,48 +473,39 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
                     record['remaining_children'] = []
                 except BaseException as error:  # noqa: BLE001 - preserve close and earlier failures
                     record['errors'].append(_reader_error(error))
-            record['status'] = _reader_status(record['errors'], mode, reuse)
+            record['status'] = 'FAILED' if record['errors'] else WORKLOAD_STATUS[mode]
             save(durable=True)
 
     return 0 if not record['errors'] else 1
 
 
-def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, producer, mode, recorded=None,
-                            full_core=False):
+def validate_reopen_receipt(reopen, *, producer, mode, full_core=False):
     """Pure closed checks of the guarded reader result after its guardian exited."""
     core = reopen.get('reader_core')
     width_recovery = (mode == 'interval' and 'widths' not in producer['runner']
-                      and not full_core and not producer['review'])
+                      and not full_core)
     if core != 'records' or not records_only(mode, producer, full_core):
         require(core == 'full' or (width_recovery and core == 'widths'),
                 'explicit full reader proof required')
         require(reopen.get('status') == WORKLOAD_STATUS[mode] and reopen['errors'] == [],
                 'full reader proof failed' if core == 'full' else 'width recovery reader failed')
     else:
-        RO.prior(reopen.get('status') == WORKLOAD_STATUS[mode], f"reader status {reopen.get('status')!r}", recorded)
-        RO.prior(reopen['errors'] == [], 'reader errors: '+_said(reopen['errors']), recorded)
-    RO.prior(reopen.get('final_reserved_bytes') == 0,
-             f"reader final_reserved_bytes {reopen.get('final_reserved_bytes')!r}", recorded)
+        RO.require(reopen.get('status') == WORKLOAD_STATUS[mode], f"reader status {reopen.get('status')!r}")
+        RO.require(reopen['errors'] == [], 'reader errors: '+_said(reopen['errors']))
+    RO.require(reopen.get('final_reserved_bytes') == 0,
+               f"reader final_reserved_bytes {reopen.get('final_reserved_bytes')!r}")
     pid = reopen.get('pid')
     retained = reopen.get('retained_scope')
     for value in retained.values():
         RO.validate_retained_accounting(value, pid=pid)
     # review S-4: the bytes left after the close and the agreement of the two counts are how the reader ended
-    RO.prior(retained['after_close'].get('retained_bytes') == 0,
-             f"reader retained_bytes after close {retained['after_close'].get('retained_bytes')!r}", recorded)
-    RO.prior(RO.retained_release_agrees(retained['before_close'], retained['after_close']),
-             'independent compact retained scope release counts disagree', recorded)
+    RO.require(retained['after_close'].get('retained_bytes') == 0,
+               f"reader retained_bytes after close {retained['after_close'].get('retained_bytes')!r}")
+    RO.require(RO.retained_release_agrees(retained['before_close'], retained['after_close']),
+               'independent compact retained scope release counts disagree')
 
 
-def _recording(sources, asked):
-    """The list that recorded tests go to, or None. Only a diagnostic tree records."""
-    if not asked:
-        return None
-    require(F.diagnostic_tree(sources), '--record-failed-prior is for diagnostic trees only')
-    return []
-
-
-def _reader_verdict(producer, reopen, reopen_receipt_sha256, status, core, review=False):
+def _reader_verdict(producer, reopen, reopen_receipt_sha256, status, core):
     gate = reopen.get('width_gate')
     return {'schema': F.VERDICT_SCHEMA, 'status': status, 'interval': producer['interval'],
                'entry': producer['entry'], 'runner_record_sha256': producer['runner_sha256'],
@@ -692,121 +513,10 @@ def _reader_verdict(producer, reopen, reopen_receipt_sha256, status, core, revie
                'producer_receipt_sha256': producer['receipt_sha256'], 'reopen_receipt_sha256': reopen_receipt_sha256,
                'reader_pid': reopen['pid'], 'widths': reopen['widths'], 'reader_core': core,
                'retained_balance': reopen['retained_balance'],
-               **({} if gate is None else {'width_gate': gate}),
-               **({'review_only': True, 'preseal_refused': producer['runner']['preseal_refused'],
-                   'record_identities': reopen['record_identities']} if review else {})}
+               **({} if gate is None else {'width_gate': gate})}
 
 
-@_protected_reader
-def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, guard_receipt_sha256,
-             guard_control_sha256, review=False, interval=None,
-             overlap_gate_sha256=None, fallback=False, fallback_claim_sha256=None, reuse_previous=None,
-             record_failed_prior=False, _previous=None, full_core=False):
-    """Store-free acceptance of a completed guarded reader; the exclusive verdict on PASS.
-
-    Under reuse_previous the records are the previous tree's and are tested against its profile;
-    the sources are this tree's.
-
-    A review-only verdict says so: it is evidence for the review, never an adoption by itself.
-    """
-    sources = F.FreshSources(profile)
-    _reader_options(profile, mode=mode, interval=interval, producer_receipt_sha256=producer_receipt_sha256,
-        review=review, overlap_spec=None, fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, full_core=full_core)
-    row = profile.record()
-    output = reader_output(row, mode, interval, fallback=fallback)
-    final = output/'reopen-final.json'
-    errors, verdict_sha256, gate, reuse, recorded, core, differing = [], None, None, None, None, None, None
-    try:
-        recorded = _recording(sources, record_failed_prior)
-        reuse = None if reuse_previous is None else REUSE.plan(profile, sources, *reuse_previous, previous=_previous)
-        if _missed(reuse):
-            return REUSE.miss_exit(reuse)
-        then = profile if reuse is None else reuse['previous']
-        reopen, _ = OR.read_json(output/'reopen.json', pin=reopen_receipt_sha256, limit=RO.MAX_RECEIPT)
-        core = reopen.get('reader_core') if type(reopen) is dict else None
-        producer = _producer_inputs_retry(then, sources=sources, mode=mode, receipt_sha256=producer_receipt_sha256,
-                                          consumer_pid=os.getpid(), review=review, interval=interval,
-                                          reuse=reuse, recorded=recorded)
-        if _missed(reuse):
-            return REUSE.miss_exit(reuse)
-        require(not (output/'reopen.guard-abort.json').exists() and not (output/'reopen.cancel').exists(),
-                'reader was aborted or cancelled')
-        reader_guard, _ = OR.read_json(output/'reopen.guard.json', pin=guard_receipt_sha256)
-        reader_control, _ = OR.read_json(output/'reopen.guard-control.json', pin=guard_control_sha256)
-        validate_reopen_receipt(reopen, guard_receipt=reader_guard,
-            guard_control=reader_control,
-            producer=producer, mode=mode, recorded=recorded,
-            full_core=full_core or overlap_gate_sha256 is not None)
-        differing = RUN.settings_differences(producer['run_settings'], reopen.get('run_settings'))
-        overlap_fields = {'overlap_gate', 'overlap_wait_spec', 'admitted_ahead', 'gate_wait_seconds'}
-        published = OR.gate_path(str(Path(row['output_directory']).resolve()), mode, producer['interval'])
-        require(not (fallback and overlap_gate_sha256 is not None),
-                'fallback finalise cannot carry an overlap gate pin')
-        if fallback:
-            evidence = _fallback_binding(row, mode, interval, fallback_claim_sha256)
-            require(reopen.get('fallback_evidence') == evidence and evidence['profile_sha256'] == profile.sha256 and
-                    evidence['stage'] == mode and evidence['interval'] == producer['interval'],
-                    'fallback claim or original failed-reader evidence changed')
-        else:
-            require('reader_fallback' not in reopen and 'fallback_claim_sha256' not in reopen and
-                    'fallback_evidence' not in reopen, 'ordinary reader cannot carry fallback authority')
-            if overlap_fields.intersection(reopen) or published.exists() or overlap_gate_sha256 is not None:
-                require(is_sha256(overlap_gate_sha256) and not review,
-                        'published overlap requires the explicit complete gate pin and receipt binding')
-                OR.validate_finalise(reopen, memory_validator=SG.admit)
-        gate = reopen.get('width_gate')
-        verdict = _reader_verdict(producer, reopen, reopen_receipt_sha256, F.READER_PASS[mode], core, review)
-        verdict_file = F.verdict_path(Path(row['store_directory']), producer['interval'])
-        verdict_raw = F.canonical(verdict)
-        if os.path.lexists(verdict_file) and RUN.ordinary(verdict_file).read_bytes() == verdict_raw:   # S-3: stopped
-            verdict_sha256 = sha256(verdict_raw).hexdigest()     # before its final record: the same verdict, taken
-        else:
-            verdict_sha256 = F.write_durable(verdict_file, verdict)     # other bytes refuse, as before
-    except Exception as error:  # noqa: BLE001 - the final record carries every refusal
-        errors.append(F._error(error))
-    result = {'schema': FINAL_SCHEMA, 'status': 'FAILED' if errors else F.READER_PASS[mode], 'mode': mode,
-              'profile_sha256': profile.sha256, 'producer_receipt_sha256': producer_receipt_sha256,
-              'reopen_receipt_sha256': reopen_receipt_sha256, 'verdict_sha256': verdict_sha256,
-              'width_gate_passed': None if gate is None else gate['passed'], 'errors': errors,
-              'run_settings_differing': differing,      # reported, never a refusal (#70)
-              **({} if core is None else {'reader_core': core}),
-              **({'overlap_gate_sha256': overlap_gate_sha256} if overlap_gate_sha256 is not None else {}),
-              **({'reader_fallback': True, 'fallback_claim_sha256': fallback_claim_sha256} if fallback else {}),
-              **({'recorded': recorded} if recorded else {}),
-              **({} if reuse is None else {'reuse_previous_run': reuse['record']}),
-              'production_acceptance': False, 'independent_process_reopen': not errors}
-    stream = tempfile.NamedTemporaryFile(
-        mode='w', dir=final.parent, prefix=f'.{final.name[:64]}.', suffix='.tmp',
-        delete=False, encoding='utf-8', newline=None)
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            json.dump(result, stream, indent=2, sort_keys=True, allow_nan=False)
-            stream.write('\n')
-            flush_file(stream)
-        durable_move(temporary, final)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-    print(json.dumps({'status': result['status'], 'verdict_sha256': verdict_sha256,
-                      'width_gate_passed': result['width_gate_passed'], 'errors': errors}), flush=True)
-    return 0 if not errors else 1
-
-
-def adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256=None):
-    """The records adopt_and_promote may use, and nothing else; refuses any inconsistency."""
-    require(is_sha256(verdict_sha256), 'adoption requires an exact verdict pin')
-    verdict = F.read_record(F.verdict_path(store_directory, interval), schema=F.VERDICT_SCHEMA,
-                            expected_sha256=verdict_sha256)
-    runner_pin = verdict.get('runner_record_sha256')
-    require(is_sha256(runner_pin), 'adoption requires a verdict binding the runner record SHA-256')
-    runner = F.read_record(F.runner_record_path(store_directory, interval), schema=F.RUNNER_RECORD_SCHEMA,
-                           expected_sha256=runner_pin)
-    sealed = F.read_record(F.sealed_record_path(store_directory, interval), schema=F.SEALED_SCHEMA)
-    return _validate_adoption(store_directory, interval, verdict_sha256, approval_sha256, verdict, runner, sealed)
-
-
-def _validate_adoption(store_directory, interval, verdict_sha256, approval_sha256, verdict, runner, sealed):
+def _validate_adoption(interval, verdict, runner, sealed):
     runner_pin = verdict['runner_record_sha256']
     entry = sealed.get('entry')
     mode = 'root' if interval == 0 else 'interval'
@@ -820,15 +530,7 @@ def _validate_adoption(store_directory, interval, verdict_sha256, approval_sha25
     require(verdict.get('view_digest') == pending_view_digest(
         sealed['expected_catalog_digest'], CatalogEntry.from_wire(entry)),
         'adoption requires the pending view passed by the reader')
-    review = 'review_only' in runner or 'review_only' in verdict
-    require(review == (approval_sha256 is not None),
-            'only a review-only interval requires and accepts an approval')
-    if review:
-        require(runner.get('review_only') is True and verdict.get('review_only') is True,
-                'review-only runner record and verdict required')
-        require(is_sha256(approval_sha256), 'a review-only interval requires an exact approval pin')
-        review_approval(store_directory, interval, approval_sha256, entry=entry, verdict_sha256=verdict_sha256)
-    return verdict, runner, sealed
+    require('review_only' not in runner and 'review_only' not in verdict, 'cannot adopt a review-only interval')
 
 
 def park_retained_interval(store_directory, aside, interval, *, pins, parent_adopted_pin, scope,
@@ -948,10 +650,7 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
     return pins[adoption.name]
 
 
-_UNSET = object()
-
-
-def publish_closed_graph(row, mode, interval, verdict, *, capture_note=_UNSET):
+def publish_closed_graph(row, mode, interval, *, capture_note):
     """After adoption: give the adopted attempt's staged closed-graph frame its final name.
 
     The producer's own durable record is the request: nothing in the adopting process selects it, so an adoption
@@ -968,10 +667,6 @@ def publish_closed_graph(row, mode, interval, verdict, *, capture_note=_UNSET):
     if not any(output.glob('closed-graph-*.staged-*')):
         return None
     note = capture_note
-    if note is _UNSET:
-        receipt, digest = OR.read_json(RUN.ordinary(output/'run.json'), limit=RO.MAX_RECEIPT)
-        require(digest == verdict.get('producer_receipt_sha256'), 'producer receipt differs from the adopted verdict')
-        note = receipt.get('closed_graph_capture') if type(receipt) is dict else None
     if type(note) is not dict or note.get('written') is not True:
         return None
     staged, final = note.get('file'), note.get('publishes_as')
@@ -984,30 +679,19 @@ def publish_closed_graph(row, mode, interval, verdict, *, capture_note=_UNSET):
     return 'published'
 
 
-@protect_profile
-def adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None):
-    """Promote the sealed interval after its reader PASS, from the durable records only."""
-    F.FreshSources(profile)        # puts the profile's roots on sys.path
-    return _promote_and_adopt(profile, mode=mode, verdict_sha256=verdict_sha256,
-                              approval_sha256=approval_sha256, interval=interval)
-
-
-def _promote_and_adopt(profile, *, mode, verdict_sha256, approval_sha256=None, interval=None,
-                       preloaded=None, closed_graph_capture=_UNSET, memory_limits=None):
+def _promote_and_adopt(profile, *, mode, verdict_sha256, interval, preloaded, closed_graph_capture, memory_limits):
     row = profile.record()
     store_directory, interval = Path(row['store_directory']), F.interval_number(mode, interval)
     path = adopted_path(store_directory, interval)
     done = path.exists()                  # S-4: the record written, the driver not told
-    verdict, runner, sealed = (adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256)
-                               if preloaded is None else preloaded)
+    verdict, runner, sealed = preloaded
     status = ADOPTED_STATUS if verdict['status'] == F.READER_PASS[mode] else F.COMMIT_ADOPTED_STATUS
     entry = sealed['entry']
     from atlas_tectonics._private.codecs import interval_store_set as IS
     from atlas_shared.execution.budgets import WorkBudget
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
     from atlas_tectonics._private.codecs.content_cache import create_retained_scope
-    budget = (WorkBudget(MONITOR.machine_memory()) if memory_limits is None else
-              WorkBudget(memory_limits['logical_budget_bytes'], rss_cap_bytes=memory_limits['rss_bytes']))
+    budget = WorkBudget(memory_limits['logical_budget_bytes'], rss_cap_bytes=memory_limits['rss_bytes'])
     scope = create_retained_scope(budget, process_epoch='fresh-adopt-'+str(os.getpid()))
     catalog = store_directory/F.CATALOG
     try:
@@ -1036,7 +720,7 @@ def _promote_and_adopt(profile, *, mode, verdict_sha256, approval_sha256=None, i
     value = {'schema': ADOPTED_SCHEMA, 'status': status, 'interval': interval, 'entry': entry,
              'catalog_digest': catalog_digest, 'catalog_sha256': catalog_digest,
              'verdict_sha256': verdict_sha256, 'runner_record_sha256': verdict['runner_record_sha256'],
-             'adopter_pid': os.getpid(), **({'review_approval_sha256': approval_sha256} if approval_sha256 else {})}
+             'adopter_pid': os.getpid()}
     if done:                              # S-4: equal but for adopter_pid; the same line again
         earlier, pin = F._hashed_record(path, schema=ADOPTED_SCHEMA)
         require(earlier.keys() == value.keys() and all(earlier[k] == value[k] for k in value if k != 'adopter_pid'),
@@ -1044,7 +728,7 @@ def _promote_and_adopt(profile, *, mode, verdict_sha256, approval_sha256=None, i
     else:
         pin = F.write_durable(path, value)
     try:                                  # the adoption above stands whatever happens to the diagnostic frame
-        graph = publish_closed_graph(row, mode, interval, verdict, capture_note=closed_graph_capture)
+        graph = publish_closed_graph(row, mode, interval, capture_note=closed_graph_capture)
         if graph is not None:
             emit('INFO', f'closed-graph capture: {graph}')
     except Exception as error:
@@ -1069,7 +753,7 @@ def _commit_interval(profile, *, mode, interval, producer_receipt_sha256, gate, 
                 'issued reader verdict differs from this producer')
         if full_core:
             require(verdict.get('reader_core') == 'full', 'full-core requires a full reader verdict')
-        _validate_adoption(path.parent, number, pin, None, verdict, producer['runner'], producer['sealed'])
+        _validate_adoption(number, verdict, producer['runner'], producer['sealed'])
         limits = SG.run_limits(gate)
         require(MONITOR.free_memory() >= limits['free_floor_bytes'], 'adoption free memory floor')
     else:
@@ -1090,10 +774,7 @@ def _commit_interval(profile, *, mode, interval, producer_receipt_sha256, gate, 
         if rc:
             return rc
         reopen, digest = OR.read_json(output/'reopen.json', limit=RO.MAX_RECEIPT)
-        guard, _ = OR.read_json(output/'reopen.guard.json')
-        control, _ = OR.read_json(output/'reopen.guard-control.json')
-        validate_reopen_receipt(reopen, guard_receipt=guard, guard_control=control, producer=producer, mode=mode,
-                                full_core=full_core)
+        validate_reopen_receipt(reopen, producer=producer, mode=mode, full_core=full_core)
         differing = RUN.settings_differences(producer['run_settings'], reopen.get('run_settings'))
         if differing:
             emit('WARNING', f'run settings differ: {differing}')
@@ -1113,95 +794,45 @@ def main(argv=None):
     parser.add_argument('--save-root', help='#126: where a shared or moved save now is')
     parser.add_argument('--mode', choices=MODES, required=True)
     parser.add_argument('--run-profile', default='off')
-    parser.add_argument('--profile-tool', type=Path, help='with --run-profile tree: the sampling profiler executable')
+    parser.add_argument('--profile-tool', help=argparse.SUPPRESS)
     parser.add_argument('--interval', type=int, help='item 21: interval N >= 2 of the interval mode')
     parser.add_argument('--producer-receipt-sha256')
-    parser.add_argument('--reopen-receipt-sha256')
-    parser.add_argument('--guard-receipt-sha256')
-    parser.add_argument('--guard-control-sha256')
-    parser.add_argument('--verdict-sha256')
-    parser.add_argument('--overlap-spec', help='closed store-free admission/wait specification')
-    parser.add_argument('--overlap-gate-sha256', help='required for overlap finalise (including pre-dev855 pairs stopped before finalise), enables full-core checks, '
-                        'checked for SHA-256 syntax and recorded without re-reading the gate file')
-    parser.add_argument('--reader-fallback', action='store_true', help='explicit reviewer-approved sequential sibling')
-    parser.add_argument('--fallback-claim-sha256')
-    parser.add_argument('--review', action='store_true', help='read an interval sealed for review after a pre-seal refusal')
     parser.add_argument('--full-core', action='store_true', help='require an explicit full workflow proof')
-    parser.add_argument('--review-approval-sha256', help='with --adopt: the recorded approval of a review-only interval')
-    parser.add_argument('--reuse-previous-run', type=Path, help='diagnostic: the previous profile to read from')
-    parser.add_argument('--reuse-previous-run-sha256')
-    parser.add_argument('--reuse-identity-override', action='store_true', help='with the reuse pair, override tree')
-    parser.add_argument('--record-failed-prior', action='store_true',
-                        help='diagnostic trees only: record, not refuse, how an earlier step ended (decision 285)')
     action = parser.add_mutually_exclusive_group()
-    for name in ('--launch', '--workload', '--finalise', '--adopt', '--commit-interval'):
+    for name in ('--workload', '--commit-interval'):
         action.add_argument(name, action='store_true')
     parser.add_argument(SG.ARGUMENT, dest='start_gate', help='the launcher\'s start gate decision (--workload)')
     SG.add_arguments(parser)
     args = parser.parse_args(argv)
-    # an omitted pin would be read unpinned: the shared reader compares only a pin it is given
-    require(not args.finalise or all(map(is_sha256, (args.reopen_receipt_sha256, args.guard_receipt_sha256,
-                                                      args.guard_control_sha256))),
-            '--finalise requires the exact reopen, guard and guard-control receipt pins')
-    reusing = args.reuse_previous_run is not None
-    reuse_previous = ((args.reuse_previous_run, args.reuse_previous_run_sha256, args.reuse_identity_override)
-                      if reusing else None)
+    run_profile = profiling.profile_selection(args.run_profile)
+    require('tree' not in run_profile and args.profile_tool is None,
+            'use the reader without tree profiling or --profile-tool (stacks is supported)')
+    require(is_sha256(args.producer_receipt_sha256), 'normal reader requires an exact producer receipt pin')
     gate_args = args.booking_bytes is not None or args.booking_basis is not None
     # Decided before anything is read or made; a launch always needs one, a printed command only if asked.
     gate = (SG.decide(SG.stage_key(args.mode, F.interval_number(args.mode, args.interval)),
                       booking=(args.booking_bytes, args.booking_basis) if gate_args else None)
-            if args.launch or args.commit_interval or gate_args else None)
+            if args.commit_interval or gate_args else None)
     profile = F.FreshProfile.read(args.profile, args.profile_sha256, args.save_root)
-    run_profile = profiling.profile_selection(args.run_profile)
-    if args.launch:
-        profiling.profile_tool(run_profile, args.profile_tool)
-    if args.commit_interval:
-        require(is_sha256(args.producer_receipt_sha256) and not (
-            args.review or args.overlap_spec is not None or args.reader_fallback or reusing
-            or args.record_failed_prior or 'tree' in run_profile or args.profile_tool is not None),
-            '--commit-interval requires a producer pin and a sequential reader without tree profiling')
-    with _reader_admission(profile, reuse_previous) as previous:
+    with admitted((profile.record()['store_directory'],)):
         if args.commit_interval:
             return _commit_interval(profile, mode=args.mode, interval=args.interval,
                                     producer_receipt_sha256=args.producer_receipt_sha256, gate=gate,
                                     full_core=args.full_core, run_profile=run_profile)
-        if args.adopt:
-            return adopt(profile, mode=args.mode, verdict_sha256=args.verdict_sha256,
-                         approval_sha256=args.review_approval_sha256, interval=args.interval)
         if args.workload:
             if profiling.stacks_enabled(run_profile):
                 profiling.start_stacks(Path(profile.record()['output_directory']).parent/'profile-stacks',
                                        'reader-'+args.mode)
             return _workload(profile, mode=args.mode, producer_receipt_sha256=args.producer_receipt_sha256,
-                             review=args.review, start_gate=args.start_gate, interval=args.interval, full_core=args.full_core,
-                             overlap_spec=args.overlap_spec, fallback=args.reader_fallback,
-                             fallback_claim_sha256=args.fallback_claim_sha256, reuse_previous=reuse_previous, _previous=previous,
-                             record_failed_prior=args.record_failed_prior)
-        if args.finalise:
-            return finalise(profile, mode=args.mode, producer_receipt_sha256=args.producer_receipt_sha256,
-                            reopen_receipt_sha256=args.reopen_receipt_sha256,
-                            guard_receipt_sha256=args.guard_receipt_sha256, guard_control_sha256=args.guard_control_sha256,
-                            review=args.review, full_core=args.full_core,
-                            interval=args.interval, overlap_gate_sha256=args.overlap_gate_sha256,
-                            fallback=args.reader_fallback, fallback_claim_sha256=args.fallback_claim_sha256,
-                            reuse_previous=reuse_previous, _previous=previous, record_failed_prior=args.record_failed_prior)
-        argv = command(profile, sys.executable, mode=args.mode, producer_receipt_sha256=args.producer_receipt_sha256,
-                       review=args.review, start_gate=gate, interval=args.interval, overlap_spec=args.overlap_spec,
-                       full_core=args.full_core,
-                       fallback=args.reader_fallback, fallback_claim_sha256=args.fallback_claim_sha256,
-                       reuse_previous=reuse_previous, _previous=previous, record_failed_prior=args.record_failed_prior, run_profile=run_profile)
-        if argv == REUSE.REUSE_MISS_EXIT:   # a reuse miss, already printed: nothing is launched
-            return argv
-        output = reader_output(profile.record(), args.mode, args.interval, fallback=args.reader_fallback)
-        argv = profiling.profile_command(run_profile, argv, raw_path=output/'profile-tree.raw',
-                                         executable=args.profile_tool)
-        print(json.dumps({'status': 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION', 'command': argv,
+                             start_gate=args.start_gate, interval=args.interval, full_core=args.full_core)
+        sources = F.FreshSources(profile)
+        _producer_inputs_retry(profile, sources=sources, mode=args.mode, receipt_sha256=args.producer_receipt_sha256,
+                               consumer_pid=os.getpid(), interval=args.interval)
+        command = [sys.executable, *bytecode_options(protect_sources=True), '-s', '-P', str(Path(__file__).resolve()),
+                   '--commit-interval', *(sys.argv[1:] if argv is None else argv)]
+        print(json.dumps({'status': 'SOURCE_BOUND_COMMAND_ONLY_NOT_ADMISSION', 'command': command,
                           'production_acceptance': False}), flush=True)
-        if not args.launch:
-            return 0
-        SG.admit(gate, MONITOR.free_memory())
-        output.mkdir(exist_ok=False)
-        return subprocess.call(argv, env=RUN.launch_environment(), cwd=output)
+        return 0
 
 
 if __name__ == '__main__':

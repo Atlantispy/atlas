@@ -2,6 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-only
 """
 from contextlib import closing, nullcontext, redirect_stdout
+from functools import partial
 from hashlib import sha256
 from io import StringIO
 import json
@@ -139,7 +140,7 @@ class FreshReaderTests(unittest.TestCase):
                 with pending(entry, head, sealed['expected_catalog_digest']) as view:
                     self.assertEqual(view.pending_entry.head, head)
 
-    def test_guarded_command_carries_the_request_to_the_child_and_finaliser(self):
+    def test_preview_forwards_full_core_to_commit_supervisor(self):
         pin = 'a'*64
         words = ['--profile', 'profile.json', '--profile-sha256', pin, '--mode', 'root',
                  '--producer-receipt-sha256', pin]
@@ -148,39 +149,36 @@ class FreshReaderTests(unittest.TestCase):
                                modules={'private_heat_continuation_guard_r3': 'guard.py'})
             with (patch.object(F.FreshProfile, 'read', return_value=profile),
                   patch.object(F, 'FreshSources', return_value=NS(path=Path)),
-                  patch.object(reader, '_producer_inputs_retry'), patch.object(reader, '_workload') as child,
-                  patch.object(reader, 'finalise') as finalise):
+                  patch.object(reader, '_producer_inputs_retry'),
+                  patch.object(reader, 'admitted', return_value=nullcontext()),
+                  patch.object(reader.SG, 'decide'),
+                  patch.object(reader, '_commit_interval', return_value=0) as commit):
                 for options in ([], ['--full-core']):
                     with redirect_stdout(StringIO()) as output:
                         self.assertEqual(reader.main(words+options), 0)
                     command = json.loads(output.getvalue())['command']
-                    reader.main(command[command.index('--workload'):])
-                    self.assertIs(child.call_args.kwargs['full_core'], bool(options))
-                    reader.main(words+options+['--finalise', '--reopen-receipt-sha256', pin,
-                                '--guard-receipt-sha256', pin, '--guard-control-sha256', pin])
-                    self.assertIs(finalise.call_args.kwargs['full_core'], bool(options))
+                    self.assertEqual(reader.main(command[command.index('--commit-interval'):]), 0)
+                    self.assertIs(commit.call_args.kwargs['full_core'], bool(options))
 
     def test_routing(self):
         for mode in ('root', 'interval'):
-            producer = dict(review=False, runner={'widths': {}})
+            producer = dict(runner={'widths': {}})
             self.assertTrue(reader.records_only(mode, producer, False))
             self.assertFalse(reader.records_only(mode, producer, True))
-        self.assertFalse(reader.records_only('interval', dict(producer, review=True), False))
         self.assertFalse(reader.records_only('interval', dict(producer, runner={}), False))
 
     def test_full_receipt_cannot_record_past_a_failed_proof(self):
         with _scope() as scope:
             before = reader.RO.retained_accounting(scope)
         retained = dict(before_close=before, after_close=reader.RO.retained_accounting(scope))
-        for mode, review in (('root', False), ('interval', False), ('interval', True)):
-            checks = dict.fromkeys(reader.REVIEW_CHECKS if review else reader.CHECKS[mode], True)
-            producer = dict(review=review, runner=dict(widths={}))
+        for mode in ('root', 'interval'):
+            checks = dict.fromkeys(reader.CHECKS[mode], True)
+            producer = dict(runner=dict(widths={}))
             receipt = dict(reader_core='full', independent_checks=checks, status=reader.WORKLOAD_STATUS[mode],
                            retained_balance={'status': 'not_applicable'},
                            errors=[], final_reserved_bytes=0, retained_scope=retained)
             def validate(**changes):
-                reader.validate_reopen_receipt(dict(receipt, **changes), guard_receipt={}, guard_control={},
-                    producer=producer, mode=mode, recorded=[], full_core=True)
+                reader.validate_reopen_receipt(dict(receipt, **changes), producer=producer, mode=mode, full_core=True)
             validate()
             for change in (dict(reader_core='records'),
                            dict(status='FAILED', errors=[dict(type='ProofFailure', message='failed')])):
@@ -201,7 +199,7 @@ class FreshReaderTests(unittest.TestCase):
                     directory/F.CATALOG, scope=scope, **runner) as store:
                 store.put(key, {'x': np.ones(1)}, {'exterior_owner': {}})
                 sealed = store.seal_pending(key, record_head=lambda ref: runner.update(head=ref))
-            producer = dict(runner=runner, sealed=sealed, entry=sealed['entry'], interval=0, review=False,
+            producer = dict(runner=runner, sealed=sealed, entry=sealed['entry'], interval=0,
                             receipt_sha256='a'*64)
             def refuse(*_):
                 self.assertTrue(compact_contracts.proving())
@@ -238,69 +236,41 @@ class FreshReaderTests(unittest.TestCase):
         record = {}
         with (patch.object(CollarWorkflow, 'open', return_value=nullcontext(NS(_head={}, inspect=lambda: {}))),
               patch.object(reader, 'root_record_identities', return_value={})):
-            profile, producer, budget = self._read_pending_root(record)
+            _, producer, budget = self._read_pending_root(record)
         self.assertEqual(record['reader_core'], 'full')
         self.assertEqual(record['retained_balance'], {'status': 'not_applicable'})
         record.update(status=reader.WORKLOAD_STATUS['root'], errors=[], final_reserved_bytes=budget.reserved_bytes, pid=1)
         pin = producer['receipt_sha256']
-        producer.update(runner_sha256=pin, run_settings=None)
-        with tempfile.TemporaryDirectory() as tmp:
-            store = Path(tmp)/'store'
-            store.mkdir()
-            profile = _profile(store_directory=str(store), output_directory=tmp)
-            reader.reader_output(profile.record(), 'root').mkdir()
-            with (patch.object(F, 'FreshSources'), patch.object(reader, '_producer_inputs_retry', return_value=producer),
-                  patch.object(reader.OR, 'read_json', side_effect=[(record, pin), ({}, pin), ({}, pin)]),
-                  redirect_stdout(StringIO()) as output):
-                code = reader.finalise(profile, mode='root', producer_receipt_sha256=pin, full_core=True,
-                    reopen_receipt_sha256=pin, guard_receipt_sha256=pin, guard_control_sha256=pin)
-            self.assertEqual(code, 0, output.getvalue())
-            verdict = F.read_record(F.verdict_path(store, 0), schema=F.VERDICT_SCHEMA,
-                                    expected_sha256=json.loads(output.getvalue())['verdict_sha256'])
-            self.assertEqual(verdict['retained_balance'], record['retained_balance'])
+        producer.update(runner_sha256=pin, run_settings=None, closed_graph_capture=None)
+        # Each commit starts without an issued verdict so both exercise the guarded child path.
+        for receipt in (record, dict(record, reader_core='records')):
+            with self.subTest(core=receipt['reader_core']), tempfile.TemporaryDirectory() as tmp:
+                store = Path(tmp)/'store'
+                store.mkdir()
+                profile = _profile(store_directory=str(store), output_directory=tmp)
+                with (patch.object(F, 'FreshSources') as sources,
+                      patch.object(reader, '_producer_inputs_retry', return_value=producer),
+                      patch.object(reader.SG, 'admit', return_value={'gate_bytes': 1}),
+                      patch.object(reader.MONITOR, 'free_memory', return_value=8 << 30),
+                      patch.object(reader.RUN, 'launch_environment', return_value=reader.os.environ.copy()),
+                      patch.object(reader.OR, 'read_json', return_value=(receipt, pin)),
+                      patch.object(reader, '_promote_and_adopt', return_value=0) as adopt):
+                    supervise = sources.return_value.module.return_value.supervise
+                    supervise.return_value = 0
+                    verdict_path = F.verdict_path(store, 0)
 
-    def test_recording_finaliser_refuses_unclosed_records_balance(self):
-        pin = 'a'*64
-        with tempfile.TemporaryDirectory() as tmp:
-            store = Path(tmp)/'store'
-            store.mkdir()
-            profile = _profile(store_directory=str(store), output_directory=tmp)
-            reader.reader_output(profile.record(), 'interval').mkdir()
-            producer = dict(review=False, runner={'widths': {}}, interval=1, entry={}, runner_sha256=pin,
-                            run_settings=None)
-            with _scope() as scope:
-                before = reader.RO.retained_accounting(scope)
-            receipt = dict(status='FAILED', errors=[{'message': 'imbalance'}],
-                           retained_balance=dict(status='recorded', interval_balance=dict(
-                               conservation=dict(accounted_closed=False))),
-                           independent_checks=dict.fromkeys(reader.RECORDS_CHECKS['interval'], True),
-                           retained_scope=dict(before_close=before, after_close=reader.RO.retained_accounting(scope)),
-                           final_reserved_bytes=0, pid=1, widths={}, view_digest=pin, accepted_catalog_digest=pin)
-            with (patch.object(F, 'FreshSources', return_value=NS(profile=profile)),
-                  patch.object(reader, '_producer_inputs_retry', return_value=producer),
-                  patch.object(reader.OR, 'read_json', side_effect=[(receipt, pin), ({}, pin), ({}, pin)]),
-                  redirect_stdout(StringIO()) as output):
-                code = reader.finalise(profile, mode='interval', producer_receipt_sha256=pin,
-                    reopen_receipt_sha256=pin, guard_receipt_sha256=pin, guard_control_sha256=pin,
-                    record_failed_prior=True)
-            self.assertEqual(code, 1)
-            self.assertEqual(json.loads(output.getvalue())['errors'][0]['message'],
-                             'explicit full reader proof required')
-            self.assertFalse(F.verdict_path(store, 1).exists())
+                    commit = partial(reader._commit_interval, profile, mode='root', interval=None,
+                                     producer_receipt_sha256=pin, gate=None, full_core=True)
 
-    def test_overlap_finalise_refuses_records_only(self):
-        pin = 'a'*64
-        with tempfile.TemporaryDirectory() as tmp:
-            profile = _profile(store_directory=str(Path(tmp)/'store'), output_directory=tmp)
-            reader.reader_output(profile.record(), 'root').mkdir()
-            reads = [({'reader_core': 'records'}, pin), ({}, pin), ({}, pin)]
-            with (patch.object(F, 'FreshSources'), patch.object(reader.OR, 'read_json', side_effect=reads),
-                  patch.object(reader, '_producer_inputs_retry', return_value={'review': False}),
-                  redirect_stdout(StringIO()) as output):
-                status = reader.finalise(profile, mode='root', producer_receipt_sha256=pin,
-                    reopen_receipt_sha256=pin, guard_receipt_sha256=pin, guard_control_sha256=pin,
-                    overlap_gate_sha256=pin)
-            self.assertEqual(status, 1)
-            result = json.loads(output.getvalue())
-            self.assertIsNone(result['verdict_sha256'])
-            self.assertEqual(result['errors'][0]['message'], 'explicit full reader proof required')
+                    if receipt['reader_core'] == 'records':
+                        with self.assertRaisesRegex(reader.ReaderRefused, 'explicit full reader proof required'):
+                            commit()
+                        self.assertFalse(verdict_path.exists())
+                        adopt.assert_not_called()
+                    else:
+                        self.assertEqual(commit(), 0)
+                        verdict = F.read_record(verdict_path, schema=F.VERDICT_SCHEMA,
+                                                expected_sha256=adopt.call_args.kwargs['verdict_sha256'])
+                        self.assertEqual(verdict['retained_balance'], record['retained_balance'])
+                        self.assertEqual(verdict['reader_core'], 'full')
+                    self.assertIn('--full-core', supervise.call_args.args[1])

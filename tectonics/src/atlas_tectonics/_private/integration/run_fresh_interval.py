@@ -60,7 +60,7 @@ from atlas_tectonics._private.integration import start_gate as SG
 from atlas_tectonics._private.integration.geometry import reader_overlap_gate as OG
 from atlas_tectonics.integration.parallel.worker_bootstrap import bytecode_options
 from atlas_tectonics._private.integration.interval_admission import admitted, protect_profile
-from atlas_tectonics.integration.resources import is_sha256, require_sha256
+from atlas_tectonics.integration.resources import require_sha256
 from atlas_shared.machine import resources_monitor as MONITOR
 
 PROFILE_SCHEMA = 'atlas.fresh-interval-profile.v2'
@@ -108,10 +108,6 @@ ADOPTED_STATUS = 'ADOPTED_AFTER_INDEPENDENT_READER'
 COMMIT_READER_PASS = {'root': 'PASS_ROOT_COMMIT_RECORDS', 'interval': 'PASS_INTERVAL_COMMIT_RECORDS'}
 COMMIT_ADOPTED_STATUS = 'ADOPTED_AFTER_COMMIT_RECORDS'
 VERDICT_PASS_STATUSES = {m: frozenset((READER_PASS[m], COMMIT_READER_PASS[m])) for m in MODES}
-# Item 21. The review approval of a review-only interval moved here from reopen_fresh_restart,
-# which aliases it: adoption_inputs verifies it at adoption and sealed_lineage carries its SHA-256.
-REVIEW_APPROVAL_SCHEMA = 'atlas.fresh-interval-review-approval.v1'
-REVIEW_APPROVERS = ('reviewer', 'owner')
 # fresh_interval_driver's and prepared_interval_driver's; test_run_fresh_interval checks all three.
 LINEAGE_SCHEMA = 'atlas.fresh-interval-lineage.v1'
 MAX_RECEIPT = 64 << 20
@@ -145,10 +141,6 @@ def verdict_path(store_directory, interval):
 
 def adopted_path(store_directory, interval):
     return Path(store_directory)/record_name('adopted', interval)
-
-
-def approval_path(store_directory, interval):
-    return Path(store_directory)/record_name('review-approval', interval)
 
 
 def interval_number(mode, interval=None):
@@ -396,32 +388,6 @@ def seal_with_records(store, head_key, *, store_directory, interval, identities,
     record['sealed_awaiting_reader'] = {'path': str(path), 'sha256': write_durable(path, value)}
     save()
     return value
-
-
-def review_approval(store_directory, interval, approval_sha256, *, entry, verdict_sha256):
-    """The conditions for adopting a review-only interval, all required.
-
-    (a) the reader PASS on this exact file (the verdict, checked by the caller);
-    (b) a written diagnosis showing a checker defect, not a data defect;
-    (c) a recorded approval by a recognised approver naming the file SHA-256 and the verdict.
-    A data-integrity cause is quarantined and never adopted: the interval is rerun after the fix.
-    """
-    path = approval_path(store_directory, interval)
-    approval, raw = _read_record(path, REVIEW_APPROVAL_SCHEMA)
-    # Human-written external approval keeps its schema and canonical-encoding checks.
-    require(type(approval) is dict and approval.get('schema') == REVIEW_APPROVAL_SCHEMA,
-            REVIEW_APPROVAL_SCHEMA+' record required: '+str(path))
-    require(canonical(approval) == raw, 'canonical '+REVIEW_APPROVAL_SCHEMA+' record required: '+str(path))
-    require(approval_sha256 is None or sha256(raw).hexdigest() == approval_sha256,
-            'durable record differs from its recorded SHA-256: '+str(path))
-    require(approval.get('interval') == interval and approval.get('file_sha256') == entry['file_sha256'] and
-            approval.get('verdict_sha256') == verdict_sha256 and approval.get('approver') in REVIEW_APPROVERS and
-            type(approval.get('approved_at')) is str and approval['approved_at'],
-            'review approval does not name this sealed file, its reader verdict and an approver')
-    diagnosis = approval.get('diagnosis')
-    require(type(diagnosis) is dict and is_sha256(diagnosis.get('sha256')),
-            'review approval requires a written diagnosis with a valid SHA-256')
-    return approval
 
 
 WIDTH_GATE_V1, WIDTH_GATE_V2 = 'atlas.exact-width-gate.v1', 'atlas.exact-width-gate.v2'

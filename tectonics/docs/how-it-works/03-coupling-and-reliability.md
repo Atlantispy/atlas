@@ -638,28 +638,6 @@ resumed against a stopped run, so the identity check itself was not reached by
 a run; its guard tests cover it. Admission of a store written by an older
 version is not proven by a run. None of this is scientific acceptance.
 
-A diagnostic reader can reuse a previous run's sealed interval. The
-[reuse plan](../../src/atlas_tectonics/_private/integration/reuse_previous_run.py)
-requires two different profile SHA-256 digests. Both profiles must declare
-`qualification_status` as `DIAGNOSTIC_UNCERTIFIED_NO_QUALIFICATION` and agree
-on the workspace, historical inputs and completed-query store setting.
-The reader refuses reuse if any of these conditions fails. The receipt's
-`run_mode` reflects profiling. Neither a `release` label nor the producer's
-`open_proofs` flag rules out reuse on its own. The reuse record carries
-`adoptable: false` and the label `NOT SCIENTIFICALLY PERMISSIBLE`.
-
-When the native roots differ, the reader compares the control case files.
-A difference counts as a cache miss. A missing or mismatched execution
-identity in the previous producer's receipt also counts as a miss unless
-the caller supplies `--reuse-identity-override`. The override applies only
-to that identity comparison. On a miss the reader reports
-`REUSE_MISS_RECOMPUTE` and the reason, then exits with code 76. The caller
-must run its own producer before retrying the ordinary read.
-
-The frozen-code reuse tests (`test_reuse_previous_run_cases.py`,
-`test_reuse_override_proof_r1.py` and `test_reuse_miss_r1.py`) were retired
-in `825db245`, and no live run has exercised a miss.
-
 An interrupted diagnostic root can reuse the component measurements SQLite has
 committed. With `takes_resumed_measurements` enabled, the chain settles the
 released attempt, selects its measurement store and passes the selection to the
@@ -702,11 +680,6 @@ reads its parent's producer receipt for its outcome and memory peaks.
 The parent must have released all reservations. Unless adopted by review,
 it must have sealed successfully with no errors. The parent may have run
 with an earlier profile.
-
-The producer no longer accepts `--record-failed-prior`. Readers and
-finalisers keep that option for their own inputs. They no longer refuse
-an older interval 2 because its producer used the manual override for
-interval 1. The chain driver never requested that override on producers.
 
 The runtime cleanup after dev44 moves repeated work within those existing
 checks. Moving-face geometry reuses data already decoded or assembled

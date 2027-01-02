@@ -46,9 +46,13 @@ The same options work with `prepared`. The optional digest pins the raw UTF-8 fi
 
 For `run chain`, the pinned `CHAIN-CONFIG.json` selects the package, interpreter, profile, producer and reader routes, and stage bookings. Its `environment` maps switch names to strings. Keep `ATLAS_HEAT_WORKERS_STRICT` set to `"1"`. Set the optional top-level boolean `diagnostic_captures` to `true` to request captures from diagnostic producers only.
 
+The driver waits for the producer before starting its reader. Even with `record_failed_steps`, a failed producer or invalid CHECK3 result stops the chain before reader dispatch. Set `record_failed_steps` to false to run a recorded failed producer again. A read or publication failure also stops the chain. A historical failed reader cannot count as a completed step. The chain no longer accepts `overlap` or `reader_files_only` for new work.
+
+For the fresh reader, supply the pinned profile, mode and producer receipt digest. With no action the [reader](../tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py) checks the producer inputs and prints the `--commit-interval` command without admission. To run it, include the reader's `--booking-bytes` and `--booking-basis`. See [promotion recovery](DIAGNOSTIC_RESTART.md#retrying-an-interrupted-interval-promotion) for old saves and proof selection.
+
 Before probing the interpreter the driver checks names against the selected package's [`run_settings.SUPPORTED_VARIABLES`](../shared/src/atlas_shared/execution/run_settings.py), available from `atlas-shared` 0.1.44. Older settings modules without this list accept any upper-case `ATLAS_*` name, so a typo may go unnoticed. Both routes accept `NUMBA_DISABLE_JIT` and `NUMBA_CACHE_DIR`.
 
-Chain children use hash seed 0 and refuse undeclared ambient `ATLAS_*` variables. The [production start gate](../tectonics/src/atlas_tectonics/_private/integration/start_gate.py#L90) requires hash randomisation to be off. The [overlap reader](../tectonics/src/atlas_tectonics/_private/integration/geometry/overlap_reader.py#L160) passes the recorded seed flag to admission at start and before it opens the pending store. This is the Python hash seed, independent of the world seed. The chain discards ambient `NUMBA_DISABLE_JIT` and inherits `NUMBA_CACHE_DIR` unless overridden. It records both switches when present in the child environment. Changing either affects resume eligibility, including when an older journal lacks a value now in use.
+Chain children use hash seed 0 and refuse undeclared ambient `ATLAS_*` variables. The [production start gate](../tectonics/src/atlas_tectonics/_private/integration/start_gate.py#L90) requires hash randomisation to be off. Run the fresh reader with `PYTHONHASHSEED=0` and without `-I` or `-E` so the interpreter honours the seed. This is the Python hash seed, independent of the world seed. The chain discards ambient `NUMBA_DISABLE_JIT` and inherits `NUMBA_CACHE_DIR` unless overridden. It records both switches when present in the child environment. Changing either affects resume eligibility, including when an older journal lacks a value now in use.
 
 Start with `{"schema":"atlas.run-settings.v1"}`. Omitted or null fields use the defaults. The optional fields are:
 
@@ -65,7 +69,7 @@ Start with `{"schema":"atlas.run-settings.v1"}`. Omitted or null fields use the 
 
 With settings supplied, ambient ATLAS variables and NUMBA_DISABLE_JIT are cleared before applying the file and ticket. PYTHON and RUNQ variables pass through. NUMBA_CACHE_DIR is inherited unless explicitly set. The launcher leaves output directories for their owners to create.
 
-Retain the file and its digest to identify these inputs later. The launched runtime records its profile digest, interpreter seed, launch environment, runtime identity and start-gate limits. The fresh, prepared and reopening runtime records each carry a `run_settings` entry: the settings-file SHA-256 the launcher supplied and every settings variable present (resources, arithmetic and interface options, cache paths, artefact and spill directories, closed-graph interval and qualification path). `tools/atlas.py` supplies the digest of the file it applied and removes an inherited one when it applies none, so through it the digest is null without a settings file. A runtime started without `tools/atlas.py` records whatever digest its environment carried. Each reader's final record (`reopen-final.json`) lists in `run_settings_differing` the names whose value differs from its producer's, with `sha256` standing for the file digest; it is null when either record has no entry. The list is a report and refuses nothing: a reader may properly use different resources from its producer.
+Retain the file and its digest to identify these inputs later. The launched runtime records its profile digest, interpreter seed, launch environment, runtime identity and start-gate limits. The fresh, prepared and reopening runtime records each carry a `run_settings` entry: the settings-file SHA-256 the launcher supplied and every settings variable present (resources, arithmetic and interface options, cache paths, artefact and spill directories, closed-graph interval and qualification path). `tools/atlas.py` supplies the digest of the file it applied and removes an inherited one when it applies none, so through it the digest is null without a settings file. A runtime started without `tools/atlas.py` records whatever digest its environment carried. The fresh reader logs differing setting names as a warning after a successful guarded read. A difference alone does not prevent adoption. Prepared readers and older split readers report the differences in `reopen-final.json` under `run_settings_differing`.
 
 ## Installing the private Windows diagnostic pair
 
@@ -141,7 +145,7 @@ The person resuming also needs a Python 3.12 to start the chain driver, and a ch
 `tools/runs/chain_restart.py`.
 
 On the moved copy, the driver used the saved issue record. It did not open the original record, its cited grid
-path or its 19 evidence and provenance paths. The traced IV1 reader, finaliser and adoption recorded no outside
+path or its 19 evidence and provenance paths. The older split IV1 reader, finaliser and adoption recorded no outside
 file access. The IV1 producer, warm and cold, with its heat and interface workers, recorded two kinds of access
 outside the save:
 
@@ -195,6 +199,7 @@ remove entries only from a new measurement, recording the run; never to make a r
 
 A run without `--run-profile` is Release. `--run-profile stages,stacks,tree` picks any of three instruments: stage timings, stack samples, and a whole-process-tree sample.
 `tree` needs `--profile-tool <sampling profiler executable>` (and the tool needs `tree`); the raw file is `profile-tree.raw` in the run's output folder.
+The chain sends `tree` and `--profile-tool` only to the producer. With `tree,stacks`, the reader receives only `stacks`.
 Read it with `python -I -B tools/atlas.py report profile <active|check-share|callers|rows> <raw file> [view arguments]`; this reads a finished file only.
 A `tree` run's recorded command begins with the profiler, so `route2_gate` does not accept it as a peak record: a
 profiled peak is not a booking basis.

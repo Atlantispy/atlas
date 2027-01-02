@@ -38,8 +38,7 @@ Execution only: nothing here enters a scientific result.
 - [`fresh_interval_driver.py`](../../tectonics/src/atlas_tectonics/_private/integration/fresh_interval_driver.py)
   takes a reading and passes it, with policy and stage, to `launch_width`.
 - The [run queue](../../tools/runs/runq.py) uses the monitor and gate for admission.
-- [`reader_overlap_gate.py`](../../tectonics/src/atlas_tectonics/_private/integration/geometry/reader_overlap_gate.py) checks launcher liveness
-  with `process_identity` and `process_alive`; [`windows_workload_job.py`](../../tectonics/src/atlas_tectonics/_private/integration/windows_workload_job.py)
+- [`windows_workload_job.py`](../../tectonics/src/atlas_tectonics/_private/integration/windows_workload_job.py)
   builds its job and process handles on `kernel` and `checked`; [`save_points.py`](../src/atlas_shared/execution/save_points.py)
   flushes and renames durably with `kernel` and `checked`.
 

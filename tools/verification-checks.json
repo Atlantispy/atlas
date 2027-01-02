@@ -4493,14 +4493,14 @@
       "id": "atlas.restart.full-core",
       "module": "atlas_tectonics._private.integration.reopen_fresh_restart",
       "entry_point": "validate_reopen_receipt",
-      "purpose": "Require full core for explicit proof, overlap finalisation or review, and widths or historical full for legacy width recovery, with pass status and no errors.",
+      "purpose": "Require a successful reader receipt with full core for explicit proof and widths or historical full for legacy width recovery.",
       "process": "Fresh interval restart",
       "owner": "Atlas restart reader",
       "consumers": ["Fresh reader finalisation and adoption"],
       "classification": "END_CONSUMER_REQUIRED",
-      "classification_reason": "A records-only or width-recovery receipt cannot satisfy an explicit full proof or review request.",
+      "classification_reason": "A records-only or width-recovery receipt cannot satisfy an explicit full proof request.",
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76","tectonics/docs/how-it-works/06-physical-integration.md"],
-      "execution": {"stages":["Independent reader"],"trigger":"Once at finalisation for fresh readers","release_state":"ON","debug_state":"ON","control":"Explicit --full-core, review, overlap pin or reported full core. New --overlap-spec requires --full-core. Completed historical overlap pairs still finalise. Legacy widthless intervals otherwise report widths with proofs disabled or historical full."},
+      "execution": {"stages":["Independent reader"],"trigger":"After the guarded child exits","release_state":"ON","debug_state":"ON","control":"Explicit --full-core or reported full core. Legacy widthless intervals otherwise report widths with proofs disabled or historical full."},
       "on_failure": "ReaderRefused before verdict publication.",
       "affected_by": ["Fresh profile, endpoint, catalogue and reader receipt contracts"],
       "evidence": ["tectonics/tests/integration/test_fresh_reader_core.py"]
@@ -4509,12 +4509,12 @@
       "id": "atlas.restart.full-core-fixtures",
       "module": "tectonics/tests/integration/test_fresh_reader_core.py",
       "entry_point": "FreshReaderTests and ChainRestartTests.test_full_core_request_survives_reader_restart",
-      "purpose": "Cover records routing, restart, adopted roots, saved owner restoration, stale catalogue pins, full receipt acceptance and overlap downgrade refusal.",
+      "purpose": "Cover records routing, restart, adopted roots, saved owner restoration, stale catalogue pins and full receipt acceptance and downgrade refusal.",
       "process": "Fresh interval restart",
       "owner": "Atlas restart reader",
       "consumers": ["Fresh reader finalisation and adoption"],
       "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Routing contract includes records by default across profiles and new bare overlap configurations, proof-free widths recovery for legacy intervals and refusal of widths under --full-core or --review. Fixtures cover selected branches.",
+      "classification_reason": "Records by default, proof-free width recovery for legacy intervals and refusal of partial receipts under --full-core.",
       "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76","tectonics/docs/how-it-works/06-physical-integration.md"],
       "execution": {"stages":["Independent reader"],"trigger":"Focused invocation or test discovery","release_state":"NOT_APPLICABLE","debug_state":"NOT_APPLICABLE","control":"Python unittest"},
       "on_failure": "Fail the regression suite.",
@@ -5284,7 +5284,7 @@
     },
     {
       "id": "atlas.restart.installed-iv1-receipt",
-      "purpose": "Exercise installed IV1 command construction, --finalise verdict generation and S-4 --adopt recovery with valid and altered pins.",
+      "purpose": "Exercise installed IV1 command construction, S-4 issued verdict recovery and altered producer bindings.",
       "module": "tests/installed_iv1_receipt.py",
       "process": "Installed diagnostic reader qualification",
       "entry_point": "rt/python.exe -I -B tests/installed_iv1_receipt.py",
@@ -5293,13 +5293,13 @@
       "classification": "QUALIFICATION_ONLY",
       "classification_reason": "An in-process JSON test cannot establish pin forwarding through the installed CLI.",
       "execution": {
-        "stages": ["receipt preflight", "finalise", "adoption replay"],
+        "stages": ["receipt preflight", "issued verdict", "adoption replay"],
         "trigger": "After reader argument, receipt or adoption recovery changes, on demand with a completed sequential pilot installed from the revision being checked",
         "release_state": "NOT_APPLICABLE",
         "debug_state": "NOT_APPLICABLE",
         "control": "Explicit invocation with the installed pilot interpreter"
       },
-      "on_failure": "Fail qualification if the command, PASS verdict or adoption pin differs, recovery changes the catalog or adoption record, source records change, or altered producer or verdict pins fail to produce the expected refusals.",
+      "on_failure": "Fail if commands, verdicts or saved adoption pins differ, replay changes the catalogue or adoption, or altered producer bindings are accepted.",
       "affected_by": ["installed pilot revision and layout", "IV1 receipt, verdict and adoption formats", "guarded reader arguments", "S-4 adoption replay", "pin refusal diagnostics"],
       "evidence": ["tests/installed_iv1_receipt.py", "tectonics/src/atlas_tectonics/_private/integration/reopen_fresh_restart.py"]
     },
@@ -5310,7 +5310,7 @@
       "process": "Restart receipt preflight and finalisation",
       "entry_point": "overlap_reader.read_json",
       "owner": "Atlas restart reader",
-      "consumers": ["producer_inputs", "restart finalisation", "fallback claim reader"],
+      "consumers": ["producer_inputs", "interval supervisor"],
       "classification": "END_CONSUMER_REQUIRED",
       "classification_reason": "A mismatched producer receipt pin was accepted during IV1 preflight.",
       "execution": {
@@ -5325,50 +5325,6 @@
       "evidence": [
         "https://github.com/Atlantispy/atlas/issues/71#issuecomment-7656513171",
         "tectonics/tests/integration/test_start_gate_seed.py::StartGateSeedInProcessTests::test_overlap_reader_checks_supplied_json_pin"
-      ]
-    },
-    {
-      "id": "atlas.restart.adoption-verdict-pin",
-      "purpose": "Require the verdict digest before the optional-pin reader opens an adoption verdict.",
-      "module": "atlas_tectonics._private.integration.reopen_fresh_restart",
-      "process": "Adoption and retained interval handling",
-      "entry_point": "adoption_inputs",
-      "owner": "Atlas restart reader",
-      "consumers": ["adopt", "retained interval parking and restoration"],
-      "classification": "END_CONSUMER_REQUIRED",
-      "classification_reason": "Omitting the CLI verdict digest would bypass authentication.",
-      "execution": {
-        "stages": ["verdict consumption"],
-        "trigger": "Each adoption input read",
-        "release_state": "ON",
-        "debug_state": "ON",
-        "control": "Always applied"
-      },
-      "on_failure": "Raise ReaderRefused before opening the verdict.",
-      "affected_by": ["adoption input selection", "verdict pin semantics"],
-      "evidence": ["tectonics/tests/integration/test_start_gate_seed.py::StartGateSeedInProcessTests::test_adoption_requires_verdict_pin_before_read"]
-    },
-    {
-      "id": "atlas.restart.finalise-pins-present",
-      "purpose": "Refuse a reader finalisation launched without all three receipt pins, so no receipt is read unpinned.",
-      "module": "atlas_tectonics._private.integration.reopen_fresh_restart",
-      "process": "Restart finalisation",
-      "entry_point": "reopen_fresh_restart.main",
-      "owner": "Atlas restart reader",
-      "consumers": ["restart finalisation"],
-      "classification": "END_CONSUMER_REQUIRED",
-      "classification_reason": "The shared reader compares only a pin it is given; an omitted pin skipped the comparison.",
-      "execution": {
-        "stages": ["argument handling"],
-        "trigger": "--finalise",
-        "release_state": "ON",
-        "debug_state": "ON",
-        "control": "None"
-      },
-      "on_failure": "Raise ReaderRefused before the profile or any receipt is read.",
-      "affected_by": ["finalise arguments", "receipt pin semantics"],
-      "evidence": [
-        "tectonics/tests/integration/test_start_gate_seed.py::StartGateSeedInProcessTests::test_finalise_refuses_an_omitted_receipt_pin"
       ]
     },
     {
@@ -5442,29 +5398,6 @@
       "on_failure": "Fail the test and resolve the changed selection or refusal.",
       "affected_by": ["atlas.geometry.unique-fallback-circulation", "graph assembly", "surface keys"],
       "evidence": ["tectonics/tests/integration/geometry/test_fallback_circulation.py"]
-    },
-    {
-      "id": "atlas.reader.previous-run-override-profiles",
-      "module": "tests/test_reuse_previous_run.py",
-      "entry_point": "PreviousRunTests.test_override_requires_two_diagnostic_profiles",
-      "purpose": "Refuse an identity override if either profile is non-diagnostic and keep diagnostic reuse non-adoptable.",
-      "process": "Previous-run reader regression",
-      "owner": "Atlas tectonics",
-      "consumers": ["Fresh restart reader"],
-      "classification": "QUALIFICATION_ONLY",
-      "classification_reason": "Unit test of the existing plan boundary after profile loading.",
-      "classification_refs": ["https://github.com/Atlantispy/atlas/issues/76", "docs/SHARED_ENGINEERING.md"],
-      "execution": {
-        "stages": ["repository-root unit tests"],
-        "trigger": "Branch pushes, pull requests and focused local invocation",
-        "release_state": "NOT_APPLICABLE",
-        "debug_state": "NOT_APPLICABLE",
-        "actual_enabled": "ON_WHEN_INVOKED",
-        "control": "Python unittest and .github/workflows/quick-tests.yml"
-      },
-      "on_failure": "Fail the test and investigate the profile gate or adoption flag.",
-      "affected_by": ["reuse_previous_run.plan", "FreshProfile", "diagnostic qualification status"],
-      "evidence": ["tectonics/src/atlas_tectonics/_private/integration/reuse_previous_run.py", "tests/test_reuse_previous_run.py"]
     },
     {
       "id": "atlas.chain.restored-heat-width",
