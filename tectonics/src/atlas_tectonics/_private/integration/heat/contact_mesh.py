@@ -57,18 +57,77 @@ def read(view, plates, *, include_collar=False):
     return {names[i]: plate for i, plate in home.items()}, faces, cuts
 
 
-def contact(home, faces, left, right, axis):
-    """The contact between two plates that turn about this unit axis: a half plane through it, or part of one."""
-    between, normal, middle = [], np.zeros(3), np.zeros(3)
-    for face, (corners, owners) in sorted(faces.items()):
-        if {home.get(cell) for cell, _ in owners} == {left, right}:
-            sign = next(sign for cell, sign in owners if home[cell] == left)
-            between.append([face, 1 if home[owners[0][0]] == left else -1])
-            normal += sign*np.cross(corners[1:-1]-corners[0], corners[2:]-corners[0]).sum(0)
-            middle += corners.mean(0)
-    if not between:
-        raise Refused(f'plates {left} and {right} do not touch')
+def _between(home, faces, pair, pair_faces):
+    if pair_faces is not None:
+        return pair_faces.get(pair, ())
+    return ((face, data) for face, data in sorted(faces.items())
+            if frozenset(home.get(cell) for cell, _ in data[1]) == pair)
+
+
+def _finish(between, normal, middle, axis):
     across = normal/np.linalg.norm(normal)
     away = np.cross(axis, across)
     away *= np.sign(middle@away)/np.linalg.norm(away)
     return Contact(between, across, away)
+
+
+def _add_face(between, normal, middle, home, left, face, corners, owners):
+    between.append([face, 1 if home[owners[0][0]] == left else -1])
+    sign = next(sign for cell, sign in owners if home[cell] == left)
+    normal += sign*np.cross(corners[1:-1]-corners[0], corners[2:]-corners[0]).sum(0)
+    middle += corners.mean(0)
+
+
+def contact(home, faces, left, right, axis, *, pair_faces=None):
+    """The contact between two plates that turn about this unit axis: a half plane through it, or part of one."""
+    between, normal, middle = [], np.zeros(3), np.zeros(3)
+    for face, (corners, owners) in _between(home, faces, frozenset((left, right)), pair_faces):
+        _add_face(between, normal, middle, home, left, face, corners, owners)
+    if not between:
+        raise Refused(f'plates {left} and {right} do not touch')
+    return _finish(between, normal, middle, axis)
+
+
+def meridian(ray, unit):
+    radial = np.asarray(ray, dtype=float)
+    radial -= (radial @ unit)*unit
+    length = np.linalg.norm(radial)
+    if not length:
+        raise Refused('birth ray is collinear with pole')
+    return radial/length
+
+
+def partition_contact_faces(items, branches, *, home=None, allow_unmatched=False):
+    """Each ray owns one meridian half-plane. At birth only the face order and first plate are needed."""
+    from atlas_tectonics.integration.geometry.sphere import ATTACHMENT_BAND_RAD
+
+    planes = {name: (away, np.cross(unit, away)) for name, (_, unit, away) in branches.items()}
+    assigned = {name: [] for name in branches}
+    if home is not None:
+        sums = {name: (np.zeros(3), np.zeros(3)) for name in branches}
+    for face, (corners, owners) in items:
+        band = ATTACHMENT_BAND_RAD*np.linalg.norm(corners, axis=1)
+        hits = []
+        for name, (away, normal) in planes.items():
+            if np.all(np.abs(corners @ normal) <= band):
+                along = corners @ away
+                if np.all(along >= -band) and np.any(along > band):
+                    hits.append(name)
+        if len(hits) > 1:
+            raise Refused(f'colliding contact face {face} matches boundaries {hits}')
+        if not hits:
+            if allow_unmatched:
+                continue
+            raise Refused(f'unassigned contact face {face}')
+        name = hits[0]
+        left = branches[name][0]
+        if home is None:
+            assigned[name].append((face, owners[0]))
+        else:
+            _add_face(assigned[name], *sums[name], home, left, face, corners, owners)
+    for name, between in assigned.items():
+        if not between:
+            raise Refused(f'plates do not touch at {name}')
+        if home is not None:
+            assigned[name] = _finish(between, *sums[name], branches[name][1])
+    return assigned

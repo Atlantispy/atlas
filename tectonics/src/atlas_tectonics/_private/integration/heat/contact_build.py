@@ -12,10 +12,11 @@ from atlas_tectonics._private.integration.coupling.s8_layer import _STOCK_PREFIX
 from atlas_tectonics.integration.geometry.cone_intervals import _cone_dot_bounds
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.integration.resources import select_budget
+from atlas_tectonics.regional.execution3d import _cancel
 from . import contact_background, contact_cells, contact_origins, contact_walls
 from .contact_carry import settle
 from .contact_layer import DIFFUSED, DURATION, HEAT_CAPACITY, Refused, birth_moving, move
-from .contact_mesh import contact, read
+from .contact_mesh import _between, contact, meridian, partition_contact_faces, read
 from .contact_plan import Side, _joint, plate
 from .contact_shares import strain
 
@@ -84,13 +85,7 @@ def born(boundary, kelvin, ring, *, new_k, opening=None, birth_ray=None):
     return row if birth_ray is None else dict(row, birth_ray=[_enc(v) for v in birth_ray])
 
 
-def motion(row, graph, home, faces, duration_s):
-    """How a contact's plates turn in this interval, and the contact itself on this mesh.
-
-    Returns the axis (its length is no matter), the unit axis, the contact, the angle by which the plates near each
-    other, the angle by which the right plate, and the contact with it at a trench, turns away from the left one, and
-    how each plate turns, as exact vectors in rad.
-    """
+def _turn(row, graph):
     rates = graph['trajectory']['segments'][-1]['plate_angular_velocity_rad_s']
     left, right = ([_q(v) for v in rates[plate_id]] for plate_id in row['plates'])
     turn = [a-b for a, b in zip(left, right, strict=True)]
@@ -103,12 +98,91 @@ def motion(row, graph, home, faces, duration_s):
         raise Refused('the plates turn about another axis than at the start')
     unit = np.array([float(v) for v in axis])
     unit /= np.linalg.norm(unit)
-    found = contact(home, faces, *row['plates'], unit)
+    return axis, unit, left, right, turn, trench, apart
+
+
+def _motion(turns, found, duration_s):
+    axis, unit, left, right, turn, trench, apart = turns
     ahead = np.sign(np.cross(unit, found.away)@found.across)
     near, on = (Q(float(np.array([float(v*duration_s) for v in rate])@unit)*ahead) for rate in (turn, right))
     if (near > 0) != trench:
         raise apart
     return axis, unit, found, near, on, [np.array([v*Q(duration_s) for v in rate]) for rate in (left, right)]
+
+
+def motion(row, graph, home, faces, duration_s, *, pair_faces=None):
+    """How a contact's plates turn in this interval, and the contact itself on this mesh.
+
+    Returns the axis (its length is no matter), the unit axis, the contact, the angle by which the plates near each
+    other, the angle by which the right plate, and the contact with it at a trench, turns away from the left one, and
+    how each plate turns, as exact vectors in rad.
+    """
+    turns = _turn(row, graph)
+    found = contact(home, faces, *row['plates'], turns[1], pair_faces=pair_faces)
+    return _motion(turns, found, duration_s)
+
+
+def _motions(group, retired, graph, home, faces, duration_s, ledger, cancel):
+    pairs, sinking, result = {}, set(), {}
+    for name, row in sorted(group['layers'].items()):
+        if row['layer']['kind'] == 'trench':
+            plate_id = row['plates'][0]
+            if plate_id in sinking:
+                raise Refused(f'{name} shares its sinking plate with another trench')
+            sinking.add(plate_id)
+        pairs.setdefault(frozenset(row['plates']), {})[name] = row
+    inactive = {frozenset(p) for p in group.get('equal_joins', ())}
+    inactive.update(frozenset(rec.get('provenance', {}).get('plates', ())) for rec in retired.values())
+    count = len(group['layers'])
+    optional = (ledger.try_reserve(128*len(faces)+256*count, category='s8-contact-index')
+                if count > 1 or inactive.intersection(pairs) else nullcontext(False))
+    with optional as admitted:
+        pair_faces = {} if admitted else None
+        branches, segments = {}, None
+        try:
+            if admitted:
+                for face, data in sorted(faces.items()):
+                    if len(data[1]) == 2:
+                        pair = frozenset(home.get(cell) for cell, _ in data[1])
+                        if pair in pairs:
+                            pair_faces.setdefault(pair, []).append((face, data))
+            for pair, rows in pairs.items():
+                if len(rows) == 1 and pair not in inactive:
+                    _cancel(cancel)
+                    name, row = next(iter(rows.items()))
+                    result[name] = motion(row, graph, home, faces, duration_s, pair_faces=pair_faces)
+                    continue
+                if segments is None:
+                    birth = _q(group['birth_time_s'])
+                    segments = []
+                    for segment in graph['trajectory']['segments']:
+                        start = _q(segment['start_time_s'])
+                        if start >= birth:
+                            segments.append((segment['boundary_angular_velocity_rad_s'], _q(segment['end_time_s'])-start))
+                turns, first_axis = {}, None
+                for name, row in rows.items():
+                    _cancel(cancel)
+                    turns[name] = _turn(row, graph)
+                    axis, unit = turns[name][:2]
+                    if first_axis is not None and any(a*d != b*c for (a, b), (c, d) in
+                                        combinations(zip(axis, first_axis, strict=True), 2)):
+                        raise Refused('contacts on the same pair turn about different axes')
+                    first_axis = axis
+                    total = [sum(_q(rates[name][k])*dt for rates, dt in segments) for k in range(3)]
+                    theta = float(np.array(total, dtype=float) @ unit)
+                    ray = meridian([_q(v) for v in row['birth_ray']], unit)
+                    branches[name] = row['plates'][0], unit, math.cos(theta)*ray + math.sin(theta)*np.cross(unit, ray)
+                    del ray
+                found = partition_contact_faces(_between(home, faces, pair, pair_faces), branches, home=home,
+                                                allow_unmatched=pair in inactive)
+                branches.clear()
+                for name, branch in found.items():
+                    result[name] = _motion(turns[name], branch, duration_s)
+        finally:
+            branches.clear()
+            if admitted:
+                pair_faces.clear()
+    return result
 
 
 _SPARE = 1+1e-10                          # more than all rounding of such sums and chances
@@ -362,9 +436,16 @@ def _contrast(layer, right):
     return _q(layer['T_new'])-_q(layer['T_R' if right else 'T_L'])
 
 
-def _coldest(active, state, graph, names, home, index, source, *, seeds=None, explicit=False):
+def _source_boundaries(graph):
+    return {_STOCK_PREFIX + row['stock_id'].removeprefix(_STOCK_PREFIX): row['stock_lineage']['supply']['boundary_id']
+            for row in graph.get('selected_finite_inventory_volumes') or () if row.get('stock_kind') == 'source'}
+
+
+def _coldest(active, state, graph, names, home, index, source, *, seeds=None, explicit=False, source_boundary=None):
     """Positive shares lower the floor. GL3 also needs the opposite envelope before any folds."""
     from atlas_tectonics.integration.coupling.spatial_owner import _carried_start_cells
+    if source_boundary is None:
+        source_boundary = _source_boundaries(graph)
     previous = _carried_start_cells(state, graph)
     debit, ridge = {}, {}
     if explicit:
@@ -395,13 +476,14 @@ def _coldest(active, state, graph, names, home, index, source, *, seeds=None, ex
                 debit[cell] = debit.get(cell, Q(0))+heat
             elif explicit and cell is not None and heat < 0:
                 credit[cell] = credit.get(cell, 0)-heat
-        for row in group.get('layers', {}).values():
+        for name, row in group.get('layers', {}).items():
             if row['layer']['kind'] == 'ridge':
                 for right, plate_id in enumerate(row['plates']):
                     jump = _contrast(row['layer'], right)
-                    ridge[plate_id] = ridge.get(plate_id, Q(0))+max(Q(0), jump)
-                    if explicit and jump < 0:
-                        cold_ridge[plate_id] = cold_ridge.get(plate_id, 0)-jump
+                    if jump > 0:
+                        ridge[name, plate_id] = jump
+                    elif explicit and jump < 0:
+                        cold_ridge[name, plate_id] = -jump
 
     collar = None
     low = None
@@ -451,8 +533,9 @@ def _coldest(active, state, graph, names, home, index, source, *, seeds=None, ex
             continue
         volume = _q(stock['volume_m3'])
         if volume:
+            bid = source_boundary.get(cell)
             if collect_stock:
-                extra = (max((cold_ridge.get(home.get(to), 0) for to in outlets), default=0)
+                extra = (max((cold_ridge.get((bid, home.get(to)), 0) for to in outlets), default=0)
                          if stock['kind'] == 'source' else 0)
                 energy = collect_exact(cell, volume, stock['exact'], extra*volume*HEAT_CAPACITY)
             else:
@@ -461,7 +544,7 @@ def _coldest(active, state, graph, names, home, index, source, *, seeds=None, ex
                 seeds[cell] = energy/(volume*HEAT_CAPACITY)
             if not outlets:
                 continue
-            contrast = max(ridge.get(home.get(to), Q(0)) for to in outlets) if stock['kind'] == 'source' else Q(0)
+            contrast = max(ridge.get((bid, home.get(to)), Q(0)) for to in outlets) if stock['kind'] == 'source' else Q(0)
             take(cell, energy, volume, contrast)
     if explicit:
         return low or Q(0), max_bg_j, start_mass_kg, sum(density.values(), Q(0))
@@ -565,7 +648,7 @@ def _rounded(layers, motions, graph, home, volume, supports, budget, lease):
 def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=None, births=None,
           stock_outlet_k=None, budget=None, collect_shares=False, supports=None, lease=None,
           explicit=False, donor_partition=None, max_bg_j=None, start_mass_kg=None, rho_sup=None,
-          origin_err=None, cancel=None, **rock):
+          origin_err=None, cancel=None, source_boundary=None, retired_contacts=None, **rock):
     """One group's proved transfers, its record after transport and what the heat step needs, for the layer plan.
 
     ``group['layers']`` maps each contact to its two ``plates``, left first, the ``axis`` they turn about (None before
@@ -595,6 +678,12 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
     Cells without rock at the end of the interval aren't in the end mesh; only those with a start share or a
     trench export enter a plate's plan.
     """
+    _cancel(cancel)
+    ledger = select_budget(budget)
+    if source_boundary is None:
+        source_boundary = _source_boundaries(graph)
+    retired_contacts = retired_contacts or {}
+    retired_ridges = {name for name, rec in retired_contacts.items() if rec.get('provenance', {}).get('kind') == 'ridge'}
     _, kinds, _, beside, rocks, _ = index
     home, volume = dict(home), {row['cell_id']: _q(row['end_volume_m3']) for row in graph['cells']}
     kind = lambda node: kinds.get(node.removeprefix(_STOCK_PREFIX))
@@ -620,19 +709,13 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
     if (walls.get('m') or 'field' in walls or 'basal' in walls) and sum(
             bool(row['layer']['opening']) for row in group['layers'].values()) != 1:
         raise Refused('layer heat carried through the collar needs exactly one contact with an opening')
-    taken, share_inputs, motions = set(), {}, {}
-    for name, row in sorted(group['layers'].items()):
-        old = row['layer']
-        # New rock and the sink aren't split between contacts, and `contact` takes every face between two plates.
-        claims = {frozenset(row['plates']), *((old['kind'], p) for p in row['plates'][:2 if old['kind'] == 'ridge' else 1])}
-        if claims & taken:
-            raise Refused(f'{name} shares its {old["kind"]} or both its plates with another contact')
-        taken |= claims
-        motions[name] = motion(row, graph, home, faces, rock['duration_s'])
+    share_inputs, step_results = {}, {}
+    motions = _motions(group, retired_contacts, graph, home, faces, rock['duration_s'], ledger, cancel)
     rounds = {} if supports is None else _rounded(group['layers'], motions, graph, home, volume, supports, budget, lease)
     if collect_shares:
         profiling.checkpoint('s8-build-rounded')
     for name, row in sorted(group['layers'].items()):
+        _cancel(cancel)
         old = row['layer']
         axis, unit, found, near, on, turns = motions[name]
         turned = _q(row['turned'])+on
@@ -679,6 +762,7 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         contacts += found.faces
         where[name] = found, turns
         flows.update((face, sign*cross[face]) for face, sign in found.faces)
+        del cross
         layers[name] = dict(row, layer=layer, axis=[_enc(v) for v in axis], turned=_enc(turned))
         for key in contact_background.KEPT:                     # it was for an earlier interval
             layers[name].pop(key, None)
@@ -696,10 +780,10 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
             charged[name]['supply_j'] = [_enc(v) for v in heat['supply_j']]
         if old['opening'] and 'stream_gap_j' in walls:
             charged[name]['stream_gap_j'] = _enc(walls['stream_gap_j'])
-        gap, oriented = Q(0), []
+        starts = []
         for right, plate_id in enumerate(row['plates']):
-            birth = _q(old['T_R' if right else 'T_L'])
             start = {cell: held/HEAT_CAPACITY for cell, held in renamed(row['shares'][right]).items()}
+            starts.append(start)
             for cell in start:
                 home.setdefault(cell, plate_id)                 # a cell that keeps no rock isn't in the end mesh
             if old['kind'] == 'trench' and not right:
@@ -711,72 +795,183 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
                         if line['kind'] == 'declared-finite-trench-export' and line['source_context']['plate_id'] == plate_id:
                             for cell in donors:
                                 home[cell] = plate_id
-            own = [(corners, mine) for corners, cells in faces.values()
-                   if (mine := [(cell, sign) for cell, sign in cells if home.get(cell) == plate_id])]
-            if collect_shares:
-                oriented.append(own)
-            if rounds:
-                own = [(corners, flat) for corners, cells in own if (flat := [row_ for row_ in cells if row_[0] not in rounds])]
-                own += [(corners, [(cell, sign)]) for cell, (part, *_) in rounds.items() if home[cell] == plate_id
-                        for corners, sign in part.faces]
-            scratch = nullcontext()
-            if rounds:
-                batch = min(contact_cells._BATCH, sum(len(ring)-2 for ring, _ in own))
-                scratch = select_budget(budget).reserve(512*batch*(len(contact_cells._DEPTHS)+1), category='s8-shell-scratch')
-            with scratch:
-                wish, end = ({cell: Q(h) for cell, h in held.items() if h} for held in contact_cells.heat(
-                    (old, layer), bool(right), found.away, found.across*(1 if right else -1), own))
-            supplied, sink = {}, Q(0)
-            if old['kind'] == 'ridge':
-                contrast = _contrast(old, right)
-                for key, m3 in rocks.items():
-                    if kind(key[1]) == 'source' and home.get(key[2]) == plate_id:
+        step_results[name] = heat, starts
+
+    group_plates = {p for row in layers.values() for p in row['plates']}
+    # Only the scored plate lists already have a retained booking in produce.
+    index_bytes = ((32 if collect_shares else 512)*len(faces) + 128*(len(rounds)+len(rocks))
+                   + 512*len(group['layers']))
+    shell_unit = 512*(len(contact_cells._DEPTHS)+1)
+    shell_bound = shell_unit*contact_cells._BATCH if rounds else 0
+    faces_by_plate, rounds_by_plate, sources, retired_supply = {}, {}, {}, {}
+    phase2 = ExitStack()
+    indexed = False
+
+    def release_index():
+        nonlocal indexed
+        faces_by_plate.clear()
+        rounds_by_plate.clear()
+        sources.clear()
+        retired_supply.clear()
+        phase2.close()
+        indexed = False
+
+    try:
+        if ledger.available_bytes >= index_bytes + shell_bound:
+            indexed = phase2.enter_context(ledger.try_reserve(index_bytes, category='s8-contact-index'))
+        if indexed:
+            for corners, cells in faces.values():
+                owners = {}
+                for item in cells:
+                    plate_id = home.get(item[0])
+                    if plate_id in group_plates:
+                        owners.setdefault(plate_id, []).append(item)
+                for plate_id, members in owners.items():
+                    faces_by_plate.setdefault(plate_id, []).append((corners, members))
+            owners = members = None
+            for cell, (part, *_) in rounds.items():
+                rounds_by_plate.setdefault(home[cell], []).append((cell, part))
+            for key, m3 in rocks.items():
+                bid = source_boundary.get(key[1])
+                if bid is not None:
+                    plate_id = home.get(key[2])
+                    if m3 > 0 and bid in retired_ridges:
+                        retired_supply[plate_id] = bid
+                    sources.setdefault((bid, plate_id), []).append((key, m3))
+        for name, row in layers.items():
+            _cancel(cancel)
+            heat, starts = step_results.pop(name)
+            old, layer = group['layers'][name]['layer'], row['layer']
+            found = where[name][0]
+            gap, oriented = Q(0), []
+            for right, plate_id in enumerate(row['plates']):
+                birth = _q(old['T_R' if right else 'T_L'])
+                start = starts[right]
+                if indexed:
+                    own = faces_by_plate.get(plate_id, [])
+                else:
+                    own = [(corners, mine) for corners, cells in faces.values()
+                           if (mine := [(cell, sign) for cell, sign in cells if home.get(cell) == plate_id])]
+                if collect_shares:
+                    oriented.append(own)
+                if rounds:
+                    own = [(corners, flat) for corners, cells in own if (flat := [row_ for row_ in cells if row_[0] not in rounds])]
+                    parts = (rounds_by_plate.get(plate_id, ()) if indexed else
+                             ((cell, part) for cell, (part, *_) in rounds.items() if home[cell] == plate_id))
+                    own.extend((corners, [(cell, sign)]) for cell, part in parts for corners, sign in part.faces)
+                    del parts
+                with ExitStack() as scratch:
+                    if rounds:
+                        batch = min(contact_cells._BATCH, sum(len(ring)-2 for ring, _ in own))
+                        size = shell_unit*batch
+                        if indexed and not scratch.enter_context(ledger.try_reserve(size, category='s8-shell-scratch')):
+                            release_index()
+                        if not indexed:
+                            scratch.enter_context(ledger.reserve(size, category='s8-shell-scratch'))
+                    wish, end = ({cell: Q(h) for cell, h in held.items() if h} for held in contact_cells.heat(
+                        (old, layer), bool(right), found.away, found.across*(1 if right else -1), own))
+                own = None
+                supplied, sink = {}, Q(0)
+                if old['kind'] == 'ridge':
+                    contrast = _contrast(old, right)
+                    if indexed:
+                        if plate_id in retired_supply:
+                            raise Refused(f'retired ridge {retired_supply[plate_id]} supplies rock to active ridge plate {plate_id}')
+                        supply = sources.get((name, plate_id), ())
+                    else:
+                        supply = rocks.items()
+                    for key, m3 in supply:
+                        if not indexed:
+                            bid = source_boundary.get(key[1])
+                            if bid is None or home.get(key[2]) != plate_id:
+                                continue
+                            if m3 > 0 and bid in retired_ridges:
+                                raise Refused(f'retired ridge {bid} supplies rock to active ridge plate {plate_id}')
+                            if bid != name:
+                                continue
                         moved[key] = m3*contrast
                         booked[None].add(key)
                         supplied[key[2]] = supplied.get(key[2], Q(0))+moved[key]
-                gap += abs(sum(supplied.values())-heat['supply_j'][right]/HEAT_CAPACITY)
-            elif not right:
-                sink = heat['sink_j']/HEAT_CAPACITY
-                trenches[plate_id] = name, heat['swallowed_m3']
-            if old['opening']:
-                for (_, giver, taker), held in carried.items():
-                    for cell, came in ((giver, -held), (taker, held)):
-                        if home.get(cell) == plate_id:
-                            supplied[cell] = supplied.get(cell, Q(0))+came
-            sides.setdefault(plate_id, {})[name] = Side(
-                start, wish, end, supplied, sink,
-                {face: (next(c for c, _ in faces[face][1] if home[c] == plate_id), heat_ if right else -heat_)
-                 for face, heat_ in cross.items()}, (_q(old['T_low'])-birth, _q(old['T_high'])-birth))
-        charged[name]['supply_gap_j'] = _enc(gap*HEAT_CAPACITY)
-        if collect_shares:
-            share_inputs[name] = found.away, found.across, oriented
-            share_inputs[None] = rounds
+                    supply = None
+                    gap += abs(sum(supplied.values())-heat['supply_j'][right]/HEAT_CAPACITY)
+                elif not right:
+                    sink = heat['sink_j']/HEAT_CAPACITY
+                    trenches[plate_id] = name, heat['swallowed_m3']
+                if old['opening']:
+                    for (_, giver, taker), held in carried.items():
+                        for cell, came in ((giver, -held), (taker, held)):
+                            if home.get(cell) == plate_id:
+                                supplied[cell] = supplied.get(cell, Q(0))+came
+                sides.setdefault(plate_id, {})[name] = Side(
+                    start, wish, end, supplied, sink,
+                    {face: (next(c for c, _ in faces[face][1] if home[c] == plate_id),
+                            flows[face] if (sign == 1) == bool(right) else -flows[face])
+                     for face, sign in found.faces}, (_q(old['T_low'])-birth, _q(old['T_high'])-birth))
+            charged[name]['supply_gap_j'] = _enc(gap*HEAT_CAPACITY)
+            if collect_shares:
+                share_inputs[name] = found.away, found.across, oriented
+                share_inputs[None] = rounds
+    finally:
+        own = owners = members = parts = supply = None
+        release_index()
 
     after, changed, past, covered, final, shares = {}, {}, Q(0), [], [], {name: [None, None] for name in layers}
-    for plate_id, own in sorted(sides.items()):
-        mine = {cell: volume[cell] for cell, where in home.items() if where == plate_id}
-        arcs = [(*key, m3) for key, m3 in rocks.items() if m3 and key[1] in mine and key[2] in mine]
-        outlets = [key for key, m3 in rocks.items() if m3 and key[1] in mine and kind(key[2]) == 'sink'
-                   ] if plate_id in trenches else []
-        covered += outlets
-        if plate_id in trenches:
-            name, swallowed = trenches[plate_id]
-            sent = sum(rocks[key] for key in outlets)
-            charged[name]['sink_gap_j'] = _enc(max(abs(sent-m3) for m3 in swallowed)*HEAT_CAPACITY
-                                               * max(abs(limit) for limit in own[name].limits))
-        inner = {face: tuple(cell for cell, _ in cells) for face, (_, cells) in faces.items()
-                 if len(cells) == 2 and all(home.get(cell) == plate_id for cell, _ in cells)}
-        plan = plate(own, mine, arcs, [(*key[:2], rocks[key]) for key in outlets], inner)
-        moved.update(zip((arc[:3] for arc in arcs), plan.moves, strict=True))
-        moved.update(zip(outlets, plan.out, strict=True))
-        booked[None].update((arc[:3] for arc in arcs), outlets)
-        after.update(plan.after)
-        flows.update(plan.flows)
-        changed.update(plan.changed)
-        past += plan.past
-        for name, ends in plan.ends.items():
-            shares[name][group['layers'][name]['plates'].index(plate_id)] = _joules(ends)
-            final.append(ends)
+    size = 128*(len(home)+len(rocks)+len(faces))
+    with ledger.try_reserve(size, category='s8-contact-index') as indexed:
+        buckets = {}
+        try:
+            if indexed:
+                buckets = {p: ({}, [], [], {}) for p in sides}
+                for cell, p in home.items():
+                    if p in buckets:
+                        buckets[p][0][cell] = volume[cell]
+                for key, m3 in rocks.items():
+                    p = home.get(key[1])
+                    if m3 and p in buckets:
+                        if home.get(key[2]) == p:
+                            buckets[p][1].append((*key, m3))
+                        elif p in trenches and kind(key[2]) == 'sink':
+                            buckets[p][2].append(key)
+                for face, (_, cells) in faces.items():
+                    if len(cells) == 2:
+                        a, b = cells[0][0], cells[1][0]
+                        p = home.get(a)
+                        if p in buckets and home.get(b) == p:
+                            buckets[p][3][face] = a, b
+            for plate_id, own in sorted(sides.items()):
+                _cancel(cancel)
+                if indexed:
+                    mine, arcs, outlets, inner = buckets[plate_id]
+                else:
+                    mine = {cell: volume[cell] for cell, where in home.items() if where == plate_id}
+                    arcs = [(*key, m3) for key, m3 in rocks.items() if m3 and key[1] in mine and key[2] in mine]
+                    outlets = [key for key, m3 in rocks.items() if m3 and key[1] in mine and kind(key[2]) == 'sink'
+                               ] if plate_id in trenches else []
+                    inner = {face: tuple(cell for cell, _ in cells) for face, (_, cells) in faces.items()
+                             if len(cells) == 2 and all(home.get(cell) == plate_id for cell, _ in cells)}
+                covered += outlets
+                if plate_id in trenches:
+                    name, swallowed = trenches[plate_id]
+                    sent = sum(rocks[key] for key in outlets)
+                    charged[name]['sink_gap_j'] = _enc(max(abs(sent-m3) for m3 in swallowed)*HEAT_CAPACITY
+                                                       * max(abs(limit) for limit in own[name].limits))
+                plan = plate(own, mine, arcs, [(*key[:2], rocks[key]) for key in outlets], inner)
+                moved.update(zip((arc[:3] for arc in arcs), plan.moves, strict=True))
+                moved.update(zip(outlets, plan.out, strict=True))
+                booked[None].update((arc[:3] for arc in arcs), outlets)
+                if indexed:
+                    del buckets[plate_id]
+                mine = arcs = outlets = inner = None
+                after.update(plan.after)
+                flows.update(plan.flows)
+                changed.update(plan.changed)
+                past += plan.past
+                for name, ends in plan.ends.items():
+                    shares[name][group['layers'][name]['plates'].index(plate_id)] = _joules(ends)
+                    final.append(ends)
+        finally:
+            mine = arcs = outlets = inner = None
+            buckets.clear()
     if collect_shares:
         profiling.checkpoint('s8-build-plates')
     for name, row in layers.items():
@@ -1081,7 +1276,6 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
     Return proofs, refusals and one candidate origin history. It survives only with a moving group.
     """
     from atlas_tectonics.integration.coupling.spatial_transport import GL3_METHODS
-    from atlas_tectonics.regional.execution3d import _cancel
     explicit = method in GL3_METHODS
     triggered = set(triggers_by_pair or ())
     active = {key: row for key, row in sorted(layers['active'].items())
@@ -1104,8 +1298,9 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
     home, faces, basal = read(view, plates, include_collar=bool(openings))
     at_birth = not any(row['age'] for row in groups.values())
     seeds = {} if at_birth else None
+    source_boundary = _source_boundaries(graph)
     coldest = _coldest(active, state, graph, cell_map, home, transfer_index, source_flow_stage,
-                       seeds=seeds, explicit=explicit)
+                       seeds=seeds, explicit=explicit, source_boundary=source_boundary)
     if explicit:
         coldest, max_bg_j, start_mass_kg, rho_sup = coldest
     if coldest <= 0:
@@ -1139,7 +1334,7 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
             prior_origins=None if at_birth else layers['retained_origins'], initial_births=seeds,
             cancel=cancel, lease=lease, **transport, **errors)
         if explicit:
-            transport.update(origin_err=origins, cancel=cancel)
+            transport['origin_err'] = origins
     except Refused as error:
         refused.update({key: [str(error)] for key in groups})
         return {}, refused, None
@@ -1201,7 +1396,8 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
                 profiling.checkpoint('s8-build-start')
             proof = build(row, graph, transfer_index, home, faces, cell_map, coldest, wall,
                           cuts=cuts, births=origins.birth_temperature_k, stock_outlet_k=origins.stock_outlet_k,
-                          budget=trial_budget, collect_shares=scored, lease=lease,
+                          budget=trial_budget, collect_shares=scored, lease=lease, cancel=cancel,
+                          source_boundary=source_boundary, retired_contacts=layers.get('retired'),
                           supports=None if partition is None else partition.supports, **transport, **rock)
             if scored:
                 profiling.checkpoint('s8-build')
@@ -1279,7 +1475,6 @@ def for_disposition(layers, graph, *, walls, lease, cancel, **inputs):
     proved = result[0]
     if proved:
         from atlas_tectonics.integration.coupling.regional_inventory import _width
-        from atlas_tectonics.regional.execution3d import _cancel
         from . import contact_basal_entry, contact_field, contact_history, contact_motion, contact_profile
 
         for key, proof in proved.items():

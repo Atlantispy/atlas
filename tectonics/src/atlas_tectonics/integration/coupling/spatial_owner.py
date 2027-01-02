@@ -700,7 +700,7 @@ class PreparedSpatialOwner:
             layer_history = selection = None
             if s8_birth is not None:
                 from atlas_tectonics._private.integration.heat import contact_history
-                layer_history = contact_history.birth(*s8_birth, allocated, f['time_s'], mesh['cells'])
+                layer_history = contact_history.birth(*s8_birth, allocated, f['time_s'], mesh['cells'], mesh_faces=mesh.get('faces'))
                 selection = _hash(layer_history) if layer_history is not None else 'unresolved'
             self._definition = self._make_definition(f, b['grid_id'], initial_mesh.geometry_id, method,
                                                      s8=selection)

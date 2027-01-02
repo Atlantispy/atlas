@@ -70,6 +70,8 @@ def world(kind):
                   for a, b in (('R0n', 'empty'), ('empty', 'R0n'))]
     stocks = [dict(stock_id=s, stock_kind=k, start_volume_m3=_enc(Q(10**18)), end_volume_m3=_enc(Q(10**18)))
               for s, k in (('newL', 'source'), ('newR', 'source'), ('slab', 'sink'), ('basal:b', 'reservoir'))]
+    for stock in stocks[:2]:
+        stock['stock_lineage'] = dict(kind='declared-finite-shell-birth', supply=dict(boundary_id='ridge'))
     faces['contact1'][1].reverse()                              # as if the mesh listed the right cell first
     return dict(cells=rows, transfers=transfers, selected_finite_inventory_volumes=stocks,
                 trajectory=turning(-1 if kind == 'trench' else 1)), exchanges, home, faces
@@ -121,8 +123,12 @@ def supported(graph):
 def turning(left, right=0., axis=(0, 0, 1)):
     """A trajectory in which the plates turn this many times 60 m at the rim in the last interval."""
     rate = lambda times: [_enc(Q(60*times/float(RING[1]*DURATION))*v) for v in axis]
-    return dict(segments=[dict(plate_angular_velocity_rad_s=dict(L=rate(9), R=rate(9))),
-                          dict(plate_angular_velocity_rad_s=dict(L=rate(left), R=rate(right), X=rate(left), B=rate(2*left)))])
+    return dict(segments=[
+        dict(start_time_s=_enc(-DURATION), end_time_s=_enc(Q(0)), plate_angular_velocity_rad_s=dict(L=rate(9), R=rate(9)),
+             boundary_angular_velocity_rad_s=dict(ridge=rate(9), trench=rate(9), z=rate(9))),
+        dict(start_time_s=_enc(Q(0)), end_time_s=_enc(DURATION),
+             plate_angular_velocity_rad_s=dict(L=rate(left), R=rate(right), X=rate(left), B=rate(2*left)),
+             boundary_angular_velocity_rad_s=dict(ridge=rate(0), trench=rate(0), z=rate(0)))])
 
 
 def turned(graph, plate):
@@ -134,7 +140,7 @@ def build(record, graph, exchanges, home, faces, names, walls=None, coldest=1000
 
 
 def group(kind):
-    return dict(group_id='g', members=[kind], age=0, h_by_cell={}, contacts=[], layers={kind: born(
+    return dict(group_id='g', members=[kind], age=0, birth_time_s=_enc(Q(0)), h_by_cell={}, contacts=[], layers={kind: born(
         boundary(kind, 'left' if kind == 'trench' else None), dict(L=0, R=100), RING, new_k=50)})
 
 
@@ -414,15 +420,18 @@ class Build(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'no name in the graph'):
             build(record, graph, exchanges, home, faces, {c: 'elsewhere' for c in home}, **ROCK)
 
-    def test_contacts_that_would_share_new_rock_a_sink_or_all_their_faces_are_refused(self):
-        for kind, plates, shared in (('ridge', ['L', 'R'], True), ('trench', ['L', 'R'], True), ('trench', ['R', 'L'], True),
-                                     ('ridge', ['L', 'X'], True), ('ridge', ['X', 'R'], True), ('trench', ['L', 'X'], True),
-                                     ('trench', ['X', 'R'], False), ('trench', ['R', 'X'], False)):
+    def test_colliding_faces_shared_sinks_and_missing_contacts_are_refused(self):
+        for kind, plates, reason in (
+                ('ridge', ['L', 'R'], 'colliding contact face'), ('trench', ['L', 'R'], 'shares its'),
+                ('trench', ['R', 'L'], 'colliding contact face'), ('ridge', ['L', 'X'], 'no longer move'),
+                ('ridge', ['X', 'R'], 'do not touch'), ('trench', ['L', 'X'], 'shares its'),
+                ('trench', ['X', 'R'], 'do not touch'), ('trench', ['R', 'X'], 'do not touch')):
             with self.subTest(kind=kind, plates=plates):
                 graph, exchanges, home, faces = world(kind)
                 record = group(kind)
+                record['layers'][kind]['birth_ray'] = [_enc(Q(v)) for v in (0, 1, 1)]
                 record['layers']['z'] = dict(record['layers'][kind], plates=plates)
-                with self.assertRaisesRegex(Refused, 'shares its' if shared else 'do not touch'):
+                with self.assertRaisesRegex(Refused, reason):
                     build(record, graph, exchanges, home, faces, None, **ROCK)
 
     def test_cells_keep_their_names_where_the_graph_has_no_others(self):

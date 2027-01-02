@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev875 - 2027-01-02
+
+### Moving contact heat
+
+- Separate heat from ridges sharing a plate and assign opposite meridians on one plate pair to their own contacts. (#138)
+- Group faces and transfers when the working budget allows. Preserve direct calculation when room is tight. (#138)
+
 ## 0.1.0.dev874 - 2027-01-02
 
 ### Optimisations

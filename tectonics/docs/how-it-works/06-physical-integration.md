@@ -1297,6 +1297,13 @@ for a fixed box was used only by tests and has been
 
 ### Moving geometry, transport and heat limitations
 
+On a sphere turning about one axis, the same pair of plates can meet at
+a ridge on one side and a trench on the other. The [contact calculation](../CONTACT_HEAT.md#contacts-sharing-plates)
+distinguishes those faces by their direction from the axis. When two ridges
+feed one plate, each supplies heat at its own new-rock temperature. This
+assumes unobstructed sectors up to 270 degrees. Estimates for groups with
+more than two contacts still lack a bound on the shares.
+
 For a moving contact, the second interval inherits the rock already carried
 through the first. Tile estimates use inflow profiles near the base. Stream
 estimates distinguish a strip average from a local edge peak and allow for

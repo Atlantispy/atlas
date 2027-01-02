@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 2 January 2027, tectonics `0.1.0.dev874` and `atlas-shared` `0.1.63`.
+**Source baseline** — `remake` on 2 January 2027, tectonics `0.1.0.dev875` and `atlas-shared` `0.1.63`.
 
 Use a fresh package for dev824. The admission and worker changes together are ineligible for a
 mixed `iv1_chain.py` package-change continuation. The separate diagnostic upgrade route retains
@@ -64,7 +64,7 @@ and its [transport/heat limitations](../tectonics/docs/how-it-works/06-physical-
 
 The optional [moving-contact heat calculation](../tectonics/docs/how-it-works/06-physical-integration.md#moving-geometry-transport-and-heat-limitations)
 tracks heat across changing faces and distinguishes the current interval from
-the full contact history. The two-interval, restart and cancellation checks completed for one ridge and one trench.
+the full contact history. Separate ridges can now supply one plate. The new boundary assignments still need coupled qualification. The two-interval, restart and cancellation checks completed for one ridge and one trench.
 
 Fresh composed heat steps with insulated or prescribed-temperature faces now use
 [direct degree-two heat reconstruction](../tectonics/docs/how-it-works/06-physical-integration.md#solve-the-composed-heat-step).

@@ -154,6 +154,7 @@ class MovingContact(NamedTuple):
     opening: tuple | None = None
     new_k: Q | None = None                  # K, at a ridge only
     birth_ray: tuple | None = None          # from the planet's centre through the boundary, off the poles
+    pole: tuple | None = None
 
 
 def moving_contacts(case):
@@ -168,15 +169,23 @@ def moving_contacts(case):
     top, bottom = (Q(cohort.reference_radius_m)-Q(cohort.radial_depths_m[i]) for i in (0, -1))
     (near, _, south), (far, _, north) = case['collar'].box_geometry()._bounds()
     near -= Q(case['reservoirs'][0].depth_m)
-    around = {sphere.network.face_plate(face) for face in footprint.face_ids}
-    new_k = {row['lineage']['source_context']['boundary_id']: _q(row['lineage']['physical_temperature_k'])
-             for row in case['finite_rows'] if row['kind'] == 'source'}
+    network = sphere.network
+    face_idx = {face.face_id: i for i, face in enumerate(network.faces)}
+    foot = {face_idx[key] for key in footprint.face_ids}
+    sides = network.atlas.side_patches
+    touched = {bid for edge, bid in network.boundary_edges().items()
+               if sides[edge][0] in foot and sides[edge][1] in foot}
+    opened = next(iter(touched)) if len(touched) == 1 else None
+    new_k = {row['lineage']['supply']['boundary_id']: _q(row['lineage']['physical_temperature_k'])
+             for row in case['finite_rows'] if row['kind'] == 'source'
+             and row['lineage']['kind'] == 'declared-finite-shell-birth'}
     at = dict(zip(sphere.network.vertex_ids, sphere.network.vertex_direction, strict=True))
     return tuple(MovingContact(
-        one, (bottom, top), (near, far, north-south) if {one.left_plate_id, one.right_plate_id} == around else None,
+        one, (bottom, top), (near, far, north-south) if one.boundary_id == opened else None,
         new_k.get(one.boundary_id),
         # Its ends are poles, and all between lie on one meridian.
-        tuple(Q(float(v)) for v in at[one.vertex_ids[len(one.vertex_ids)//2]])) for one in sphere.network.boundaries)
+        tuple(Q(float(v)) for v in at[one.vertex_ids[len(one.vertex_ids)//2]]),
+        pole=tuple(Q(float(v)) for v in at[one.vertex_ids[0]])) for one in network.boundaries)
 
 
 def _side(table, allocated, cells):
@@ -192,7 +201,52 @@ def _side(table, allocated, cells):
     return temperature
 
 
-def _moving_birth(table, contacts, allocated, time_s, mesh_cells):
+def _birth_faces(contacts, beside, mesh_faces, rows, retired):
+    from .contact_layer import Refused
+    from .contact_mesh import meridian, partition_contact_faces
+    import numpy as np
+
+    pairs = {}
+    for one in contacts:
+        boundary = one.boundary
+        pair = frozenset((boundary.left_plate_id, boundary.right_plate_id))
+        pairs.setdefault(pair, {})[boundary.boundary_id] = one
+    between = {}
+    for face, own in beside.items():
+        if len(own) == 2:
+            pair = frozenset(own)
+            if pair in pairs:
+                between.setdefault(pair, []).append((face, own[0]))
+    multiple = {face for pair, names in pairs.items() if len(names) > 1 for face, _ in between.get(pair, ())}
+    vertices = {f['face_id']: f['vertices_m'] for f in mesh_faces if f['face_id'] in multiple} if (
+        multiple and mesh_faces is not None) else {}
+    assigned = {}
+    for pair, names in pairs.items():
+        ordered = sorted(between.get(pair, ()))
+        if len(names) == 1:
+            assigned[next(iter(names))] = ordered
+            continue
+        try:
+            branches = {}
+            for name, one in names.items():
+                if mesh_faces is None or one.pole is None or one.birth_ray is None or not any(one.pole):
+                    raise Refused('missing contact meridian geometry')
+                unit = np.array(one.pole, dtype=float)
+                unit /= np.linalg.norm(unit)
+                branches[name] = one.boundary.left_plate_id, unit, meridian(one.birth_ray, unit)
+            items = ((face, (np.array([[float(_q(v)) for v in point] for point in vertices[face]]), beside[face]))
+                     for face, _ in ordered)
+            assigned.update(partition_contact_faces(items, branches))
+        except Refused as error:
+            for name, one in names.items():
+                if rows.pop(name, None) is not None:
+                    b = one.boundary
+                    retired[name] = dict(pair_id=name, generation=0, status='UNRESOLVED', reason=str(error),
+                                         provenance=dict(kind=b.kind, plates=[b.left_plate_id, b.right_plate_id]))
+    return assigned
+
+
+def _moving_birth(table, contacts, allocated, time_s, mesh_cells, mesh_faces=None):
     """One record per set of contacts whose plates connect them, as `contact_build.build` takes it.
 
     ``equal_joins`` are the plates on either side of each boundary without a layer, as both are equally warm. Every other
@@ -225,16 +279,13 @@ def _moving_birth(table, contacts, allocated, time_s, mesh_cells):
                 reason = str(error)
         retired[name] = dict(pair_id=name, generation=0, status='UNRESOLVED', reason=reason,
                              provenance=dict(kind=boundary.kind, plates=pair))
+    assigned = _birth_faces(contacts, beside, mesh_faces, rows, retired)
     for name, row in rows.items():
         plates, members = frozenset(row['plates']), [name]
         for known in [known for known in groups if known & plates]:
             members += groups.pop(known)
             plates |= known
         groups[plates] = members
-    between = {}
-    for face, own in beside.items():
-        if len(own) == 2:
-            between.setdefault(frozenset(own), []).append((face, own[0]))
     active = {}
     for members in map(sorted, groups.values()):
         key = 'moving:'+'+'.join(members)
@@ -244,11 +295,11 @@ def _moving_birth(table, contacts, allocated, time_s, mesh_cells):
             equal_joins=sorted(equal_joins),
             # In the mesh's own order of a face's cells, as `contact_mesh.contact` has them.
             contacts=[[face, 1 if first == rows[name]['plates'][0] else -1] for name in members
-                      for face, first in sorted(between.get(frozenset(rows[name]['plates']), ()))])
+                      for face, first in assigned[name]])
     return active, retired, [cell for plate in set().union(*groups) for cell, in cells[plate]]
 
 
-def birth(table, footprints, allocated, time_s, mesh_cells=()):
+def birth(table, footprints, allocated, time_s, mesh_cells=(), mesh_faces=None):
     """Only new roots reach this function. No physical footprint means no certified pair.
 
     `moving_contacts` in place of footprints gives groups that move with their plates, found on the start mesh.
@@ -256,7 +307,7 @@ def birth(table, footprints, allocated, time_s, mesh_cells=()):
     if not footprints:
         return None
     if isinstance(footprints[0], MovingContact):
-        active, retired, held = _moving_birth(table, footprints, allocated, time_s, mesh_cells)
+        active, retired, held = _moving_birth(table, footprints, allocated, time_s, mesh_cells, mesh_faces)
         return _started(table, allocated, active, retired, held)
     from . import contact_layer as layer
 
