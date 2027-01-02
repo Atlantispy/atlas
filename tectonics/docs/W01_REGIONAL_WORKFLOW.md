@@ -154,8 +154,8 @@ Focused verification and measured timings are recorded in
 The 22 September 2026 assembled assessment is **PASS_SUPPORTED_WORKFLOW**, while
 `whole_W01_status = INCOMPLETE` and `whole_W01_complete = false`. A successful exit
 reports technical qualification of supplied geology and supported motion, not
-generated geological realism. Reproduce its bounded selection with
-`python -I -B tectonics/verify.py --w01`; `verify.py:W01_GATES` owns the selections
+generated geological realism. The W01 selection requires the qualification tree.
+Its verifier defines the selections in `W01_GATES`
 and `verify.py:w01_acceptance_record` emits the status record (the archived assumptions
 record `tectonics/cases/w01_acceptance.json`, which also stated explicit limits and
 gates beyond the emitted status, was retired; see `docs/RETIRED.md`, parent `1e054dde`).
@@ -271,7 +271,9 @@ source-derived position/normal/pole rounding checks; maximum raw component
 differences 4.77449/1.94575 mm/a are not judged by the old twelve-row 0.2 mm/a
 excerpt allowance. That verifies Euler reconstruction, not force-derived history
 or generated realism. Whole-W01 realism stays REOPENED/incomplete; R5–R9 contain
-unimplemented science, not failed tests of this described-state bridge. The standalone tally script ([`measure_w01_plate_shapes.py` at `9e7e9296`](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/measure_w01_plate_shapes.py)) is retired; plate-reference checks use `tectonics/tools/check/prepare_plate_reference.py` and `tectonics/tests/plates/test_plate_reference_*.py`.
+unimplemented science, not failed tests of this described-state bridge. The standalone tally script ([`measure_w01_plate_shapes.py` at `9e7e9296`](https://github.com/Atlantispy/atlas/blob/9e7e929692610f860b3cc61ff1429371aa1d8f54/tectonics/tools/check/measure_w01_plate_shapes.py)) is retired.
+See the [plate-reference contract](FOUNDATIONS.md#3c-r1-reference-data-verification-contract)
+for source preparation and the distinction between strict and limited use.
 
 ## Historical physical/reference corrections and bounded outcomes
 
@@ -317,9 +319,9 @@ six decoded/hash-matched images plus exact raw-array parity. Three figures were
 directly inspected for readable consistent axes/data. All images alone still do
 not grant visual/scientific acceptance; suite visual acceptance requires raw plus
 all six plots and actual inspection. Display is nearest-neighbour original arrays,
-not one pixel/cell. Corrected-source Linux rendering remained unverified. Commands
-are the existing visual_convection_r4_4.py with explicit new output, optionally
---raw-only; these historical installations supply no new install authority.
+not one pixel/cell. Corrected-source Linux rendering remained unverified.
+The qualification renderer requires a new destination and can emit raw data
+alone. These historical installations supply no new install authority.
 
 The later mechanical correction applies compatible MAC solenoidal reconstruction
 only when constant-viscosity MINRES relative divergence exceeds four binary64 eps

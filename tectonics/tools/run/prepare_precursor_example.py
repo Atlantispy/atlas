@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify the declared R2 static example offline, not a simulation.
+"""Build the declared R2 static example offline, not a simulation.
 
 No reference acquisition, dependency installation, checkpoint migration, Git/PC
 write or implicit persistent output. --save-store explicitly publishes a new
@@ -71,11 +71,6 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-store',type=Path,help='explicitly create a new local store; existing destinations are refused')
     args=parser.parse_args(argv)
-    # Apply the established source/bytecode verification policy before importing
-    # scientific fixtures. No clean-up is performed on an existing workspace.
-    sys.path.insert(0,str(ROOT))
-    from verify import source_inventory
-    before=source_inventory(ROOT)
     budget=WorkBudget(128<<20);state=build_example(budget=budget)
     c=state.case;request=dict(frame_id=c.topology.frame_id,epoch_id=c.epoch_id,depth_reference_id=c.depth_reference_id)
     with PreparedPrecursor(state,budget=budget) as plan:
@@ -99,14 +94,13 @@ def main(argv=None):
                 save_initial_samples(cells,store,budget=budget)
             publish(staged,target)
         stored=True
-    after=source_inventory(ROOT)
-    if after!=before: raise ValueError('source changed during example construction')
-    print(json.dumps({'schema':'atlas.precursor-r2-example-result.v1','status':'PASS_STATIC_EXAMPLE_ONLY',
+    descriptor=cells.descriptor()
+    print(json.dumps({'schema':'atlas.precursor-r2-example-result.v2','status':'PASS_STATIC_EXAMPLE_ONLY',
         'state_id':state.state_id,'sample_id':cells.sample_id,'case_definition_id':c.definition_id,
-        'material_library_id':state.library.library_id,'source_sha256':before,
+        'material_library_id':state.library.library_id,'plan_id':descriptor['plan_id'],
         'cell_volume_m3':cells.array('cell_volume_m3').tolist(),
         'volume_by_cohort_m3':{name:float(cells.array('phase_volume_m3')[cells.array('phase_cohort_code')==i].sum())
-                              for i,name in enumerate(cells.descriptor()['cohort_ids'])},
+                              for i,name in enumerate(descriptor['cohort_ids'])},
         'mean_initial_temperature_k':cells.temperature().tolist(),
         'true_solid_volume_known':bool(cells.array('solid_volume_known').all()),
         'unresolved_initial_state':state.unresolved_initial_state,'store_written':stored,

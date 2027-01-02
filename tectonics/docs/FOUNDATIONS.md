@@ -3,6 +3,8 @@
 This document collects the foundational cases and the later regional and
 thermomechanical contracts. Follow a section for its actual scope; component
 verification does not establish whole-generator or physical acceptance.
+Case names and tests identify the underlying contracts. Consumer archives
+omit qualification fixtures, tests and diagnostic renderers.
 
 - [Foundation case and numerical contract](#foundation-case-and-numerical-contract)
 - [W02 regional material transport and histories](#w02-regional)
@@ -1241,11 +1243,13 @@ source's observational accuracy equals its printed numerical precision.
 
 ## 3C-R1 reference-data verification contract
 
-`cases/plate_reference_r1.json` registers source files, raw Git identities, expected
+The qualification case `plate_reference_r1.json` registers source files, raw Git identities, expected
 counts, conventions, numerical/source error bounds, observation scales and evidence
 roles before further generator tuning. Runtime code is in
 `src/atlas_tectonics/plates/reference_dataset.py` and `src/atlas_tectonics/plates/reference_acceptance.py`.
-Explicit source preparation is in `tools/check/prepare_plate_reference.py`.
+Explicit source preparation belongs to the qualification suite.
+The [offline assessment](../README.md#offline-plate-reference-assessment) reads
+the [pinned PB2002 data](../reference_data/pb2002/SOURCE_MANIFEST.json).
 
 The closed-polygon area is computed independently by Gauss-Bonnet
 `A = (2*pi - sum(turning)) mod 4*pi` and signed spherical triangle solid angles.
@@ -1395,7 +1399,7 @@ and corrected scope; this is implementation evidence, not geological validation.
 
 ### R4.1: verification and visual scope
 
-The registered case is [`stokes_r4_1.json`](../cases/stokes_r4_1.json). Analytical
+The qualification case is `stokes_r4_1.json`. Analytical
 forcing is differentiated from a continuous trigonometric streamfunction and
 independent pressure field, not computed by the discrete operator being tested.
 Square and unequal-spacing rectangular refinement, zero force, hydrostatics,
@@ -1405,7 +1409,7 @@ momentum residuals, all-cell uncorrected divergence, pressure gauge and discrete
 work balance are checked even when MINRES returns success. The force-normalised
 residual tolerances are new R4.1 choices; no historical tolerance is changed.
 
-`tools/report/visual_stokes_r4_1.py` renders actual solved velocity/pressure/divergence,
+The R4.1 qualification renderer shows solved velocity, pressure and divergence,
 the explicitly **authored** temperature used to construct buoyancy, and continuous
 solution refinement. Face-to-centre averaging is display interpolation only;
 raw staggered arrays and provenance are retained. No temperature evolution or
@@ -1684,7 +1688,7 @@ remain separate from Atlan's visual review and physical acceptance.
 
 ## Local rheology, memory and physical length
 
-[physical_closure_r3.json](../cases/physical_closure_r3.json) registers the selected
+The qualification case `physical_closure_r3.json` registers the selected
 local laws and 1D length primitive. These are array kernels with independent
 numerical tests, not a Stokes/convection solution. Exact access limits and source
 identities remain in that case; [execution](OPTIMISATION_REFERENCE.md#3cr3-execution)
@@ -1832,7 +1836,7 @@ not repinned. Zero strain remains a valid zero response.
 
 ## Mature convection and combined R4 acceptance
 
-The [registered convection contract](../cases/convection_r4_4.json) defines the
+The registered qualification case `convection_r4_4.json` defines the
 applicable reference, maturity and independent adequacy gates. R4.4 remains held
 and incomplete. Component verification and bounded probes cannot satisfy the
 following campaign requirements.
@@ -1864,7 +1868,7 @@ No tolerances or maturity gates changed; the derivation and source links are in
 the case contract and [bounded evidence](W01_REGIONAL_WORKFLOW.md#bounded-shape-validation-and-limits).
 
 The case-5b source-data blocker is now resolved. The owner supplied Supporting
-Information S1; the source-bound `cases/tosi_case5b_reference.json` retains all
+Information S1; the qualification record `tosi_case5b_reference.json` retains all
 626 reported numerical pairs in Tables S14-S23, their printed decimal precision,
 code, yield, mesh, source page, upright/italic steady/periodic classification and
 explicit dashes. Two independent text extractors agreed on every pair and dash;
@@ -1962,8 +1966,8 @@ and cannot satisfy these full-run gates. Tightening includes linear, true moment
 and viscosity-change tolerances together. Non-varied controls and regime/source
 identity must match; one endpoint comparison cannot establish adequacy.
 
-`analyse_convection_r4_4.py` verifies actual saved trajectories and reports these
-separate gates. `assess_convection_suite_r4_4.py` requires actual three-run studies
+The qualification auditor verifies actual saved trajectories and reports these
+separate gates. The qualification suite requires actual three-run studies
 for every applicable configuration, reference agreement, conservation/work and
 mature-regime checks, actual-code visual inspection, plus a full regression and
 bounded resource record bound to the exact current source inventory. Missing or

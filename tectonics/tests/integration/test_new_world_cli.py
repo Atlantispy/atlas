@@ -17,10 +17,12 @@ TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
 import tectonics.tools.run.new_world as cli
 import tectonics.tools.run.new_world_contract as contract
-if __package__ == 'integration':
-    from fixtures.links import make_link
-else:
-    from ..fixtures.links import make_link
+
+sys.path.insert(0, str(TOOLS.parents[1] / 'development'))
+try:
+    from atlas_dev.links import make_link
+finally:
+    sys.path.pop(0)
 
 
 class NewWorldCLITests(unittest.TestCase):

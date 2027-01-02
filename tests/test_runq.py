@@ -931,20 +931,18 @@ class LocalCiTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'differs from configured SHA-256'):
                 ns['ci_binding'](['python', '-m', 'unittest'], str(attempt), 120, 'ticket minutes', True)
 
-    def test_known_ci_reads_the_atlas_check_form(self):
+    def test_known_ci_distinguishes_direct_tools_from_public_commands(self):
         with tempfile.TemporaryDirectory() as d:
             known = self.ci_ns(d, {})['known_ci']
-            for direct, wrapped in (
-                    (['python', 'tectonics/verify.py'], ['python', 'tools/atlas.py', 'check', 'verify']),
-                    (['python', 'tools/run_tests_parallel.py', '-j', '4'], ['python', 'tools/atlas.py', 'check', 'tests', '-j', '4']),
-                    (['python', 'tools/verify_candidate.py', '--tier', 'none'],
-                     ['python', 'tools/atlas.py', 'check', 'candidate', '--tier', 'none']),
-                    (['python', 'tools/verify_candidate.py', '--tier=full'],
-                     ['python', 'tools/atlas.py', 'check', 'candidate', '--tier=full']),
-                    (['python', 'tools/check_public_paths.py'], ['python', 'tools/atlas.py', 'check', 'public-paths']),
-                    (['python', 'tools/runs/iv1_chain.py'], ['python', 'tools/atlas.py', 'run', 'chain'])):
-                with self.subTest(wrapped=wrapped[2:]):
-                    self.assertEqual(known(wrapped), known(direct))
+            for command, expected in (
+                    (['tectonics/verify.py'], True),
+                    (['tools/run_tests_parallel.py', '-j', '4'], True),
+                    (['tools/verify_candidate.py', '--tier', 'none'], False),
+                    (['tools/verify_candidate.py', '--tier=full'], True),
+                    (['tools/atlas.py', 'check', 'public-paths'], False),
+                    (['tools/atlas.py', 'run', 'chain'], False)):
+                with self.subTest(command=command):
+                    self.assertEqual(known(['python', *command]), expected)
 
     def test_machine_json_pins_ci_launcher_without_env_and_allows_env_override(self):
         with tempfile.TemporaryDirectory() as d:

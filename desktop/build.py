@@ -157,14 +157,23 @@ def ui_snapshot(ui, pin=UI_PIN):
 def portable_sources(root):
     """Every git-tracked delivered checkout file, as repository-relative name -> source path.
 
-    The application packages and requirements whole; of the tools only ``.py`` and of the cases only ``.json``."""
+    Include whole packages and requirements, consumer Python tools and JSON cases."""
     roots = ['tectonics/src/atlas_tectonics', 'tectonics/src/atlas_runtime.py', 'shared/src/atlas_shared',
              'tectonics/tools', 'tectonics/cases', 'tectonics/requirements']
     only = {'tectonics/tools/': '.py', 'tectonics/cases/': '.json'}
+    benchmark = {
+        'tectonics/tools/run/run_convection_r4_4.py',
+        'tectonics/tools/run/import_tosi_case5b.py',
+        'tectonics/tools/report/analyse_convection_r4_4.py',
+        'tectonics/cases/convection_r4_4.json',
+        'tectonics/cases/tosi_case5b_reference.json',
+    }
     listed = subprocess.run(['git', '-C', str(root), 'ls-files', '-z', '--', *roots],
                             check=True, capture_output=True).stdout.decode('utf-8').split(chr(0))
     payload = {name: plain_path(root / name) for name in listed
-               if name and '__pycache__' not in PurePosixPath(name).parts
+               if name and not name.startswith(('tectonics/tools/check/', 'tectonics/tools/report/visual_'))
+               and name != 'tectonics/tools/report/_visual_staging.py' and name not in benchmark
+               and '__pycache__' not in PurePosixPath(name).parts
                and all(name.endswith(suffix) for folder, suffix in only.items() if name.startswith(folder))}
     if not payload:
         raise ValueError('No tracked application sources.')

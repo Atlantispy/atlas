@@ -15,6 +15,7 @@ from pathlib import Path
 import pickle
 import sqlite3
 import stat
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -27,10 +28,12 @@ from atlas_tectonics import (Rotation, boundary_motion, ThermalParameters,
     advect_thickness, TectonicsError)
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
 from atlas_tectonics.codecs.storage import ArrayStore, StoreLimits, Compression, StoreError, StoreConflict
-if __package__ == 'codecs':
-    from fixtures.links import make_link
-else:
-    from ..fixtures.links import make_link
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'development'))
+try:
+    from atlas_dev.links import make_link
+finally:
+    sys.path.pop(0)
 
 THERMAL = ThermalParameters('synthetic', 'test only', 300, 1300, 1)
 ELASTIC = FlexureParameters('synthetic', 'test only', 12, 1, 0, 1, 1)

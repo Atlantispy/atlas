@@ -27,9 +27,6 @@ SCRIPTS = {
         "runtime": ("tectonics/src/atlas_runtime.py", ("-B",)),
     },
     "check": {
-        "verify": ("tectonics/verify.py", ("-I", "-B")),
-        "tests": ("tools/run_tests_parallel.py", ("-B",)),
-        "before-commit": ("tools/check_before_commit.py", ("-B",)),
         "public-paths": ("tools/check_public_paths.py", ("-B",)),
         "ruff": ("tools/check_introduced_ruff.py", ("-I", "-B")),
     },
@@ -43,7 +40,6 @@ SCRIPTS = {
 IN_PROCESS = {
     ("run", "prepare"): lambda argv: _prepare(argv),
     ("check", "environment"): lambda argv: __import__("check_tectonics_environment").main(argv),
-    ("check", "candidate"): lambda argv: __import__("verify_candidate").main(argv),
     ("report", "profile"): lambda argv: _profile(argv),
 }
 ALIASES = {"prepare-run": ("run", "prepare"), "profile": ("report", "profile")}

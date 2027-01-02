@@ -25,10 +25,12 @@ import tectonics.tools.run.new_world_structure as structure_api
 import tectonics.tools.run.new_world_motion as motion_api
 import atlas_tectonics.planet.planetary_generation as planetary
 import atlas_tectonics.plates.layout as native_layout
-if __package__ == 'integration':
-    from fixtures.links import make_link
-else:
-    from ..fixtures.links import make_link
+
+sys.path.insert(0, str(TECTONICS.parent / 'development'))
+try:
+    from atlas_dev.links import make_link
+finally:
+    sys.path.pop(0)
 if __package__ == 'tests.integration':
     from tests.fixtures.new_world_fixtures import plan as world_plan
 else:

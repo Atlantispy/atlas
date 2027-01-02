@@ -3,6 +3,14 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev884 - 2027-01-02
+
+### Source distribution and developer tools
+
+- Source archives and portable desktop builds omit qualification tools. Use the direct scripts in a Git clone in place of the four retired `atlas.py check` targets `verify`, `tests`, `candidate` and `before-commit`. The public dispatcher keeps environment, path and lint checks.
+- The static precursor example reports the sampling plan ID in result schema v2. It no longer inventories the source tree or reports a source digest. Saved sample data are unchanged.
+- Public development tests and scientific fixtures share the same Windows link helper.
+
 ## 0.1.0.dev883 - 2027-01-02
 
 ### Bugfixes

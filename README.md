@@ -110,9 +110,9 @@ The public repository does **not** ship a finished Diadem world or its large gen
 
 ## Try the public development package
 
-Use CPython **3.12 or 3.13** and a fresh writable checkout. A git clone has the whole test suite; GitHub's "Download ZIP" leaves it out and keeps only the one test file this package runs. From the repository root, the bootstrap creates an isolated, editable public-component environment **offline**, without pip, third-party package downloads, private inputs or the original Windows installation.
+Use CPython **3.12 or 3.13** and a fresh writable checkout. The source ZIP retains the public development test and its helper. From the repository root, the bootstrap creates an isolated, editable public-component environment **offline**, without pip, third-party package downloads, private inputs or the original Windows installation.
 
-Use a git clone for `visual_stokes_r4_1.py`, `visual_variable_stokes_r4_3.py`, `check_evolving_inputs.py` and `check_w11_scale.py`. They need test files omitted from the source ZIP.
+Use a Git clone for scientific qualification because the source ZIP omits the verifier, scientific check scripts, diagnostic renderers, R4.4 benchmark tools and their tests.
 
 ### Windows PowerShell
 

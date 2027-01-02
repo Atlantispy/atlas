@@ -1661,7 +1661,9 @@ underresolved trajectory into a false pass.
 ### Bounded R4.4 run and campaign protocol
 
 
-Use the substantive [bounded R4.4 operations](../README.md#bounded-r44-studies) for run/resume, trajectory audit, visual output and study-axis/campaign manifests, including incomplete/refusal exits. These commands require their existing authority and do not lift held R4.4 work.
+See [bounded R4.4 studies](../README.md#bounded-r44-studies) for the limits of
+trajectory comparisons and campaign evidence. Visual inspection and campaign
+assessment require the qualification tree. R4.4 remains held.
 
 ### Typed numerical snapshots
 
@@ -1945,7 +1947,7 @@ also caught the missing parent-subtest status and was corrected. Both failed
 receipts remain local evidence; successful physics was not replayed. No full
 3,565-test suite, Linux pass or multi-hour campaign is claimed by this pass.
 
-`check_w11_scale.py` lives in `tectonics/tools/check/` alongside `check_evolving_inputs.py`
+The qualification tree contains `check_w11_scale.py` and `check_evolving_inputs.py`
 (the standalone W11 benchmark runners and `check_w11.py` at
 [`1542b8d7`](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/tools/check/check_w11.py)
 have been retired in #111, and the broken standalone `check_w11_guards.py` wrapper at `9e7e9296` retired in `0.1.0.dev521`). Portable path/report guards were packaged after measurement,
@@ -2022,10 +2024,9 @@ repeat supplies [`w11-scale-r2.json`](https://github.com/Atlantispy/atlas/blob/1
 Historically, `tools/check/check_w11.py` (retired in #111) authenticated that
 scale receipt, reused W10's unchanged recorded files and exact production
 membership, and ran 14 explicitly selected execution/storage safeguards.
-`tools/check/check_w11_scale.py` remains available for the scale harness (run from
-the repository root with the `tectonics/` prefix); no automatic benchmark replay
-or whole suite occurs.
-Use a git clone for this harness. The source ZIP omits required fixtures and `tests/integration/test_w11_scale.py`.
+The W11 scale harness requires the qualification tree, including its integration
+test and fixtures. Consumer archives omit these files. No benchmark or full
+suite runs automatically.
 
 
 ### W11 candidate decisions and check coverage
@@ -2818,8 +2819,8 @@ corruption, transactional cancellation and OS-lock recovery after process death.
 
 [Full test evidence](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/execution-reuse-tests.json) and
 [focused measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/execution-reuse-measurements.json) are obtained
-records; older evidence remains unchanged. Reproduce tests with the usual `verify.py`
-(the standalone measurement script has been retired).
+records. Older evidence remains unchanged. The tests require the qualification
+tree. The standalone measurement script has been retired.
 These original measurements do not establish Windows/macOS, other native builds, power-loss recovery, full-world resources or later unbuilt physical mechanisms.
 
 Method references: [CPython concurrent futures](https://docs.python.org/3.13/library/concurrent.futures.html),
@@ -2887,7 +2888,7 @@ retained state, duplicate/cached results, corruption, isolated restoration, spaw
 allowances and overlapping CPU pools. Original mathematical tolerances, fixtures,
 compression formats and provenance checks are not relaxed.
 
-`verify.py --acceptance` runs the complete regression suite and then three fresh
+The resource assessment in the qualification suite runs the full regression and then three fresh
 processes, each using 262,144-sample fields, first use and five warm repetitions:
 
 | Selected combination | Accounted byte envelope | Integrated responsibilities |
@@ -2921,7 +2922,7 @@ an accounted array envelope as the entire Python application's memory.
 
 The delivered run is **Linux, CPython 3.13.5, NumPy 2.3.5, SciPy 1.17.0, Numba
 0.65.1, Blosc2 4.3.3, threadpoolctl 3.6.0 and psutil 7.2.2**. The cross-platform
-runner can be invoked locally using `python -I -B tectonics/verify.py --acceptance`.
+runner requires the complete qualification tree and the acceptance dependencies.
 It creates only its own temporary test data and the redirected evidence output;
 it performs no installation, publication or Windows workspace integration.
 `psutil` is an optional **acceptance telemetry** dependency, not a slower/default
@@ -2977,7 +2978,7 @@ landing remain separate. No new research or scientific acceptance is claimed.
 
 ## Scientific eligibility and method provenance
 
-Execution optimisation cannot change the evidence population or scientific question. The [source-use contract](FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026) and [versioned policy](../src/atlas_tectonics/plates/plate_reference_use_policy.json) own PB2002 strict/scoped uses, scales/phases, original incidence defects, observation populations and held-out splits. Strict failure remains failure; scoped exit 0 never replaces it. Use the existing [offline commands](../README.md#offline-plate-reference-assessment) for actual work. No source acquisition occurred in this consolidation.
+Execution optimisation cannot change the evidence population or scientific question. The [source-use contract](FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026) and [versioned policy](../src/atlas_tectonics/plates/plate_reference_use_policy.json) own PB2002 strict/scoped uses, scales/phases, original incidence defects, observation populations and held-out splits. Strict failure remains failure; scoped exit 0 never replaces it. See the [offline assessment](../README.md#offline-plate-reference-assessment) for the two outcomes. No source acquisition occurred in this consolidation.
 
 
 <a id="3cr1-reference-tools"></a>

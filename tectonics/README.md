@@ -51,8 +51,10 @@ Use a separate Python 3.12 or 3.13 environment for this package, **not** the old
 source-only `tools/develop.py` environment. Dependencies and version ranges live
 in `tectonics/pyproject.toml`. The editable checkout installs both local distributions
 in one command. A passing run must
-record its actual versions, not claim all dependencies are pinned. The optional
-`visual` extra supplies Matplotlib for the diagnostic tool, not the physical core.
+record its actual versions. The optional `visual` extra supplies Matplotlib for
+diagnostics. The full qualification tree is available in a Git clone, while the
+source ZIP and desktop builds omit the verifier, scientific check scripts,
+diagnostic renderers and R4.4 benchmark tools.
 The commands below install dependencies only when you explicitly run them.
 
 The tested and pinned route is Windows AMD64 CPython 3.12.14 with the requirement
@@ -68,18 +70,14 @@ From the repository root on Linux/macOS:
 
 ```sh
 python3.13 -m venv tectonics/.venv
-tectonics/.venv/bin/python -m pip install -e ./shared -e './tectonics[visual]'
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  tectonics/.venv/bin/python -I -B tectonics/verify.py > fresh-tests.json
+tectonics/.venv/bin/python -m pip install -e ./shared -e ./tectonics
 ```
 
 From the repository root in Windows PowerShell:
 
 ```powershell
 py -3.13 -m venv tectonics\.venv
-& .\tectonics\.venv\Scripts\python.exe -m pip install -e ".\shared" -e ".\tectonics[visual]"
-$env:OPENBLAS_NUM_THREADS="1"; $env:OMP_NUM_THREADS="1"; $env:MKL_NUM_THREADS="1"
-& .\tectonics\.venv\Scripts\python.exe -I -B .\tectonics\verify.py > fresh-tests.json
+& .\tectonics\.venv\Scripts\python.exe -m pip install -e ".\shared" -e ".\tectonics"
 ```
 
 No activation or shell-policy change is necessary. Normal interpreter links and
@@ -99,32 +97,12 @@ Primary environment reference: [Python's venv documentation](https://docs.python
 
 ### Focused regression selections
 
-Use the existing verifier with the tested environment for the changed boundary:
-
-| Option | Coverage |
-| --- | --- |
-| `--i01` | All I01 component/control test modules. |
-| `--i02` | All I02 state, exchange, clock, persistence and workflow tests. |
-| `--regional3d` | Regional 3-D component, solver and evolution test modules. |
-| `--ci` | Full discovery or one focused profile with only the registered measured slow tests omitted; reports a quick selection, not a full gate. |
-
-For example, `python -I -B tectonics/verify.py --i02` records the actual
-selected test IDs, timing and source identities. Choose the selection that
-covers the changed boundary and its affected consumers; use `--i02` when complete
-I02 coverage is required. The separate
-general `--ci` option (alias `--quick`) can combine with the focused profiles in this table;
-it additionally omits their registered slow tests and cannot combine with
-`--core`, `--native`, `--acceptance` or the legacy W01/W04/W05/W06 profiles.
-[Development tools](../docs/DEVELOPMENT_TOOLS.md#when-the-full-gate-is-still-required) (run through [`tools/atlas.py`](../docs/DEVELOPMENT_TOOLS.md#one-command-toolsatlaspy)) owns that
-selection policy. Existing W01/W04/W05/W06 profiles are unchanged, and invoking
-the verifier **without options runs the full suite**. Focused profiles neither
-loosen tolerances nor establish physical or whole-generator acceptance. Do not
-compare their timings as though they ran equivalent work.
-
-For repository navigation/planning edits, the
-[before-commit guard](../docs/CODING_SAFETY.md#before-every-commit) can avoid
-unrelated I01/I02 numerical reruns while still checking Git-normalised evidence
-and line endings. Its reviewed document allowlist is deliberately narrow.
+Scientific qualification requires the full qualification tree. The I01 profile
+covers component and control tests, I02 covers state, exchange, clock, persistence
+and workflow tests, and regional 3-D covers the component, solver and evolution.
+The quick selection omits registered slow tests. A focused or quick result covers
+only its selected work. Neither establishes physical or whole-generator acceptance.
+See [verification and evidence](#verification-and-evidence) for the scope of saved results.
 
 ## Commands
 
@@ -154,6 +132,11 @@ python -I -B tectonics/tools/run/prepare_precursor_example.py --save-store initi
 python -I -B tectonics/tools/run/run_w01_workflow.py
 ```
 
+The precursor command writes `atlas.precursor-r2-example-result.v2` JSON.
+It reports `plan_id` for the sampling plan and omits the v1 `source_sha256` field.
+Use `sample_id` to load a saved sample. The example describes an initial state
+and makes no claim of physical validation.
+
 The examples use authored assumptions, not calibrated Earth-like defaults.
 See [initial sampling](docs/W01_REGIONAL_WORKFLOW.md#initial-condition-sampling), [regional workflow](docs/W01_REGIONAL_WORKFLOW.md)
 and [precursor execution](docs/OPTIMISATION_REFERENCE.md#3cr2-initial-execution)
@@ -161,88 +144,56 @@ for geometry, memory, history and source restrictions.
 
 ### Offline plate-reference assessment
 
-```sh
-# Strict consistency: exit 1 reports the retained discrepancies.
-python -I -B tectonics/tools/check/prepare_plate_reference.py --verify-only > 3cr1-strict.json
-# Permitted uses: exit 0 only for exact audited data and known findings.
-python -I -B tectonics/tools/check/prepare_plate_reference.py --verify-only --assess-use > 3cr1-use.json
-```
-
-Both return exit 2 for unavailable/changed inputs. `--assess-use` does not waive
-strict checks. [Source-use contract](docs/FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026)
+The qualification suite assesses the [pinned PB2002 data](reference_data/pb2002/SOURCE_MANIFEST.json)
+offline. Strict consistency reports retained discrepancies (exit 1). A separate
+assessment permits limited use only for the exact audited data and known findings
+(exit 0). Unavailable or changed inputs block either assessment (exit 2).
+Limited use leaves the strict result unchanged.
+The [source-use contract](docs/FOUNDATIONS.md#3c-r1-reviewed-source-use-contract-18-september-2026)
 and [policy](src/atlas_tectonics/plates/plate_reference_use_policy.json) define the different populations,
 scale/phase restrictions, source discrepancies and reserved holdouts. Raw diagnostics
 are not qualified morphology or geological acceptance.
 
 ### Component checks and visuals
 
-| Component | Historical check / evidence | Optional diagnostic visual |
-| --- | --- | --- |
-| Precursor | — | `python -I -B tectonics/tools/report/visual_qa.py --output /new/path` |
-| Local rheology | — | `python -I -B tectonics/tools/report/visual_r3.py --output /new/path` |
-| Steady 2-D mechanics | — | `python -I -B tectonics/tools/report/visual_stokes_r4_1.py --output /new/path` (requires a git clone for test fixtures and inventory) |
-| Thermal/composition evolution | — | `python -I -B tectonics/tools/report/visual_thermochemical_r4_2.py --output /new/path` |
-| Variable mechanics | [Execution contract](docs/OPTIMISATION_REFERENCE.md#3cr4-3-execution) | `python -I -B tectonics/tools/report/visual_variable_stokes_r4_3.py --output /new/path` (requires a git clone for test fixtures and inventory) |
-| W05 extension | Motion, load/support and save/reopen/resume historical [record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-acceptance.json) (standalone timing scripts retired) | |
-| W06 spreading | Historical cooling/history/margin/workflow records ([cooling](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-cooling-timing.json), [history](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-history-timing.json), [margin](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-margin-timing.json), [workflow](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-acceptance.json); standalone timing scripts retired) | |
-| W07 coupling | Thermal/mechanical coupling refinement tests in `tectonics/tests/regional/test_w07_{thermomechanical,regional_rheology}.py` (standalone diagnostic script last available at `849555af`) | |
-| New-world layout | Fixed small step-2 plate-layout assessment, no fitting or seed retries: `tectonics/tools/check/check_new_world_layout.py` (tested by `tests/test_new_world_layout_report.py`) | |
+Diagnostic renders of the precursor, local rheology, steady mechanics, thermal
+evolution and variable mechanics require the qualification tree and the optional
+`visual` extra. Inspect each output separately. The [variable mechanics contract](docs/OPTIMISATION_REFERENCE.md#3cr4-3-execution)
+describes the underlying calculation.
 
-These cards are not full benchmark campaigns. The timing and diagnostic scripts are
-measurements, not scientific acceptance; each takes the arguments its docstring states. Visuals require the optional
-`visual` extra, inspected outputs and new destinations. The thermal example
+| Component | Historical check / evidence |
+| --- | --- |
+| W05 extension | Motion, load/support and save/reopen/resume historical [record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w05-acceptance.json) (standalone timing scripts retired) |
+| W06 spreading | Historical cooling/history/margin/workflow records ([cooling](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-cooling-timing.json), [history](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-history-timing.json), [margin](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-margin-timing.json), [workflow](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w06-workflow-acceptance.json); standalone timing scripts retired) |
+| W07 coupling | Qualification covers regional rheology and thermomechanical refinement. The standalone diagnostic was last available at `849555af`. |
+| New-world layout | Qualification assesses a fixed small step-2 layout without fitting or seed retries. |
+
+These component measurements do not establish scientific acceptance. The thermal example
 (`tectonics/tools/run/thermochemical_example.py`, recorded in the
 [R4.2 measurements](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/3cr4-2-measurements.json)) advances an authored 48×48 box for 40 steps; endpoint velocity is recomputed from
 the accepted endpoint, rather than an intermediate stage. This is not calibration.
 
 ### Bounded R4.4 studies
 
-These commands do not authorise held R4.4 work. The component plan owns the
-[scientific acceptance](docs/TECTONICS_PLAN.md#3cr4-progress), and the optimisation
-reference owns [execution and recovery](docs/OPTIMISATION_REFERENCE.md#storage-contract).
+R4.4 remains held and incomplete. This section grants no run authority.
+The component plan owns [scientific acceptance](docs/TECTONICS_PLAN.md#3cr4-progress).
+The execution reference covers [schedules and recovery](docs/OPTIMISATION_REFERENCE.md#3cr4-4-execution).
 
-For an explicitly authorised study, from the scoped source root using the declared installed environment (no automatic installation or repinning):
-
-```sh
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python -I -B tectonics/tools/run/run_convection_r4_4.py \
-  --output NEW_RUN --case tosi-1 --cells 16 --dt 1e-5 \
-  --max-steps 30000 --segment-steps 1000 --sample-every 25 --save-every 500
-
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python -I -B tectonics/tools/run/run_convection_r4_4.py \
-  --output NEW_RUN --resume --segment-steps 1000
-
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python -I -B tectonics/tools/report/analyse_convection_r4_4.py \
-  --run CLOSED_RUN --output NEW_ANALYSIS.json
-
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python -I -B tectonics/tools/report/visual_convection_r4_4.py \
-  --run CLOSED_RUN --output NEW_VISUAL_DIRECTORY
-
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python -I -B tectonics/verify.py --acceptance
-```
-
-These example run controls are exploratory, not the registered 32/64/128 adequacy
-triplet and not a guarantee of a mature state by the selected terminal time.
-`--seconds` requests a cooperative per-invocation bound. A genuine physical refusal
-needs investigation, not an automatic retry under weaker controls. Successful
-finite-schedule completion means only that the predeclared steps were accepted.
+The qualification tree contains the Tosi study runner, trajectory auditor,
+reference tables and authoring tools. The [convection benchmark module](src/atlas_tectonics/thermal/convection_benchmark.py)
+remains part of the package. A finite run only establishes that the declared
+steps were accepted. It cannot establish a mature state or replace the
+registered 32/64/128 adequacy study. Investigate physical refusals without
+weakening the controls.
 The [W04 acceptance record](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/evidence/w04-acceptance.json) also cites
-`probe_convection_r4_4.py`, a frozen-temperature resolution study rather than coupled
-benchmark acceptance.
+a frozen-temperature resolution study. It does not establish coupled benchmark acceptance.
 
-For an actual three-run study, give the auditor three `--run` paths in coarse-to-fine
-order and `--study-axis mesh`, `timestep` or `nonlinear`. It verifies the non-varied
-controls and actual mature regimes before considering differences. Fill a copy of
-`convection_r4_4_campaign.example.json` with actual run paths, the final unchanged
-source's `verify.py --acceptance` record and separately recorded source-bound visual
-inspections. Run `assess_convection_suite_r4_4.py --manifest CAMPAIGN.json --output
-NEW_SUITE_RESULT.json`. Missing evidence returns `INCOMPLETE_R4_4` and exit status 1;
-malformed or unsafe input is refused with exit status 2. A fabricated PASS field in
-a campaign manifest is not consumed as evidence.
+A three-run study compares coarse to fine along one axis (mesh, timestep or
+nonlinear controls). The other controls must match and each run must reach
+the applicable mature regime. The full campaign requires the qualification
+tree, source-bound visual inspections and an acceptance record from the same
+source. Missing evidence gives `INCOMPLETE_R4_4` (exit 1). Malformed or unsafe
+inputs are refused (exit 2). A claimed pass in a manifest is insufficient.
 
 Visuals come from decoded actual states and re-solved simultaneous endpoint flow.
 Raw arrays, complete source/state/flow identities and file hashes are retained.
@@ -255,12 +206,7 @@ pictures are not promoted to mature convection or observational evidence.
 
 ## Reproducible diagnostic visuals
 
-```sh
-# Use the environment's Python as above. The destination must not already exist.
-python -I -B tectonics/tools/report/visual_qa.py --output tectonics/visual_output/review
-```
-
-This runs the unchanged authored R2 example and a fixed seed-41 plate-layout
+The qualification renderer runs the authored R2 example and a fixed seed-41 plate-layout
 candidate, loads the existing pinned PB2002 bytes offline, and records identities
 and provenance next to the PNGs. It adds no physics and changes no source data.
 The source-data inventory is read/verified, not reacquired or requalified.
@@ -598,17 +544,11 @@ See [cache ownership](docs/OPTIMISATION_REFERENCE.md#cache-contract) and
 
 ## Verification and evidence
 
-```sh
-# Original mathematical core selection.
-python -I -B tectonics/verify.py --core
-# Complete software regression, not a world-generation command.
-python -I -B tectonics/verify.py
-# Complete regression plus bounded process-tree resource/platform acceptance.
-# Requires the explicit acceptance extra (psutil); installs nothing.
-python -I -B tectonics/verify.py --acceptance > item12-local.json
-```
-
-The verifier writes test details to stderr and a new versioned record to stdout.
+Consumer archives and desktop builds omit the scientific verifier. In a complete qualification
+tree, the original mathematical core, full software regression and full regression
+with bounded resource and platform assessment have different scopes. The last
+requires the `acceptance` extra (psutil). The verifier writes test details to
+stderr and a new versioned record to stdout.
 It refuses pre-existing local `.pyc` files: `-B` prevents writes, not reads.
 Missing required dependencies block verification rather than silently skipping it.
 [Focused profiles](#focused-regression-selections) do not establish full-suite or

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a candidate patch set in a scratch clone: one command for the coordinator's and Codex's checks.
+"""Verify a candidate patch set in a scratch clone.
 
 Development tool (docs/DEVELOPMENT_TOOLS.md). Standard library only; tests run with the tested
 interpreter given by ``--python`` (no private path is recorded in the tree). Nothing is written to the source
@@ -33,7 +33,6 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -311,6 +310,5 @@ raise SystemExit(0 if result.wasSuccessful() else 1)
     return finish()
 
 
-if __name__ == '__main__':  # retired entry point (#104): fail loudly, never pass silently
-    print('use: python -B tools/atlas.py check candidate ...', file=sys.stderr)
-    raise SystemExit(2)
+if __name__ == '__main__':
+    raise SystemExit(main())

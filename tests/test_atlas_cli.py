@@ -63,9 +63,9 @@ class AtlasCli(unittest.TestCase):
 
     def test_target_arguments_and_exit_code_pass_through(self):
         with mock.patch.object(atlas.subprocess, "run", return_value=subprocess.CompletedProcess([], 3)) as run:
-            self.assertEqual(atlas.main(["check", "tests", "--help", "-j", "2"]), 3)
+            self.assertEqual(atlas.main(["check", "public-paths", "--help", "--root", "."]), 3)
             self.assertEqual(run.call_args.args[0],
-                             [sys.executable, "-B", str(ROOT / "tools/run_tests_parallel.py"), "--help", "-j", "2"])
+                             [sys.executable, "-B", str(ROOT / "tools/check_public_paths.py"), "--help", "--root", "."])
             atlas.main(["develop", "doctor"])
             self.assertEqual(run.call_args.args[0],
                              [sys.executable, "-I", "-B", str(ROOT / "tools/develop.py"), "doctor"])
@@ -102,19 +102,15 @@ class AtlasCli(unittest.TestCase):
 
     def test_in_process_targets_get_their_arguments(self):
         import check_tectonics_environment
-        import verify_candidate
-        for module, command in ((check_tectonics_environment, "environment"), (verify_candidate, "candidate")):
-            with self.subTest(command=command), mock.patch.object(module, "main", return_value=5) as main:
-                self.assertEqual(atlas.main(["check", command, "--all"]), 5)
-                main.assert_called_once_with(["--all"])
+        with mock.patch.object(check_tectonics_environment, "main", return_value=5) as main:
+            self.assertEqual(atlas.main(["check", "environment", "--all"]), 5)
+            main.assert_called_once_with(["--all"])
 
     def test_retired_entry_points_fail_loudly(self):
-        for script, target in (("check_tectonics_environment.py", "environment"), ("verify_candidate.py", "candidate")):
-            with self.subTest(script=script):
-                done = subprocess.run([sys.executable, "-B", str(ROOT / "tools" / script)],
-                                      capture_output=True, text=True, check=False)
-                self.assertEqual(done.returncode, 2)
-                self.assertIn(f"tools/atlas.py check {target}", done.stderr)
+        done = subprocess.run([sys.executable, "-B", str(ROOT / "tools/check_tectonics_environment.py")],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("tools/atlas.py check environment", done.stderr)
 
 
 if __name__ == "__main__":

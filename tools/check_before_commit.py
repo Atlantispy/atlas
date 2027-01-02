@@ -44,7 +44,7 @@ import tempfile
 import time
 from typing import Iterator, Sequence
 
-EXPORTED = ('tectonics/', 'shared/src/', 'tools/')
+EXPORTED = ('tectonics/', 'shared/src/', 'tools/', 'development/')
 SOURCE_MOVES = 'docs/SOURCE_MOVES.tsv'
 TESTS = 'test_i0[12]_*.py'
 # Closed list of reviewed navigation/status documents, not all Markdown files:
