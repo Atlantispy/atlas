@@ -6,6 +6,7 @@ native manifest (`_manifest`, which keeps its identity test) must give the same 
 import gc
 import json
 import os
+import sqlite3
 import stat
 import tempfile
 import unittest
@@ -130,6 +131,46 @@ class ExternalMetadataTests(unittest.TestCase):
 
 
 class EarlierBlockTests(unittest.TestCase):
+    def test_put_rollback_with_and_without_a_live_transaction(self):
+        def refuse():
+            raise RuntimeError('publication refused')
+
+        run = dict(producer_identity=key('producer'), runtime_identity=key('runtime'))
+        first, second = key('first'), key('second')
+        values = np.arange(8, dtype='<i8')
+        with tempfile.TemporaryDirectory(prefix='crs-full-') as folder, \
+                closing(create_retained_scope(WorkBudget(512 << 20), process_epoch='crs-full')) as scope:
+            path = Path(folder) / 'catalog.json'
+            with CRS.CompactRestartStore.create_migration(
+                    path, workflow_id=key('workflow'), scope=scope, **run) as store:
+                with self.assertRaisesRegex(RuntimeError, 'publication refused'):
+                    store.put(first, {'a': values}, publication_check=refuse)
+                self.assertFalse(store.contains(first))
+                store.put(first, {'a': values})
+                entry = store.seal_and_promote(first)
+                catalog = path.read_bytes()
+
+                with store.begin_interval(**run) as later:
+                    candidate = later.candidate
+                    stats, references = dict(candidate._stats), set(candidate._references)
+                    # Freeze at the current page count. Reuse a chunk, add a small one, then force growth.
+                    candidate._db.execute('PRAGMA max_page_count=1').fetchone()
+                    payload = np.random.default_rng(0).integers(256, size=65536, dtype=np.uint8)
+                    with self.assertRaisesRegex(sqlite3.OperationalError, 'database or disk is full'):
+                        later.put(second, {'a': values, 'b': values + 1, 'c': payload})
+                    self.assertEqual(candidate._stats, stats)
+                    self.assertEqual(candidate._references, references)
+                    with self.assertRaisesRegex(CRS.ContractError, 'not a usable writer'):
+                        candidate.seal(entry.head)
+                    with self.assertRaises((sqlite3.OperationalError, CRS.ContractError)):
+                        later.put(second, {})
+
+            self.assertEqual(path.read_bytes(), catalog)
+            with CRS.CompactRestartStore.open_catalog(path, scope=scope) as reader:
+                np.testing.assert_array_equal(reader.get(first)['a'], values)
+            for file in Path(folder).iterdir():
+                os.chmod(file, stat.S_IWRITE | stat.S_IREAD)
+
     def test_a_saved_block_is_found_in_its_earliest_file_whatever_memory_allows(self):
         """Find the earliest owner with the mapped index or by asking the files."""
         block, admit = N._json({'count': 64, 'dtype': '|u1'}), WorkBudget.try_reserve

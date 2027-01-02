@@ -416,8 +416,9 @@ class CompactRestartStore:
                 cancel_check(cancel)
                 candidate._db.execute('RELEASE restart_native_put')
             except BaseException:
-                candidate._db.execute('ROLLBACK TO restart_native_put')
-                candidate._db.execute('RELEASE restart_native_put')
+                if candidate._db.in_transaction:  # SQLITE_FULL can roll back the entire transaction.
+                    candidate._db.execute('ROLLBACK TO restart_native_put')
+                    candidate._db.execute('RELEASE restart_native_put')
                 candidate._stats = before
                 candidate._references = references
                 raise

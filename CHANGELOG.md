@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev887 - 2027-01-02
+
+### Bugfixes
+
+- Report the original SQLite error when a compact restart write fills the disk and SQLite rolls back the transaction. (#138)
+
 ## 0.1.0.dev886 - 2027-01-02
 
 ### Bugfixes

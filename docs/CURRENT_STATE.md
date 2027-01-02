@@ -1,6 +1,6 @@
 # Atlas: current development state
 
-**Source baseline** — `remake` on 2 January 2027, tectonics `0.1.0.dev886` and `atlas-shared` `0.1.64`.
+**Source baseline** — `remake` on 2 January 2027, tectonics `0.1.0.dev887` and `atlas-shared` `0.1.64`.
 
 The optional [interval supervisor](SYSTEMS_REFERENCE.md#persistence-and-continuation) can now run a full reader proof and sample reader stacks. It remains off by default. Private qualification of restart behaviour, exact results, elapsed time and peak memory remains open.
 
