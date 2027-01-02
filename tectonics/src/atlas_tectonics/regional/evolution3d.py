@@ -1,12 +1,12 @@
-"""Fixed-box 3D mechanics for the joined regional route: the start of a step and its end.
+"""Fixed-box 3D mechanics for the joined regional route: the start of a step and its carried end state.
 
 SPDX-License-Identifier: AGPL-3.0-only
 
 Reuses the declared Boussinesq material and registered constitutive laws. This
 is not moving-surface, elastic, fracture or spherical evolution. ``source_stage``
 solves the starting mechanics and books heating and scalar memory. The joined
-route then moves material and heat, and ``endpoint_from_sources`` solves the
-mechanics of the changed material. No hidden substeps.
+route then moves material and heat, and ``endpoint_from_sources`` books the
+carried state whose forces are solved when the next step starts. No hidden substeps.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import json
 import threading
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 from atlas_tectonics.regional.caloric import component_sum as _component_sum, component_workspace as _component_workspace
@@ -40,32 +40,11 @@ class RegionalDonorStage3D:
     initial_mechanics: RegionalMechanicalSnapshot
     flow: object
     source_audit: RegionalMechanicalSnapshot
-    radial_gravity: object = None
 
     @property
     def result_id(self):
         return _hash({name: getattr(self, name).result_id for name in
                       ('inventory', 'driving', 'initial_mechanics', 'flow', 'source_audit')})
-
-    def mechanical_arguments(self):
-        d = self.driving
-        coupling = d.descriptor()['coupling']
-        if coupling is not None:
-            coupling.update({k.removeprefix('coupling:'): d.array(k)
-                             for k in d.array_names if k.startswith('coupling:')})
-        return (d.array('velocity_m_s'), {s: d.array('traction:'+s) for s in SIDES},
-                d.array('gravity_m_s2') if self.radial_gravity is None else self.radial_gravity,
-                d.array('additional_body_force_n_m3'), coupling)
-
-
-@dataclass(frozen=True)
-class RegionalSourceEndpoint3D:
-    state: RegionalMechanicalSnapshot
-    mechanics: RegionalMechanicalSnapshot
-    _metadata: bytes
-
-    def descriptor(self):
-        return json.loads(self._metadata)
 
 
 class PreparedRegionalEvolution3D:
@@ -598,30 +577,20 @@ class PreparedRegionalEvolution3D:
             driving_arrays.update({'coupling:'+k: v for k, v in coupling.items()
                                    if k not in ('source', 'pressure_reference_id', 'natural_traction_binding')})
         return RegionalDonorStage3D(inventory, RegionalMechanicalSnapshot(driving_record, driving_arrays),
-                                    initial, flow, source_audit,
-                                    None if gravity_binding is None else gravity_m_s2)
+                                    initial, flow, source_audit)
 
     def endpoint_from_sources(self, stage, fields, *, transport_id, heat_id, cancel=None):
-        """Refresh actual interior endpoint mechanics after one external FV step."""
+        """State at the end of a step, from the moved and heated fields. Its forces are solved when the next step starts."""
         with self._operation(cancel), self._resource.reserve(self._advance_work_bytes,
                 category='regional-evolution3d-source-endpoint'):
-            return self._endpoint_from_sources(stage, fields, transport_id=transport_id,
-                                               heat_id=heat_id, cancel=cancel)
-
-    def _endpoint_from_sources(self, stage, fields, *, transport_id, heat_id, cancel):
-        _name(transport_id, 'transport identity'); _name(heat_id, 'heat identity')
-        meta = stage.inventory.descriptor()
-        audit = stage.source_audit
-        step_source = _hash(dict(initial_mechanics_id=stage.initial_mechanics.result_id,
-            transport_id=transport_id, heat_id=heat_id, heat_source=meta['heat_source'],
-            volume_source_sha256=_digest_array(audit.array('total_heat_source_w_m3')),
-            source_audit_id=audit.result_id))
-        next_state = self._state(fields, meta['start_time_s']+meta['duration_s'],
-                                 step_source, meta['parent_state_id'])
-        velocity, tractions, gravity, force, coupling = stage.mechanical_arguments()
-        final, _, _, final_info = self._mechanics(next_state, velocity, tractions,
-            gravity, force, meta['driving_source'], coupling, cancel)
-        return RegionalSourceEndpoint3D(next_state, cast(RegionalMechanicalSnapshot, final), _json(final_info))
+            meta = stage.inventory.descriptor()
+            audit = stage.source_audit
+            step_source = _hash(dict(initial_mechanics_id=stage.initial_mechanics.result_id,
+                transport_id=transport_id, heat_id=heat_id, heat_source=meta['heat_source'],
+                volume_source_sha256=_digest_array(audit.array('total_heat_source_w_m3')),
+                source_audit_id=audit.result_id))
+            return self._state(fields, meta['start_time_s']+meta['duration_s'],
+                               step_source, meta['parent_state_id'])
 
     def close(self):
         if getattr(self, '_closed', True):

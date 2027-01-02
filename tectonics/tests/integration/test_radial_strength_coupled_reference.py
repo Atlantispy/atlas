@@ -133,8 +133,8 @@ class RadialStrengthReferenceTests(unittest.TestCase):
         fields = {name: low.inventory.array(name) for name in low.inventory.array_names}
         endpoint = plan.endpoint_from_sources(low, fields, transport_id='identity-no-movement',
                                               heat_id='identity-no-conduction')
-        carried = stage(endpoint.state, 1.)
-        next_rate, _, _ = self._compare(endpoint.mechanics, carried.source_audit, mode, 1., heated, weakened)
+        carried = stage(endpoint, 1.)
+        next_rate, _, _ = self._compare(carried.initial_mechanics, carried.source_audit, mode, 1., heated, weakened)
         self.assertGreater(next_rate, rate)
 
     def _compare(self, mechanics, audit, mode, pressure, temperature, kappa):

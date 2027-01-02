@@ -1,9 +1,10 @@
-# Regional mechanics at the start and end of a step
+# Regional mechanics at the start of a step
 
 [`evolution3d.py`](../src/atlas_tectonics/regional/evolution3d.py) connects the
 [three-dimensional mechanical solve](REGIONAL_MECHANICS_3D.md) to the joined
 regional route. It solves the flow at the start of a step, books heating and
-strain, and solves the flow again once material and heat have moved. The
+strain, and records the carried state once material and heat have moved.
+The next step solves that state with its own driving. The
 [joined spatial operators](how-it-works/06-physical-integration.md#moving-geometry-transport-and-heat-limitations)
 do the moving and the conduction. The box is fixed, Cartesian and Boussinesq.
 This isn't completion of I01, I05, I07 or the planet.
@@ -39,7 +40,7 @@ still evaluated as if it were; no top-depth input exists. The plan definition
 records the convention as `depth`, as the two-dimensional regional route does.
 
 One interval has these steps. Atlas calls `source_stage` for the first three
-and `endpoint_from_sources` for the last:
+and `endpoint_from_sources` for the last (no forces are solved there):
 
 1. Solve mechanics and its local rheology together at the starting state.
    The invariant is `sqrt(D:D/2)` with `D=sym(grad u)`, including all three axes.
@@ -54,10 +55,15 @@ and `endpoint_from_sources` for the last:
    the mechanical scales chosen here change conditioning, not acceptance. Each
    mechanical solve that would previously have returned zero or inaccurate velocity
    for small dimensionless loads is now either accurate or refused.
-   Every such solve starts its fixed-point iteration from zero strain rate, that
-   is from the law's zero-rate viscosity, and never from the rate left by an
-   earlier solve on the same plan. The plan definition records this as
-   `constitutive_start`. A published result is therefore a function of the
+   On the plain law, every such solve starts its fixed-point iteration from
+   zero strain rate, using the law's zero-rate viscosity. It never starts
+   from the rate left by an earlier solve on the same plan. Radial-strength
+   runs override `constitutive_start` in `PreparedRegionalEvolution3D.__init__`,
+   start at the declared reference viscosity (`self._cs.viscosity_pa_s`) in
+   `PreparedRegionalEvolution3D._radial_mechanics`, and retain the original
+   operator in `radial_strength._solve_attempt` (only derived
+   `with_viscosity` operators are closed on exit).
+   A published result is therefore a function of the
    state, the frozen driving and the plan definition alone
    ([heat and reuse](#heat-and-reuse) gives the reason and the cost).
 
@@ -77,10 +83,12 @@ and `endpoint_from_sources` for the last:
    radial regional evolution) and runs one safeguarded Anderson-accelerated attempt
    using `POWER_LAW_ANDERSON` for up to 32 more iterations (64 iterations total)
    before refusing. Rescued solves record `constitutive_rescue`
-   (`atlas.radial-anderson-fallback.v1`) in the constitutive snapshot, in
-   `source_audit` for a start-of-step rescue, and forward-only in
-   `advance.endpoint_constitutive_rescue` for an end-of-step rescue; existing
-   saves without those keys remain readable.
+   (`atlas.radial-anderson-fallback.v1`) in the constitutive snapshot and
+   in `source_audit` for a start-of-step rescue. Older saves from rescue-capable
+   laws may carry `advance.endpoint_constitutive_rescue` from the removed
+   end-of-step solve. New saves omit it, and existing saves remain readable.
+   Current direct `n=1` creep routes (`plastic_viscosity_pa_s=None`) cannot
+   emit this note.
 2. Convert solved Q2 velocity to shared conservative transport-face streams.
 3. Update the registered BF23 scalar memory by its exact frozen-coefficient
    material-point formula, and accumulate scalar strain. Apply the declared
@@ -88,9 +96,9 @@ and `endpoint_from_sources` for the last:
    from the actual solve; elastic work and pressure work are not called heat.
 4. The joined route moves component masses, enthalpy and scalar histories, then
    conducts heat.
-5. Solve endpoint mechanics using the new temperature, composition and damage.
-   With the existing finite-mode force coupling, changed regional resistance
-   changes the solved motion, not merely a diagnostic colour.
+5. Book the carried state from the moved and heated fields. The next interval
+   solves its mechanics using the new temperature, composition, damage and
+   updated driving. A terminal interval receives no endpoint force test.
 
 This is explicitly **first-order operator splitting**. Driving and thermal
 boundary values are frozen over the interval. There is no hidden subdivision,
@@ -134,8 +142,10 @@ memory booking, because the memory left over decides which mechanics solvers a
 plan admits.
 
 The geometry and projection solver are prepared once. Mechanics retains one
-operator for exactly unchanged viscosity, plus one endpoint result reusable as the next interval's start when state and driving
-identities match. Changed viscosity rebuilds the operator; it is never reused
+operator for exactly unchanged viscosity, plus the last solve result, reusable
+when state and driving identities match. Production rebuilds driving each
+interval, so a fresh start normally solves anew. Changed viscosity rebuilds
+the operator. Atlas never reuses it
 because a change merely looks small. Old factors are released before replacement.
 The rebuild goes through `with_viscosity(..., release=True)`: the old plan is
 closed first, then the new plan reuses only the viscosity-independent mesh tables,
@@ -167,8 +177,13 @@ it changes neither the equations nor the default 256 MiB limit. See the
 [memory model](REGIONAL_MECHANICS_3D.md) for the bounded measurements and admission
 examples. This is an allocation estimate, not an allocator or peak-RSS guarantee.
 
-**Declared constitutive start (R7, 1 October 2026).** Every mechanical solve
-starts its fixed-point iteration from zero strain rate. Until this repair it
+**Declared constitutive start (R7, 1 October 2026).** On the plain law, every
+mechanical solve starts its fixed-point iteration from zero strain rate.
+Radial-strength runs override `constitutive_start` in
+`PreparedRegionalEvolution3D.__init__`, start at the declared reference
+viscosity (`self._cs.viscosity_pa_s`) in
+`PreparedRegionalEvolution3D._radial_mechanics`, and retain the original
+operator in `radial_strength._solve_attempt`. Before R7 the plain law
 started from the strain rate of whatever the plan had solved last: another
 state, another driving, or the start of an interval that was refused afterwards.
 That rate was not an argument, not part of the reuse key and not recorded. The
@@ -182,19 +197,28 @@ sources with plasticity, the saved plan definition continues to record
 `constitutive_max_iterations=32` as the first-attempt plain limit rather than
 encoding the fallback policy, so existing saves remain readable and a saved
 plan ID that previously refused at 32 iterations can succeed via the bounded
-Anderson fallback after this version. The reused
-endpoint result is exactly what a fresh solve of the next interval's start
-would publish, and a new plan given a saved state
-reproduces the continuous run bit for bit under `auto`, `multigrid`, `gmres`
-and `direct`. Under `auto` the method that prepares each intermediate operator
-is fixed too, because the first operator always serves the zero-rate viscosity.
+Anderson fallback after this version. A reused result is exactly what a
+fresh solve of the same state and driving would publish. In the synthetic
+fixture a new plan given a saved state and its remaining stocks must reproduce
+the continuous run bit for bit under `auto`, `multigrid`, `gmres` and `direct`.
+Exact restart of the production chain remains to be verified on the actual
+build. Under `auto` on the plain law, the method that prepares each intermediate
+operator is fixed too, because the first operator always serves the zero-rate
+viscosity. Radial-strength runs instead create the initial operator at reference
+viscosity in `PreparedRegionalEvolution3D._radial_mechanics` and retain it in
+`radial_strength._solve_attempt`.
 Nothing else solved earlier reaches a later result: the linear solvers start
 from zero, the retained operator serves only exactly equal viscosity, and the
 finite-mode response cache belongs to that one operator.
 
-The accepted cost: a state whose viscosity depends on strain rate now pays the
-full iteration count at both solves of every interval, where the endpoint and
-the following start used to continue from a nearby rate. On the four-interval
+**The accepted cost.** A state whose viscosity depends on strain rate paid the
+full iteration count at both solves of every interval in R7's measurement.
+Production now makes one start mechanics request per proposal (potentially
+reused) and no end solve. In `runtime_joined_control`, `iteration.propose`
+runs before and inside the loop over `interval_predictor_proposals`. Only
+the selected proposal advances. The historical R7 timings below predate both
+the removal of this module's transport and heat step and the end solve removal.
+On the four-interval
 3x3x3 buoyancy-driven yielding example used to scope the repair, the iterations
 per interval went from 14 and 5 (then 5 and 5) to 14 and 14, and the operator
 preparations from 34 to 70, under each of the four methods; its final arrays
@@ -210,8 +234,7 @@ of the prototype had recorded 12.6 s and 31.6 s in one unrepeated run.) On the
 before and 4.9 s after (4.2 s and 5.2 s with `multigrid`). Constant and
 rate-independent viscosity is unchanged (about 2.8 s on both trees). An interval that reached the tolerance within 32
 iterations only because of the leftover rate is now refused on every history;
-the ceiling was not raised to compensate. These timings predate the removal of
-the module's own transport and heat step.
+the ceiling was not raised to compensate.
 
 A declared warm start could win the speed back without the hidden input. The
 caller would pass the parent interval's accepted mechanics, whose result id
@@ -228,8 +251,10 @@ ceiling. The measured nonlinear cost above is retained explicitly.
 
 The projection tests cover exact signed Q2 integration, opposite streams through
 one face, unchanged boundary samples, declared correction limits and a box with
-40 cells along one side. The interval tests run both live stages with nothing
-moved between them. They check solved translation on every axis, a flow on a
+40 cells along one side. The interval fixture runs `source_stage`, books the
+carried state with `endpoint_from_sources`, and runs a synthetic second
+`source_stage` with nothing moved between them. The tests check solved
+translation on every axis, a flow on a
 2 x 25 x 2 box, heat-dependent force-driven motion, the three-dimensional
 yielding convention, healing of carried damage, viscous heating booked once, and
 cancellation. The small boxes don't show accuracy on a large cube.

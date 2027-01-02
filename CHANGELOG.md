@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev849 - 2027-01-01
+
+### Optimisations
+
+- Intervals no longer repeat the regional force solve after moving material and heat. The next interval solves the carried state with its own updated driving. An interval that fails under the old loads can now adopt. The next interval tests the updated loads only if the run continues, and a terminal interval receives no endpoint force test. (#138)
+
 ## 0.1.0.dev848 - 2027-01-01
 
 ### Optimisations

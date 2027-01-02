@@ -1,6 +1,8 @@
 """Shared synthetic Boussinesq 3D regional evolution fixtures.
 SPDX-License-Identifier: AGPL-3.0-only
 """
+from types import SimpleNamespace
+
 import numpy as np
 
 from atlas_tectonics.materials.constitutive import BoussinesqMaterial, DiffusiveScales, RheologyProfile
@@ -34,7 +36,7 @@ def initial(plan, T=1.5, C=None, damage=0., histories=None):
 
 
 def interval(plan, state, dt=.1, **kwargs):
-    """Both live stages of one interval, with nothing moved or conducted between them."""
+    """Carried end state and its next-start solve, with nothing moved or conducted between them."""
     values = dict(velocity_m_s=0., dynamic_traction_pa={s: 0. for s in SIDES},
         gravity_m_s2=(0., 0., 0.), additional_body_force_n_m3=0.,
         driving_source='frozen-synthetic-driving', heat_source_w_m3=0.,
@@ -42,4 +44,8 @@ def interval(plan, state, dt=.1, **kwargs):
     values.update(kwargs)
     stage = plan.source_stage(state, dt, **values)
     fields = {name: stage.inventory.array(name) for name in stage.inventory.array_names}
-    return stage, plan.endpoint_from_sources(stage, fields, transport_id='nothing-moved', heat_id='no-conduction')
+    state = plan.endpoint_from_sources(stage, fields, transport_id='nothing-moved', heat_id='no-conduction')
+    after = plan.source_stage(state, dt, **values)
+    info = after.inventory.descriptor()['initial_constitutive']
+    return stage, SimpleNamespace(state=state, mechanics=after.initial_mechanics,
+        descriptor=lambda info=info: info)

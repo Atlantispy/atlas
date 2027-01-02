@@ -1207,14 +1207,16 @@ on its own.
 Generating such changes from the rock's own physics is later work (section 7). These
 checks show only that supplied changes are committed consistently.
 
-### Solve the three-dimensional region at the start and end of a step
+### Solve the three-dimensional region at the start of a step
 
 The [regional solve](../REGIONAL_EVOLUTION_3D.md) calculates the flow at
 the start of a step, together with its heating and strain. The
 [joined route](#moving-geometry-transport-and-heat-limitations) then moves the
 rock, its heat and its scalar history, and conducts heat. All three move
 together: a parcel cannot leave its heat behind or arrive with its earlier
-weakening forgotten. The region is then solved again with the changed rock.
+weakening forgotten. Atlas records the changed rock as the carried state.
+The next step solves it with updated driving. A run's final interval has no
+endpoint force solve.
 
 Where a strength law depends on depth, depth is counted down from the top of
 the box. The box is therefore treated as starting at the surface; the height
@@ -1230,10 +1232,10 @@ and the conservative correction idea of
 [Odsæter and colleagues](https://arxiv.org/html/1605.04076v2). Opposite streams
 through one face are retained rather than cancelled.
 
-Atlas applies its existing temperature and weakening laws, then solves the
-mechanics again. A check demonstrates that heating lowers resistance and
-increases force-driven motion: the changed temperature affects the next
-calculation, not just the map's colours.
+Atlas applies its existing temperature and weakening laws. The next step
+solves the mechanics of the changed rock. A synthetic fixture demonstrates
+that heating lowers resistance and increases force-driven motion on that
+next solve.
 
 Rock that weakens as it deforms faster cannot be solved in one pass. Atlas
 guesses the resistance, solves the flow, corrects the resistance from that flow
@@ -1250,12 +1252,15 @@ identity depending on what had been calculated before, and a run stopped and
 continued from its saved state did not reproduce one that never stopped. Close
 to the limit of 32 corrections, that leftover even decided whether an interval
 was accepted. Since 1 October 2026 the answer depends only on the declared
-state and driving, and a continued run matches the uninterrupted one exactly.
-This costs time: where the rock changes slowly between intervals the
-mechanical work roughly doubles, because each calculation repeats corrections
-the leftover start used to skip, and an interval that only met the limit thanks
-to that leftover is now refused. Rock whose resistance does not depend on how
-fast it deforms is unaffected. A recorded, caller-supplied starting point could
+state and driving. In the historical R7 synthetic fixture a continued run
+matched the uninterrupted one exactly. In that historical R7 measurement,
+where the rock changed slowly between intervals, the mechanical work roughly
+doubled because each calculation repeated corrections the leftover start used
+to skip. An interval that only met the limit thanks to that leftover was
+refused. That synthetic fixture cannot establish production restart or new
+cost. Production now has no end solve and may evaluate multiple start
+proposals per interval. The old starting guess made no difference to rock
+whose resistance is independent of how fast it deforms. A recorded, caller-supplied starting point could
 win the speed back; it is not built. Focused checks repeat one yielding
 interval after other work on the same region, and on a freshly prepared region
 continuing from the saved state, with each of the four solver choices, and
@@ -1282,8 +1287,9 @@ so those outputs are not sensitive negatives. Issued mixed collar/pressure and
 the separate fraction-threshold ordering boundary remain outside these controls.
 
 Solved translations in every direction, a force-driven flow, a yielding example
-and one box with 25 cells along one side check these two solves. They don't move
-material or conduct heat; the joined route has its own checks. Reference mass
+and one box with 25 cells along one side check the start solve and the
+carried-state solve via the synthetic two-stage fixture. These tests
+leave material and heat in place. The joined route has its own checks. Reference mass
 density stays fixed while temperature and composition change buoyancy, as
 required by this Boussinesq approximation. An earlier transport and heat step
 for a fixed box was used only by tests and has been
@@ -2979,7 +2985,7 @@ or transverse diffusion on an irregular mesh.
 
 The owner explicitly selects implicit first-order transport. The geometry
 producer establishes discrete geometric conservation before transport.
-The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L367)
+The legacy wording in [snapshot metadata](../../src/atlas_tectonics/regional/collar3d.py#L366)
 is bound into result identity and remains for the next identity revision.
 Docstring changes can still affect source fingerprints.
 

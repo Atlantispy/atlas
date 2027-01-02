@@ -142,7 +142,7 @@ def force_driven(plan, state):
 
 
 def published(result):
-    """Both mechanical solves, the next state and both constitutive records of one interval."""
+    """The interval's start solve, the carried state, the solve of that state and both constitutive records."""
     stage, end = result
     return (stage.result_id, end.state.result_id, end.mechanics.result_id,
             stage.inventory.descriptor()['initial_constitutive'], end.descriptor())
@@ -192,7 +192,7 @@ class DeclaredStartTests(unittest.TestCase):
                 run = self.runs(method)
                 first, continuous, restarted = run['first'], run['second'], run['restarted']
                 self.assertEqual(run['rebuilt'].result_id, first[1].state.result_id)
-                # The continuous plan reused its endpoint as the next start; the new plan solved it.
+                # The continuous plan reused the solve of that state as the next synthetic start; the new plan solved it.
                 self.assertEqual((run['hits'], run['restart_hits']), (1, 0))
                 self.assertEqual(published(restarted), published(continuous))
                 for name in continuous[1].state.array_names:

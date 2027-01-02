@@ -2483,7 +2483,7 @@
       "on_failure": "Hold the affected qualification on disagreement, missing refusal or leaked reservations.",
       "affected_by": ["radial_strength.refresh_radial_strength", "radial_strength.solve_radial_strength", "PreparedRegionalStokes3D.solve_force_coupled", "PreparedRegionalEvolution3D.source_stage", "PreparedRegionalEvolution3D.endpoint_from_sources"],
       "evidence": ["tectonics/tests/integration/test_radial_strength_coupled_reference.py#RadialStrengthReferenceTests.test_coupled_shear"],
-      "cost_note": "One eight-cell plan, three coupled states and one capped iteration."
+      "cost_note": "One eight-cell plan. endpoint_from_sources books the carried state. source_stage solves three coupled states (high, low, carried) plus one capped iteration."
     },
     {
       "id": "atlas.coupling.power-law-turning-belt",

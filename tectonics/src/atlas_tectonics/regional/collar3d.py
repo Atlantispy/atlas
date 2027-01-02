@@ -48,7 +48,6 @@ class RegionalCollarState:
 class RegionalCollarAdvance:
     state: RegionalCollarState
     source_stage: object
-    endpoint: object
     flow: ConservativeFaceFlow3D
     transport: object
     heat: RegionalMechanicalSnapshot
@@ -458,18 +457,18 @@ class PreparedRegionalCollar3D:
         source, transport, heat = stage.source_stage, stage.transport, heated.heat
         fields = {k: transport.array(k) for k in stage.parent.fields.array_names}
         fields['enthalpy_j'] = heat.array('enthalpy_j')
-        endpoint = self._native.endpoint_from_sources(source,
+        native = self._native.endpoint_from_sources(source,
             {k: self._slice(k, a) for k, a in fields.items()}, transport_id=transport.result_id,
             heat_id=heat.result_id, cancel=cancel)
         result = RegionalCollarState(RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-fields.v1',
             plan_id=self.plan_id, source_id=source.result_id, parent_id=stage.parent_state_id,
             transport_id=transport.result_id, heat_id=heat.result_id,
-            time_s=endpoint.state.descriptor()['time_s']), fields), endpoint.state)
+            time_s=native.descriptor()['time_s']), fields), native)
         _cancel(cancel)
-        return RegionalCollarAdvance(result, source, endpoint, stage.flow, transport, heat, stage, heated)
+        return RegionalCollarAdvance(result, source, stage.flow, transport, heat, stage, heated)
 
     def endpoint_from_transport(self, stage, heated, *, cancel=None):
-        """Refresh mechanics using the one completed actual heat result."""
+        """State after transport and the one completed heat result. No forces are solved."""
         with self._operation(cancel), self._budget.reserve(self._work_bytes, category='regional-collar-advance'):
             return self._endpoint_from_transport(stage, heated, cancel)
 
