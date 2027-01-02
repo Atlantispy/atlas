@@ -16,7 +16,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from atlas_shared.exact.accounting import work_bytes as _wp23_work_bytes
 from atlas_shared.exact.exact_arithmetic import reduced_fraction as _wp23_fraction
-from atlas_shared.execution.budgets import _workspace
+from atlas_shared.execution.budgets import _preserve_workspace, _workspace
 from atlas_shared.execution.memo import BoundedLRUMemo
 from atlas_shared.formulas import counting as _counting
 from atlas_shared.formulas import geometry_pose as _geometry_pose
@@ -2767,7 +2767,8 @@ def _earlier_turn(rays, fans, omega):
 
 def _on_axis(direction, velocity, history):
     """Do all these turns leave ``direction`` where it is?"""
-    return not any(any(O._cross(direction, w)) for w in (velocity, *(w for w, _ in history)))
+    return not any(O._cross(direction, velocity)) and all(
+        not any(O._cross(direction, w)) for w, _ in history)
 
 
 def _material_frame_constraint(constraint, omega, past):
@@ -2929,6 +2930,198 @@ def _angular_possible(literals, constraints, omega, duration, arena, cache, owne
     return result
 
 
+def _require_coaxial(w, axis, arena):
+    if not any(w):
+        return
+    if axis[0] is None:
+        axis[0] = w
+        return
+    arena.work(1)
+    if any(O._cross(w, axis[0])):
+        raise V.VolumeError('multi-ridge birth partition requires coaxial angular velocities')
+
+
+def _ridge_fan_indices(current, plate, fans, rays, omega, ridge_ids, arena, budget, *, path_index):
+    """Return ridge IDs in plate fan order, proving each group's exterior sweep."""
+    ridges = tuple(sorted(ridge_ids))
+    segments = vertices = name_bytes = 0
+    for rid in ridges:
+        path = path_index[rid]
+        names = path['vertex_ids']
+        vertices += len(names)
+        segments += len(names) - (not path.get('closed'))
+        name_bytes += sum(64 + 4 * (7 + len(name)) for name in names)
+
+    # Full plate fans include both endpoints of every supplying path.
+    def vector_width(vec):
+        return sum(V._bits(q) for q in vec)
+
+    width = vector_width(omega)
+    for key in chain.from_iterable(fans):
+        direction, velocity, history = _ray_parts(rays[key])
+        width = max(width, vector_width(direction), vector_width(velocity))
+        for turn, _ in history:
+            width = max(width, vector_width(turn))
+
+    with ExitStack() as admitted:
+        admitted.enter_context(budget.reserve(
+            _wp23_work_bytes(4 * width, 12) + 512 * (segments + vertices)
+            + 2048 * len(fans) + name_bytes, category='differential-ridge-fan-classification'))
+        axis = [omega if any(omega) else None]
+        stationary, coaxial_checked, on_axis = {}, set(), {}
+        ridge_edges, vertex_ridges, by_ridge = {}, {}, {}
+        u_none, directed = [], set()
+
+        def _ray_stationary_in_plate(key):
+            if key not in stationary:
+                d, w, past = _ray_parts(rays[key])
+                if w == omega:
+                    stationary[key] = True
+                else:
+                    arena.work(2 + len(past))
+                    stationary[key] = _on_axis(d, w, past) and not any(O._cross(d, omega))
+            return stationary[key]
+
+        def _ensure_ray_coaxial(key):
+            if key not in coaxial_checked:
+                _, w, past = _ray_parts(rays[key])
+                _require_coaxial(w, axis, arena)
+                for turn, _ in past:
+                    _require_coaxial(turn, axis, arena)
+                coaxial_checked.add(key)
+
+        def _ray_on_common_axis(key):
+            if key not in on_axis:
+                arena.work(1)
+                on_axis[key] = not any(O._cross(rays[key][0], axis[0]))
+            return on_axis[key]
+
+        def _rigid_edge_velocity(u, v):
+            if _ray_stationary_in_plate(u) and _ray_stationary_in_plate(v):
+                return omega, True
+            _ensure_ray_coaxial(u)
+            _ensure_ray_coaxial(v)
+            _, wu, hu = _ray_parts(rays[u])
+            _, wv, hv = _ray_parts(rays[v])
+            if wu == wv and hu == hv:
+                return wu, False
+            # A stopped equatorial ray need not be a pole of the common turn.
+            if _ray_on_common_axis(u):
+                return wv, False
+            if _ray_on_common_axis(v):
+                return wu, False
+            raise V.VolumeError('non-rigid multi-ridge birth edge has no proved sweep')
+
+        def check_group(group, ridge):
+            directed.clear()
+            for index in group:
+                a, b, c = fans[index]
+                for edge in ((a, b), (b, c), (c, a)):
+                    reverse = edge[1], edge[0]
+                    if reverse in directed:
+                        directed.remove(reverse)
+                    else:
+                        directed.add(edge)
+            for u, v in directed:
+                if ridge is not None and ridge_edges.get(frozenset((u, v))) != ridge:
+                    if not (_ray_stationary_in_plate(u) and _ray_stationary_in_plate(v)):
+                        raise V.VolumeError('multi-ridge birth region boundary moves relative to plate '
+                                            'away from its ridge; unique ridge crossing is not proved')
+                    continue
+                velocity, fixed = _rigid_edge_velocity(u, v)
+                if fixed:
+                    continue
+                # The common turn fixes relative spin. Endpoint signs bound the minor arc.
+                arena.work(5)
+                delta = tuple(a - b for a, b in zip(velocity, omega, strict=True))
+                qu, qv = rays[u][0], rays[v][0]
+                outward = O._cross(qv, qu)
+                su = O._dot(outward, O._cross(delta, qu))
+                sv = O._dot(outward, O._cross(delta, qv))
+                if ridge is None:
+                    if su > 0 or sv > 0:
+                        raise V.VolumeError('residual non-ridge exterior boundary has unresolved outward '
+                                            'or non-rigid motion; birth coverage is not proved')
+                elif su < 0 or sv < 0:
+                    raise V.VolumeError('assigned ridge edge does not sweep nonnegatively outward; '
+                                        'unique ridge crossing is not proved')
+
+        try:
+            for rid in ridges:
+                path = path_index[rid]
+                verts = tuple('vertex:' + name for name in path['vertex_ids'])
+                for a, b in pairwise(chain(verts, verts[:1] if path.get('closed') else ())):
+                    edge = frozenset((a, b))
+                    if ridge_edges.setdefault(edge, rid) != rid:
+                        raise V.VolumeError('multiple spreading ridges share a boundary edge; '
+                                            'unique ridge crossing is not proved')
+                for key in verts:
+                    if not _ray_stationary_in_plate(key):
+                        if vertex_ridges.setdefault(key, rid) != rid:
+                            raise V.VolumeError('multiple spreading ridges share a moving vertex on one plate; '
+                                                'unique ridge crossing is not proved')
+                by_ridge[rid] = []
+            owner = [None] * len(fans)
+            for i, fan in enumerate(fans):
+                a, b, c = fan
+                direct = {rid for edge in ((a, b), (b, c), (c, a))
+                          if (rid := ridge_edges.get(frozenset(edge))) is not None}
+                touch = {vertex_ridges[v] for v in fan if v in vertex_ridges}
+                if len(direct) > 1:
+                    raise V.VolumeError('ownership fan borders multiple spreading ridges; '
+                                        'unique ridge crossing is not proved')
+                if direct:
+                    rid = next(iter(direct))
+                    if touch - direct:
+                        raise V.VolumeError('ridge fan touches another spreading ridge at a moving vertex; '
+                                            'unique ridge crossing is not proved')
+                elif len(touch) > 1:
+                    raise V.VolumeError('non-ridge fan touches multiple spreading ridges; '
+                                        'unique ridge crossing is not proved')
+                elif touch:
+                    rid = next(iter(touch))
+                else:
+                    # Stationary fans cannot touch a moving vertex.
+                    u_none.append(i)
+                    continue
+                owner[i] = rid
+                by_ridge[rid].append(i)
+            for rid in ridges:
+                check_group(by_ridge[rid], rid)
+            check_group(u_none, None)
+            return tuple(owner)
+        except BaseException as failure:
+            _failure_owner = _preserve_workspace(failure, admitted)
+            raise
+        finally:
+            ridge_edges.clear()
+            vertex_ridges.clear()
+            coaxial_checked.clear()
+            stationary.clear()
+            on_axis.clear()
+            by_ridge.clear()
+            u_none.clear()
+            directed.clear()
+            owner = verts = edge = direct = touch = a = b = c = key = None
+
+
+def _filter_birth_fans(plate_fans, birth_fans, ordinal):
+    spec = None if birth_fans is None else birth_fans.get(ordinal)
+    if spec is None:
+        return plate_fans
+    owner, rid = spec
+    return tuple(i for i in plate_fans if owner[i] == rid)
+
+
+def _supplies_plate(row, plate):
+    if row['kind'] == S.RIDGE:
+        for side in row['supplies']:
+            if row[side + '_plate_id'] == plate:
+                return True
+    return False
+
+
+
 def _merged_start_fans(record, fans, rays, budget):
     """Lossless convex unions of conforming fans with a shared exact pose.
 
@@ -3016,13 +3209,16 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
                                _start_fans=None, _owner_fan_indices=None, _pose_cache=None,
                                _angular_cache=None, _interval_record=None, _owned_result=False, _points=None,
                                _plane_identities=None, _rays=None, _vertices=None, _plate=None, _fan_poses=None,
-                               _chart_poses=None, _component_ids=True, _identity_owner=None, _cone_cache=None):
+                               _chart_poses=None, _component_ids=True, _identity_owner=None, _cone_cache=None,
+                               birth_boundary_id=None, _birth_other_count=None):
     """Conforming convex angular pieces valid over the WHOLE interval.
 
     A birth domain is current ownership minus the actual advected start owner.
     The complement is the disjoint union of all OTHER start owners, transported
     by this target material rotation; the complete spherical fan partition
     proves that identity. Internal triangulation is never Boolean-subtracted.
+    For standalone births on a plate supplied by several ridges, identify
+    the supplying path with birth_boundary_id, even for a subset of faces.
     Paths identify all-time cells, including those with zero endpoint volume.
     Only a provably zero outer polyhedron is pruned. No positive sliver, thermal
     surrogate or endpoint sample decides physical support. The finite work
@@ -3030,6 +3226,7 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
     """
     record, omega, rays, fans = _unpack(interval, plate_id, budget, _record=_interval_record, _rays=_rays,
                                         _plate=_plate)
+    full_fans = fans
     if _owner_face_ids is not None:
         fans = tuple(tuple(row['ray_ids']) for row in record['ownership_fans']
             if row['plate_id'] == plate_id and row['face_id'] in _owner_face_ids)
@@ -3065,55 +3262,89 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
             names.append(name)
         return tuple(names)
     selected_fans = range(len(fans)) if _owner_fan_indices is None else _owner_fan_indices
-    owned_groups = {i: fan_names(fans[i], 'owner') for i in selected_fans}
-    start_groups, outside_groups = (), ()
-    if kind == 'birth':
-        start_groups = _start_fans
-        if start_groups is None:
-            other_fans = tuple(tuple(row['ray_ids']) for row in record['ownership_fans'] if row['plate_id'] != plate_id)
-            start_groups = _merged_start_fans(record, other_fans, rays, budget)
-        outside_groups = tuple(fan_names(fan, 'birth-outside-owner', True) for fan, _ in start_groups)
-    computed_normals = [] if (not cone_hit and source_cones is not None
-                              and _cone_cache is not None and _identity_owner is not None) else None
-    for j, cone in enumerate(cones):
-        names, carried = [], ()
-        if _source_chart is not None:
-            for name, value in _source_chart['constraints'].items():
-                constraints['carried:'+name] = value
-                if _chart_poses is not None and name in _chart_poses:
-                    known['carried:'+name] = _chart_poses[name]
-            carried = tuple(('carried:'+name, sign) for name, sign in _source_chart['literals'])
-        if cone is not None:
-            normals = cone_normals[j] if cone_hit else V._cone_normals(cone)
-            if computed_normals is not None:
-                computed_normals.append(normals)
-            for k, normal in enumerate(normals):
-                name = 'source:%d:%d' % (j, k)
-                constraints[name] = dict(kind='rotated-normal', normal=_store_vec(normal), angular_velocity_rad_s=_store_vec(omega))
-                names.append(name)
-        for i, owner in owned_groups.items():
-            # If all three actual ray paths use this material velocity, this
-            # whole current fan IS its advected start fan. Its birth difference
-            # is identically empty, including any accumulated prior pose.
-            if kind == 'birth' and all(_ray_parts(rays[name])[1] == omega for name in fans[i]):
-                continue
-            if kind == 'birth':
-                for k, outside in enumerate(outside_groups):
-                    initial.append((('owner-fan', i, 'advected-other-owner', k),
-                                    tuple((name, 1) for name in (*owner, *outside))))
-            else:
-                initial.append((('owner-fan', i, 'source-cone', j),
-                                (*carried, *((name, 1) for name in (*owner, *names)))))
-    for i, cell in enumerate(exclusion_cells):
-        group = []
-        for j, plane in enumerate(O._box_planes(cell)):
-            name = 'excluded:%s:%d' % (cell.cell_id, j)
-            constraints[name] = dict(kind='fixed-plane', normal=_store_vec(tuple(-q for q in plane[:3])), offset=_qtext(-plane[3]))
-            group.append(name)
-        subtract.append(tuple(group))
-    duration = W._decode(record['duration_s'])
-    past = _earlier_turn(rays, fans, omega) if _plate is None else _plate[2]
+    supply_count = 0
+    if not static and kind == 'birth' and _start_fans is None:
+        for row in record['boundary_paths']:
+            if _supplies_plate(row, plate_id):
+                supply_count += 1
+                if supply_count == 2:
+                    break
     with B._Arena(budget) as arena:
+        if supply_count < 2:
+            owned_groups = {i: fan_names(fans[i], 'owner') for i in selected_fans}
+        else:
+            with ExitStack() as admitted:
+                admitted.enter_context(budget.reserve(4096 + 256 * len(record['boundary_paths']),
+                                                       category='differential-ridge-path-index'))
+                try:
+                    path_index = {row['boundary_id']: row for row in record['boundary_paths']
+                                  if _supplies_plate(row, plate_id)}
+                    if birth_boundary_id not in path_index:
+                        raise V.VolumeError('multi-ridge birth requires a supplying birth_boundary_id')
+                    admitted.enter_context(budget.reserve(
+                        256 + 64 * len(full_fans) + (64 + 8 * len(fans) if _owner_face_ids is not None else 0),
+                        category='differential-birth-owner'))
+                    local_to_full = None
+                    if _owner_face_ids is not None:
+                        plate_rows = (row for row in record['ownership_fans'] if row['plate_id'] == plate_id)
+                        local_to_full = tuple(i for i, row in enumerate(plate_rows) if row['face_id'] in _owner_face_ids)
+                    owner = _ridge_fan_indices(record, plate_id, full_fans, rays, omega, path_index, arena, budget,
+                                               path_index=path_index)
+                    owned_groups = {i: fan_names(fans[i], 'owner') for i in selected_fans
+                                    if owner[local_to_full[i] if local_to_full is not None else i] == birth_boundary_id}
+                except BaseException as failure:
+                    _failure_owner = _preserve_workspace(failure, admitted)
+                    raise
+                finally:
+                    owner = path_index = local_to_full = None
+        start_groups, outside_groups = (), ()
+        if kind == 'birth':
+            start_groups = _start_fans
+            if start_groups is None:
+                other_fans = tuple(tuple(row['ray_ids']) for row in record['ownership_fans'] if row['plate_id'] != plate_id)
+                _birth_other_count = len(other_fans)
+                start_groups = _merged_start_fans(record, other_fans, rays, budget)
+            outside_groups = tuple(fan_names(fan, 'birth-outside-owner', True) for fan, _ in start_groups)
+        computed_normals = [] if (not cone_hit and source_cones is not None
+                                  and _cone_cache is not None and _identity_owner is not None) else None
+        for j, cone in enumerate(cones):
+            names, carried = [], ()
+            if _source_chart is not None:
+                for name, value in _source_chart['constraints'].items():
+                    constraints['carried:'+name] = value
+                    if _chart_poses is not None and name in _chart_poses:
+                        known['carried:'+name] = _chart_poses[name]
+                carried = tuple(('carried:'+name, sign) for name, sign in _source_chart['literals'])
+            if cone is not None:
+                normals = cone_normals[j] if cone_hit else V._cone_normals(cone)
+                if computed_normals is not None:
+                    computed_normals.append(normals)
+                for k, normal in enumerate(normals):
+                    name = 'source:%d:%d' % (j, k)
+                    constraints[name] = dict(kind='rotated-normal', normal=_store_vec(normal), angular_velocity_rad_s=_store_vec(omega))
+                    names.append(name)
+            for i, owner in owned_groups.items():
+                # If all three actual ray paths use this material velocity, this
+                # whole current fan IS its advected start fan. Its birth difference
+                # is identically empty, including any accumulated prior pose.
+                if kind == 'birth' and all(_ray_parts(rays[name])[1] == omega for name in fans[i]):
+                    continue
+                if kind == 'birth':
+                    for k, outside in enumerate(outside_groups):
+                        initial.append((('owner-fan', i, 'advected-other-owner', k),
+                                        tuple((name, 1) for name in (*owner, *outside))))
+                else:
+                    initial.append((('owner-fan', i, 'source-cone', j),
+                                    (*carried, *((name, 1) for name in (*owner, *names)))))
+        for i, cell in enumerate(exclusion_cells):
+            group = []
+            for j, plane in enumerate(O._box_planes(cell)):
+                name = 'excluded:%s:%d' % (cell.cell_id, j)
+                constraints[name] = dict(kind='fixed-plane', normal=_store_vec(tuple(-q for q in plane[:3])), offset=_qtext(-plane[3]))
+                group.append(name)
+            subtract.append(tuple(group))
+        duration = W._decode(record['duration_s'])
+        past = _earlier_turn(rays, fans, omega) if _plate is None else _plate[2]
         identities = _ordered_plane_identities(constraints, owned_groups, fans, record['rays'], rays,
                                                _plane_identities, _identity_owner)
         arena.keep(tuple(q for item in identities.values() if item is not None
@@ -3317,7 +3548,9 @@ def partition_physical_support(interval, plate_id, layer, voxel, *, source_key,
             end_time_s=record['end_time_s'], duration_s=record['duration_s'],
             coverage='exact ordered Boolean partition; only zero all-time outer volumes pruned')
         if kind == 'birth':
-            result['birth_start_union'] = dict(original_fans=sum(row['plate_id'] != plate_id for row in record['ownership_fans']),
+            if _birth_other_count is None:
+                _birth_other_count = sum(row['plate_id'] != plate_id for row in record['ownership_fans'])
+            result['birth_start_union'] = dict(original_fans=_birth_other_count,
                 convex_groups=[dict(ray_ids=ring, original_fan_indices=members) for ring, members in start_groups],
                 method='complement equals disjoint OTHER owners of complete start sphere; exact convex unions with shared retained pose only')
         if static:
@@ -3989,7 +4222,7 @@ class _SupportRows:
     The assembly builds it on its own arena. A partition worker builds the same thing from the shipped
     regions (partition_parallel.py), so both run this one call.
     """
-    def __init__(self, geometry, current, regions, max_components, arena, budget):
+    def __init__(self, geometry, current, regions, max_components, arena, budget, *, _classify_births=True):
         self.geometry, self.current, self.max_components, self.arena = geometry, current, max_components, arena
         self.static = type(geometry) is CurrentGeometry
         # Prepared layers, cone vectors, whole normals and one pending list.
@@ -4017,47 +4250,101 @@ class _SupportRows:
         arena.stack.callback(_reset_history)  # retire the last query's borrowed ray histories
         start_fans, ray_pair = self.start_fans, self.ray_pair = {}, []
         # Births exist only in a moving partition, so both users below are covered.
-        births = sorted({r['plate_id'] for r in regions if r.get('kind') == 'birth'})
-        owned_fans = None
-        start_rays = None
-        if births:      # decodes the assembly's rays once; no plate is asked for
-            owned_fans = [(row['plate_id'], tuple(row['ray_ids'])) for row in current['ownership_fans']]
-            start_rays = _unpack(geometry, None, budget, _record=current, _rays=ray_pair, _plate=(None, None))[2]
-            for plate in births:
-                arena._retain(256*edges, 'partition-start-fans')
-                start_fans[plate] = _merged_start_fans(
-                    current, tuple(fan for owner, fan in owned_fans if owner != plate), start_rays, budget)
-        pose_cache = self.pose_cache = _PoseCache(arena)
-        self.angular_cache, self.plane_identities = _AngularCache(arena), {}
-        owner_fans = self.owner_fans = {}
-        current_duration = W._decode(current['duration_s'])
-        # What each support would decode and look up again.
-        plate_parts, fan_poses, chart_poses = self.plate_parts, self.fan_poses, self.chart_poses = {}, {}, {}
-        if not self.static:
-            plates = sorted({r['plate_id'] for r in regions})
-            fans_by_plate = {plate: [] for plate in plates}
-            if owned_fans is not None:
-                for owner, fan in owned_fans:
-                    bucket = fans_by_plate.get(owner)
-                    if bucket is not None:
-                        bucket.append(fan)
+        self.birth_fans, self.birth_other_count = {}, {}
+        arena.stack.callback(self.birth_other_count.clear)
+        birth_ridges_by_plate = birth_ordinals = multi_plates = multi_ordinals = None
+        try:
+            if _classify_births and not self.static:
+                birth_ridges_by_plate, birth_ordinals = {}, []
+                for ordinal, region in enumerate(regions):
+                    if region.get('kind') == 'birth':
+                        plate, rid = region['plate_id'], region['birth_boundary_id']
+                        if plate not in birth_ridges_by_plate:
+                            birth_ridges_by_plate[plate] = set()
+                        birth_ridges_by_plate[plate].add(rid)
+                        birth_ordinals.append((ordinal, plate, rid))
+                births = sorted(birth_ridges_by_plate)
+                multi_plates = [p for p in births if len(birth_ridges_by_plate[p]) >= 2]
+                if not multi_plates:
+                    birth_ridges_by_plate.clear()
+                    birth_ordinals.clear()
+                    birth_ridges_by_plate = birth_ordinals = None
             else:
-                for fan_row in current['ownership_fans']:
-                    bucket = fans_by_plate.get(fan_row['plate_id'])
-                    if bucket is not None:
-                        bucket.append(tuple(fan_row['ray_ids']))
-            for plate in plates:
-                posed_fans = tuple(tuple(_cached_constraint_pose(dict(kind='moving-ray-edge',
-                    rays=[current['rays'][a], current['rays'][b]]), current_duration, arena, pose_cache, _with_whole=True)
-                    for a, b in zip(fan, fan[1:]+fan[:1])) for fan in fans_by_plate[plate])
-                for fan, group in zip(fans_by_plate[plate], posed_fans, strict=True):
-                    fan_poses.update(zip(zip(fan, fan[1:]+fan[:1], strict=True), group, strict=True))
-                # A plate the record does not move is left to _unpack, which refuses it as before.
-                if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
-                    omega, fans = _load_vec(current['plate_angular_velocity_rad_s'][plate]), tuple(fans_by_plate[plate])
-                    decoded = start_rays if start_rays is not None else {name: _ray_key(current['rays'][name]) for fan in fans for name in fan}
-                    plate_parts[plate] = omega, fans, _earlier_turn(decoded, fans, omega)
-                owner_fans[plate] = posed_fans
+                births = sorted({r['plate_id'] for r in regions if r.get('kind') == 'birth'})
+            owned_fans = None
+            start_rays = None
+            if births:      # decodes the assembly's rays once; no plate is asked for
+                owned_fans = [(row['plate_id'], tuple(row['ray_ids'])) for row in current['ownership_fans']]
+                start_rays = _unpack(geometry, None, budget, _record=current, _rays=ray_pair, _plate=(None, None))[2]
+                for plate in births:
+                    arena._retain(256*edges, 'partition-start-fans')
+                    other_fans = tuple(fan for owner, fan in owned_fans if owner != plate)
+                    self.birth_other_count[plate] = len(other_fans)
+                    start_fans[plate] = _merged_start_fans(current, other_fans, start_rays, budget)
+                    del other_fans
+            pose_cache = self.pose_cache = _PoseCache(arena)
+            self.angular_cache, self.plane_identities = _AngularCache(arena), {}
+            owner_fans = self.owner_fans = {}
+            current_duration = W._decode(current['duration_s'])
+            # What each support would decode and look up again.
+            plate_parts, fan_poses, chart_poses = self.plate_parts, self.fan_poses, self.chart_poses = {}, {}, {}
+            if not self.static:
+                plates = sorted({r['plate_id'] for r in regions})
+                fans_by_plate = {plate: [] for plate in plates}
+                if owned_fans is not None:
+                    for owner, fan in owned_fans:
+                        bucket = fans_by_plate.get(owner)
+                        if bucket is not None:
+                            bucket.append(fan)
+                else:
+                    for fan_row in current['ownership_fans']:
+                        bucket = fans_by_plate.get(fan_row['plate_id'])
+                        if bucket is not None:
+                            bucket.append(tuple(fan_row['ray_ids']))
+                for plate in plates:
+                    posed_fans = tuple(tuple(_cached_constraint_pose(dict(kind='moving-ray-edge',
+                        rays=[current['rays'][a], current['rays'][b]]), current_duration, arena, pose_cache, _with_whole=True)
+                        for a, b in zip(fan, fan[1:]+fan[:1])) for fan in fans_by_plate[plate])
+                    for fan, group in zip(fans_by_plate[plate], posed_fans, strict=True):
+                        fan_poses.update(zip(zip(fan, fan[1:]+fan[:1], strict=True), group, strict=True))
+                    # A plate the record does not move is left to _unpack, which refuses it as before.
+                    if type(geometry) is DifferentialInterval and plate in current['plate_angular_velocity_rad_s']:
+                        omega, fans = _load_vec(current['plate_angular_velocity_rad_s'][plate]), tuple(fans_by_plate[plate])
+                        decoded = start_rays if start_rays is not None else {name: _ray_key(current['rays'][name]) for fan in fans for name in fan}
+                        plate_parts[plate] = omega, fans, _earlier_turn(decoded, fans, omega)
+                    owner_fans[plate] = posed_fans
+            if multi_plates:
+                multi_ordinals = [(o, p, rid) for o, p, rid in birth_ordinals if len(birth_ridges_by_plate[p]) >= 2]
+                with ExitStack() as admitted:
+                    admitted.enter_context(budget.reserve(
+                        4096 + 256 * len(current['boundary_paths']) + 128 * len(multi_ordinals),
+                        category='differential-ridge-path-index'))
+                    path_index, owner_by_plate = {}, {}
+                    try:
+                        for path in current['boundary_paths']:
+                            path_index[path['boundary_id']] = path
+                        for plate in multi_plates:
+                            omega, fans, _ = plate_parts[plate]
+                            arena._retain(256 + 64 * len(fans), 'partition-birth-fans')
+                            owner_by_plate[plate] = _ridge_fan_indices(
+                                current, plate, fans, start_rays, omega, birth_ridges_by_plate[plate],
+                                arena, budget, path_index=path_index)
+                        arena._retain(256 * len(multi_ordinals), 'partition-birth-fans')
+                        arena.stack.callback(self.birth_fans.clear)
+                        for ordinal, plate, rid in multi_ordinals:
+                            self.birth_fans[ordinal] = owner_by_plate[plate], rid
+                    except BaseException as failure:
+                        _failure_owner = _preserve_workspace(failure, admitted)
+                        raise
+                    finally:
+                        path_index.clear()
+                        owner_by_plate.clear()
+                        omega = fans = plate = rid = None
+        finally:
+            for discovered in (birth_ridges_by_plate, birth_ordinals, multi_plates, multi_ordinals):
+                if discovered is not None:
+                    discovered.clear()
+            discovered = birth_ridges_by_plate = birth_ordinals = multi_plates = multi_ordinals = None
         carried_planes, carried_whole = self.carried_planes, self.carried_whole = {}, {}
         for region in regions:
             chart = region.get('source_constraint_chart')
@@ -4079,6 +4366,7 @@ class _SupportRows:
             source_key=region['source_key'], source_cones=None if cone is None else (cone,),
             kind=region.get('kind', 'inherited'), max_components=self.max_components, budget=budget,
             _source_chart=chart, _start_fans=self.start_fans.get(plate), _owner_fan_indices=fans,
+            _birth_other_count=self.birth_other_count.get(plate),
             _pose_cache=self.pose_cache, _angular_cache=self.angular_cache,
             _plane_identities=self.plane_identities, _identity_owner=self.arena,
             _interval_record=self.current, _rays=self.ray_pair,
@@ -4272,8 +4560,11 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
                 voxel.held = None       # made again if a row read ahead still needs it
 
         def saved_request(voxel, ordinal):
-            return dict(region_canonical_hash=region_hashes[ordinal], geometry_id=psup_geom_id, grid_id=grid_id,
-                        voxel_index=list(voxel.at), max_components=max_components, static=static)
+            req = dict(region_canonical_hash=region_hashes[ordinal], geometry_id=psup_geom_id, grid_id=grid_id,
+                       voxel_index=list(voxel.at), max_components=max_components, static=static)
+            if ordinal in kernel.birth_fans:
+                req['ridge_fans'] = 1
+            return req
 
         def fans_at(voxel, plate):
             # Only a moving support miss needs the fan ordinals. An empty tuple rules out all fans.
@@ -4306,110 +4597,138 @@ def _partition_body(funding, sphere, geometry, collar, original, regions, grid_l
         owner_fans, carried_planes, carried_whole = kernel.owner_fans, kernel.carried_planes, kernel.carried_whole
         parallel = _parallel is not None and not static and pruner is not None and _parallel[0].mode == 'auto'
         ahead, rows, pending_supports = None, voxel_rows(), []
-        while (found := next(rows, None)) is not None:
-            step, voxel, ordinal = found
-            if step == 'excluded':
-                body._retain(448, 'partition-excluded-id')
-                excluded_cell_ids[voxel] = ordinal
-                continue
-            if step == 'native':
-                arena._retain(320, 'partition-native-index')
-                native_voxels[voxel] = ordinal
-                continue
-            at = voxel.at
-            if step != 'end':
-                region = prepared_regions[ordinal][0]
-                psup_req = None if psup_log is None else saved_request(voxel, ordinal)
-                support = (None if psup_log is None or step == 'missed' else psup_log.get(
-                    psup_req, budget, restore=lambda payload: _restore_psup_row(payload, budget)))
-                if support is None:
-                    fans = fans_at(voxel, region['plate_id'])
-                if support is None and parallel:
+        with ExitStack() as birth_leases:
+            if kernel.birth_fans:
+                max_plate_fans = max((len(g) for g in owner_fans.values()), default=0)
+                birth_leases.enter_context(budget.reserve(
+                    2 * (64 + 8 * max_plate_fans), category='partition-current-birth-fans'))
+            try:
+                while True:
+                    found = fans = prefiltered = None
+                    found = next(rows, None)
+                    if found is None:
+                        break
                     if ahead is None:
-                        from atlas_tectonics._private.integration.geometry.partition_parallel import LookAhead
-                        ahead = LookAhead.start(rows, missing, arena, _parallel, geometry=geometry, current=current,
-                                                regions=regions, grid=grid, max_components=max_components,
-                                                fans=sum(map(len, owner_fans.values())))
-                        if ahead is None:
-                            parallel = False
+                        step, voxel, ordinal = found
+                    else:
+                        step, voxel, ordinal, prefiltered = found
+                    found = None
+                    if step == 'excluded':
+                        body._retain(448, 'partition-excluded-id')
+                        excluded_cell_ids[voxel] = ordinal
+                        continue
+                    if step == 'native':
+                        arena._retain(320, 'partition-native-index')
+                        native_voxels[voxel] = ordinal
+                        continue
+                    at = voxel.at
+                    if step != 'end':
+                        region = prepared_regions[ordinal][0]
+                        psup_req = None if psup_log is None else saved_request(voxel, ordinal)
+                        support = (None if psup_log is None or step == 'missed' else psup_log.get(
+                            psup_req, budget, restore=lambda payload: _restore_psup_row(payload, budget)))
+                        if support is None:
+                            fans = prefiltered if prefiltered is not None else _filter_birth_fans(
+                                fans_at(voxel, region['plate_id']), kernel.birth_fans, ordinal)
+                        if support is None and parallel:
+                            if ahead is None:
+                                from atlas_tectonics._private.integration.geometry.partition_parallel import LookAhead
+                                ahead = LookAhead.start(rows, missing, arena, _parallel, geometry=geometry, current=current,
+                                                        regions=regions, grid=grid, max_components=max_components,
+                                                        birth_fans=kernel.birth_fans,
+                                                        fans=sum(map(len, owner_fans.values())))
+                                if ahead is None:
+                                    parallel = False
+                                else:
+                                    pruner.arena, rows = ahead, iter(ahead)
+                            if ahead is not None:
+                                support = ahead.claim(voxel, ordinal, fans, psup_log, psup_req)
+                        if support is _EMPTY_PSUP:
+                            support = None
+                            continue
+                        restored = None if support is None else ordinal
+                        if support is None:
+                            support = kernel.compute(ordinal, voxel.shape(), fans, budget)
+                            if psup_log is not None:
+                                raw_row = support.value
+                                raw_payload = b'{"empty":true}' if not raw_row['components'] else canonical_json(raw_row)
+                                psup_log.put(psup_req, raw_payload, work_units=raw_row.get('work_units', 0), budget=budget)
+                                del raw_row, raw_payload
+                        row_owner = support
+                        row = support.value
+                        if not row['components']:
+                            row = support = row_owner = None
+                            continue
+                        row.update(grid_id=grid_id, voxel_index=list(at), radial_band=region['radial_band'],
+                            chart=region['chart'], source_chart_id=region['source_chart_id'])
+                        if 'finite_stock_id' in region:
+                            row.update(finite_stock_id=region['finite_stock_id'], stock_lineage=region['stock_lineage'],
+                                       birth_boundary_id=region['birth_boundary_id'], birth_side=region['birth_side'])
+                        for part in row['components']:
+                            part['logical_cell_id'] = W._hash(dict(source_chart_id=region['source_chart_id'],
+                                grid_id=grid_id, voxel_index=list(at), partition_path=part['partition_path']))
+                            if not static:
+                                parent_map = region.get('parent_cells', {})
+                                old_key = ','.join(map(str, at))
+                                parent_id = parent_map.get(old_key) if part['owner_ray_ids'] == region.get('parent_owner_ray_ids') else None
+                                part['parent_cell_id'] = parent_id
+                                part['start_identity'] = ('same physical component at accepted endpoint' if parent_id is not None else
+                                    'exact zero: distinct original ownership fans at the shared start' if region.get('kind') != 'birth' else
+                                    'exact zero: owner minus the identical start-owner union')
+                        component_count += len(row['components'])
+                        if max_components is not None and component_count > max_components:
+                            raise V.VolumeError('complete source partition exceeds explicit component count; nothing omitted')
+                        pending_supports.append((row_owner, restored))
+                        support = row = part = row_owner = None
+                        continue
+                    # The spent ordering workspace then funds this voxel's stream tokens.
+                    token_lease = _order_supports(pending_supports, budget)
+                    contact = at in needed
+                    while pending_supports:
+                        row_owner, restored = pending_supports.pop()
+                        row = row_owner.value
+                        body._retain(192, 'partition-support-ids')
+                        if compact_scope is None:
+                            support = _issue(DifferentialSupport, row, budget)
+                            support_id = support.support_id
+                            supports.append(support)
                         else:
-                            pruner.arena, rows = ahead, iter(ahead)
-                    if ahead is not None:
-                        support = ahead.claim(voxel, ordinal, fans, psup_log, psup_req)
-                if support is _EMPTY_PSUP:
-                    support = None
-                    continue
-                restored = None if support is None else ordinal
-                if support is None:
-                    support = kernel.compute(ordinal, voxel.shape(), fans, budget)
-                    if psup_log is not None:
-                        raw_row = support.value
-                        raw_payload = b'{"empty":true}' if not raw_row['components'] else canonical_json(raw_row)
-                        psup_log.put(psup_req, raw_payload, work_units=raw_row.get('work_units', 0), budget=budget)
-                        del raw_row, raw_payload
-                row_owner = support
-                row = support.value
-                if not row['components']:
-                    row = support = row_owner = None
-                    continue
-                row.update(grid_id=grid_id, voxel_index=list(at), radial_band=region['radial_band'],
-                    chart=region['chart'], source_chart_id=region['source_chart_id'])
-                if 'finite_stock_id' in region:
-                    row.update(finite_stock_id=region['finite_stock_id'], stock_lineage=region['stock_lineage'],
-                               birth_boundary_id=region['birth_boundary_id'], birth_side=region['birth_side'])
-                for part in row['components']:
-                    part['logical_cell_id'] = W._hash(dict(source_chart_id=region['source_chart_id'],
-                        grid_id=grid_id, voxel_index=list(at), partition_path=part['partition_path']))
-                    if not static:
-                        parent_map = region.get('parent_cells', {})
-                        old_key = ','.join(map(str, at))
-                        parent_id = parent_map.get(old_key) if part['owner_ray_ids'] == region.get('parent_owner_ray_ids') else None
-                        part['parent_cell_id'] = parent_id
-                        part['start_identity'] = ('same physical component at accepted endpoint' if parent_id is not None else
-                            'exact zero: distinct original ownership fans at the shared start' if region.get('kind') != 'birth' else
-                            'exact zero: owner minus the identical start-owner union')
-                component_count += len(row['components'])
-                if max_components is not None and component_count > max_components:
-                    raise V.VolumeError('complete source partition exceeds explicit component count; nothing omitted')
-                pending_supports.append((row_owner, restored))
-                support = row = part = row_owner = None
-                continue
-            # The spent ordering workspace then funds this voxel's stream tokens.
-            token_lease = _order_supports(pending_supports, budget)
-            contact = at in needed
-            while pending_supports:
-                row_owner, restored = pending_supports.pop()
-                row = row_owner.value
-                body._retain(192, 'partition-support-ids')
-                if compact_scope is None:
-                    support = _issue(DifferentialSupport, row, budget)
-                    support_id = support.support_id
-                    supports.append(support)
-                else:
-                    support_id = supports.issue_id(row)
-                support_ids.append(support_id)
-                if contact:
-                    body._retain(512+128*len(row['components']), 'partition-contact-ids')
-                    if at not in contact_voxels:
-                        contact_voxels[at] = []
-                    contact_voxels[at].append((support_id, tuple(p['logical_cell_id'] for p in row['components'])))
-                if not static:
-                    for part in row['components']:
-                        if part['parent_cell_id'] is not None:
-                            body._retain(512, 'partition-start-identities')
-                            identities.append(dict(parent_cell_id=part['parent_cell_id'], cell_id=part['logical_cell_id']))
-                    part = None
-                stream_counter.add_owned_components(
-                    row['components'],
-                    lambda name, sc=row['source_chart_id'], c=row['constraints'], region=restored: (
-                        sc, _constraint_identity_key(name, c[name], plane_identities, arena) if region is None else
-                        _restored_identity_key(name, c[name], region, restored_identities, arena),
-                    ),
-                )
-                row_owner = row = None
-            stream_counter.end_scope()
-            _reset_history(kernel.ray_pair)     # as _unpack does for a computed row; a saved one never gets there
-            del token_lease
+                            support_id = supports.issue_id(row)
+                        support_ids.append(support_id)
+                        if contact:
+                            body._retain(512+128*len(row['components']), 'partition-contact-ids')
+                            if at not in contact_voxels:
+                                contact_voxels[at] = []
+                            contact_voxels[at].append((support_id, tuple(p['logical_cell_id'] for p in row['components'])))
+                        if not static:
+                            for part in row['components']:
+                                if part['parent_cell_id'] is not None:
+                                    body._retain(512, 'partition-start-identities')
+                                    identities.append(dict(parent_cell_id=part['parent_cell_id'], cell_id=part['logical_cell_id']))
+                            part = None
+                        stream_counter.add_owned_components(
+                            row['components'],
+                            lambda name, sc=row['source_chart_id'], c=row['constraints'], region=restored: (
+                                sc, _constraint_identity_key(name, c[name], plane_identities, arena) if region is None else
+                                _restored_identity_key(name, c[name], region, restored_identities, arena),
+                            ),
+                        )
+                        row_owner = row = None
+                    stream_counter.end_scope()
+                    _reset_history(kernel.ray_pair)     # as _unpack does for a computed row; a saved one never gets there
+                    del token_lease
+            except BaseException as failure:
+                _birth_failure_owner = _preserve_workspace(failure, birth_leases)
+                if ahead is not None:
+                    _queue_failure_owner = _preserve_workspace(failure, ahead._lease_stack)
+                raise
+            finally:
+                found = fans = prefiltered = None
+                if ahead is not None:
+                    rows.close()
+                    ahead._stop_looking()
+                    ahead.queue.clear()
+                    ahead.bundle = ahead._birth_fans = None
         if psup_log is not None:
             endpoint_checkpoints.flush()        # the stage's last held rows; a raise above publishes none of them
         contacts = {}

@@ -3255,6 +3255,37 @@ properties are unchanged; exact swept-face remap versus implicit diffusion
 remains separate (methodological context: Vaccaro & Lipnikov, *Swept-face
 remap*, <https://doi.org/10.1137/22M1518359>, not Atlas validation).
 
+### Assign new material when several ridges supply one plate
+
+A plate gains the part of its current footprint outside its own transported
+starting footprint. All supplying ridges share that same complement. Counting
+the whole gain for each ridge would debit several stocks for the same rock.
+
+Atlas groups the plate's triangular fans by supplying edge or moving ridge
+vertex. A moving vertex cannot belong to two ridges. Oppositely directed
+interior edges cancel within each group. In the plate frame, every remaining
+edge away from that group's ridge must stay fixed. The ridge itself may
+expand the group or slide along it. The residual fans may shrink or slide,
+so they cannot add volume.
+
+For a moving edge the two rays must share a rigid turn about the common axis,
+including prior rotations. A pole can follow either turn. The outward normal
+is the second ray crossed with the first. Its dot product with the relative
+velocity at each endpoint keeps its sign under that rotation. Each point of
+the minor arc is a positive combination of the two directions, so these
+endpoint signs bound the entire arc throughout the interval. Apart from
+boundaries and tangencies of zero volume, new material in a group therefore
+crosses its own ridge exactly once.
+
+Separated branches between the same two plates can meet at a stationary
+pole. Atlas refuses ambiguous moving ridge junctions, including unresolved
+ridge–transform offsets, single-face bridges between moving ridges, groups
+mixing ridge and moving trench edges, and unproved residual motion.
+Standalone multi-ridge birth queries name the supplying boundary. Only the
+affected birth rows use a new save key, so earlier duplicated rows cannot
+supply a resumed partition. Workers receive the same selected fans as the
+serial calculation.
+
 ### Order moving-face and interface proofs by their geometry
 
 When single moving cuts, fixed walls, opposite cuts and paired cuts fail to

@@ -52,7 +52,7 @@ class OpeningWorkers(unittest.TestCase):
             for step, *row in ahead:
                 count += 1
                 if step == 'missed':
-                    self.assertIsNone(ahead.claim(*row, (), None, None))
+                    self.assertIsNone(ahead.claim(*row, None, None))
         self.assertEqual(count, len(walk))
         return seen
 

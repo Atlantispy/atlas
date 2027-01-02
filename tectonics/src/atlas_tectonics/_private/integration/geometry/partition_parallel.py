@@ -105,6 +105,7 @@ class PartitionSupportSession(D.BatchParallelSession):
         return requests, [canonical(request) for request in requests], dict(self._chunks)
 
     def _hold_answers(self, batch, size):
+        batch['requests'] = None  # answers no longer need the queued fan tuples
         need, held = raw_capacity(size), self._next_booking_need()[1]
         lease = (SlotLease.attempt(R, self.budget, need)
                  if held+need <= self.fraction*(self.budget.available_bytes+held) else None)
@@ -162,8 +163,8 @@ class PartitionSupportSession(D.BatchParallelSession):
 class LookAhead:
     """The assembly's rows, read ahead of it, with the missing ones sent to workers.
 
-    It yields the entries of ``rows`` unchanged and in order, a missing row as 'missed'. It also stands in as the
-    walk's arena: work done while reading ahead is only counted, and is charged when the assembly reaches the entry,
+    It yields (step, voxel, ordinal, filtered) in input order. Only 'missed' rows carry a fan tuple.
+    It also stands in as the walk's arena. Work counted ahead is charged when the assembly reaches the entry,
     so the assembly is charged, and refused, in serial order. An error met ahead is raised there too.
 
     shortcut: rows stay with the parent while a full queue holds fewer than START_ROWS+BATCH_ROWS missing ones, or if the
@@ -175,14 +176,23 @@ class LookAhead:
         from atlas_tectonics.integration.parallel import selection as S
         if S.requested_workers(parallel[0])[0] < 2:     # not policy.workers: that is the interface stage's count at launch
             return None
-        lease = SlotLease.attempt(R, arena.resource, QUEUE_ENTRIES*(2048+8*fans))
+        extra = 128 + 8 * fans if bundle.get('birth_fans') else 0
+        lease = SlotLease.attempt(R, arena.resource, QUEUE_ENTRIES * (2048 + 8 * fans + extra))
         if lease is None:
             return None
-        arena.stack.callback(lease.close)
-        return cls(rows, missing, arena, parallel, bundle)
+        try:
+            ahead = cls(rows, missing, arena, parallel, bundle)
+            ahead._lease_stack.callback(lease.close)
+            arena.stack.callback(ahead._lease_stack.close)
+        except BaseException:
+            lease.close()
+            raise
+        return ahead
 
     def __init__(self, rows, missing, arena, parallel, bundle):
         self.rows, self.missing, self.arena, self.bundle = rows, missing, arena, bundle
+        self._birth_fans = bundle.get('birth_fans')
+        self._lease_stack = ExitStack()
         self.policy, self.context, self.cancel = parallel
         self.queue, self.unsent = deque(), deque()
         self.counted, self.reading, self.ended, self.looking, self.session = 0, False, False, True, None
@@ -198,17 +208,25 @@ class LookAhead:
             self.arena.work(count)
 
     def __iter__(self):
+        """Yield (step, voxel, ordinal, filtered), with None for every non-miss."""
         while True:
             _cancel(self.cancel)
             self._fill()
-            step, voxel, ordinal, units = self.queue.popleft()
-            if units:
-                self.arena.work(units)
-            if step == 'fault':
-                raise voxel
-            if step == 'done':
-                return
-            yield step, voxel, ordinal
+            step, voxel, ordinal, filtered, units = self.queue.popleft()
+            try:
+                if units:
+                    self.arena.work(units)
+                if step == 'fault':
+                    raise voxel
+                if step == 'done':
+                    return
+                yield step, voxel, ordinal, filtered
+            except GeneratorExit:
+                raise
+            except BaseException as failure:
+                _failure_owner = R._preserve_workspace(failure, self._lease_stack)
+                raise
+            step = voxel = ordinal = filtered = None
 
     def claim(self, voxel, ordinal, fans, log, saved_request):
         if self.unsent and self.unsent[0][:2] == (voxel, ordinal):
@@ -220,12 +238,15 @@ class LookAhead:
     def _read(self):
         """Queue the next entry of the walk with the work it cost."""
         self.counted, self.reading = 0, True
+        filtered = None
         try:
             entry = next(self.rows, ('done', None, None))
             step, voxel, ordinal = entry
             if step == 'row' and self.looking and self.missing(voxel, ordinal):
                 entry = 'missed', voxel, ordinal
-                self.unsent.append((voxel, ordinal, voxel.fans[self.bundle['regions'][ordinal]['plate_id']]))
+                filtered = G._filter_birth_fans(voxel.fans[self.bundle['regions'][ordinal]['plate_id']],
+                                                self._birth_fans, ordinal)
+                self.unsent.append((voxel, ordinal, filtered))
         except Exception as error:
             chain, seen = [error], set()
             while chain:        # a queued error must not keep its frames
@@ -234,11 +255,11 @@ class LookAhead:
                     seen.add(id(cause))
                     cause.__traceback__ = None
                     chain += cause.__cause__, cause.__context__
-            entry = 'fault', error, None
+            entry, filtered = ('fault', error, None), None
         finally:
             self.reading = False
         self.ended = entry[0] in ('done', 'fault')
-        self.queue.append((*entry, self.counted))
+        self.queue.append((*entry, filtered, self.counted))
 
     def _fill(self):
         if self.session is not None:
@@ -359,7 +380,8 @@ class _Kept:
             object.__setattr__(geometry, '_interval_id', made['interval'])
             self.grid = G._RadialGrid([[G.W._decode(q) for q in line] for line in made['lines']],
                 G._load_vec(made['origin']), tuple(G._load_vec(row) for row in made['basis']), arena)
-            self.rows = G._SupportRows(geometry, made['current'], made['regions'], made['max_components'], arena, ledger)
+            self.rows = G._SupportRows(geometry, made['current'], made['regions'], made['max_components'],
+                                       arena, ledger, _classify_births=False)
         except BaseException:
             self.close()
             raise
