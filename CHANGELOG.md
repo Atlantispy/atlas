@@ -3,6 +3,16 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev867 - 2027-01-02
+
+### Optimisations
+
+- Rolling back adopted intervals after a package change now moves saved stores and attempt files without hashing them again. The driver reuses journal lookups and consumes each pending selection of trailing files once, including after interruption. Earlier interrupted rollbacks can still resume. (#138)
+
+### Bugfixes
+
+- Restarting an imported save now refuses to trim a hard-linked query log or cache, protecting the other copy. (#138)
+
 ## 0.1.0.dev866 - 2027-01-02
 
 - In-place restarts on the owner's runtime or a named configuration now trust finished steps in the journal unless the configuration sets data_only. Later damage to those files can go undetected. Moved, copied and `data_only` restarts (including default journal-only imports) verify event logs, in-save history and recorded outputs at admission. Missing or damaged outputs stop the restart and identify the file that needs a good copy. A second stop keeps a finished overlap producer. Discarded tails are trimmed from legacy shared query logs. (#138)

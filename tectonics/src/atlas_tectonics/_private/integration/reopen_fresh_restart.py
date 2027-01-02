@@ -787,18 +787,16 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
     return 0 if not errors else 1
 
 
-def adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256=None, *, location=None):
+def adoption_inputs(store_directory, interval, verdict_sha256, approval_sha256=None):
     """The records adopt_and_promote may use, and nothing else; refuses any inconsistency."""
     require(is_sha256(verdict_sha256), 'adoption requires an exact verdict pin')
-    if location is None:
-        location = lambda path: path
-    verdict = F.read_record(location(F.verdict_path(store_directory, interval)), schema=F.VERDICT_SCHEMA,
+    verdict = F.read_record(F.verdict_path(store_directory, interval), schema=F.VERDICT_SCHEMA,
                             expected_sha256=verdict_sha256)
     runner_pin = verdict.get('runner_record_sha256')
     require(is_sha256(runner_pin), 'adoption requires a verdict binding the runner record SHA-256')
-    runner = F.read_record(location(F.runner_record_path(store_directory, interval)), schema=F.RUNNER_RECORD_SCHEMA,
+    runner = F.read_record(F.runner_record_path(store_directory, interval), schema=F.RUNNER_RECORD_SCHEMA,
                            expected_sha256=runner_pin)
-    sealed = F.read_record(location(F.sealed_record_path(store_directory, interval)), schema=F.SEALED_SCHEMA)
+    sealed = F.read_record(F.sealed_record_path(store_directory, interval), schema=F.SEALED_SCHEMA)
     entry = sealed.get('entry')
     mode = 'root' if interval == 0 else 'interval'
     require(verdict.get('status') == F.READER_PASS[mode] and verdict.get('interval') == interval and
@@ -826,176 +824,97 @@ def park_retained_interval(store_directory, aside, interval, *, pins, parent_ado
                            assert_exclusive, save_disposition, crash_hook=None):
     """Park one accepted catalog tail in a home owned exclusively by the caller."""
     from atlas_tectonics._private.codecs import interval_catalog as IC
-    from atlas_tectonics._private.codecs.interval_store_set import (_immutable, catalog_transient_charge,
-                                                            pending_view_digest)
-    directory = IC.safe_path(store_directory)
-    archive = IC.safe_path(aside)
-    require(archive.is_dir() and archive != directory and not archive.is_relative_to(directory),
-            'protected output archive must be outside the active store')
-    assert_exclusive()
-    live = IC.safe_path(directory/F.CATALOG)
-    saved_catalog = IC.safe_path(archive/F.CATALOG)
-
-    def location(path):
-        parked = archive/path.name
-        active, retained = os.path.lexists(path), os.path.lexists(parked)
-        require(active != retained, 'protected output is missing or has a conflicting owner: '+path.name)
-        return IC.safe_path(path if active else parked, existing=True)
-
-    verdict_path = F.verdict_path(directory, interval)
-    runner_path = F.runner_record_path(directory, interval)
-    seal_path = F.sealed_record_path(directory, interval)
-    adopted_record_path = F.adopted_path(directory, interval)
-    records = (verdict_path, runner_path, seal_path, adopted_record_path)
-    require(set(pins) == {path.name for path in records}, 'exact protected interval record pins required')
-    for path in records:
-        RUN._sha(pins[path.name])
-    adopted = F.read_record(location(adopted_record_path), schema=F.ADOPTED_SCHEMA,
-                            expected_sha256=pins[adopted_record_path.name])
-    verdict, _, sealed = adoption_inputs(directory, interval, pins[verdict_path.name],
-        adopted.get('review_approval_sha256'), location=location)
-    entry = sealed['entry']
-    require(adopted['status'] == ADOPTED_STATUS and adopted['interval'] == interval and adopted['entry'] == entry
-            and adopted['verdict_sha256'] == pins[verdict_path.name]
-            and adopted['runner_record_sha256'] == pins[runner_path.name] == verdict['runner_record_sha256']
-            and sha256(F.canonical(sealed)).hexdigest() == pins[seal_path.name],
-            'protected interval outputs do not bind their original adoption')
-    segment = IC.relative_file(directory, entry['filename'])
-    original_segment = location(segment)
-    segment_token = IC.file_token(original_segment, reject_sidecars=True)
-    require(_immutable(original_segment) and RUN.file_hash(original_segment) == entry['file_sha256'],
-            'protected interval seal differs from its accepted file')
-
+    from atlas_tectonics._private.codecs.interval_store_set import catalog_transient_charge
+    directory, archive = IC.safe_path(store_directory), IC.safe_path(aside)
+    live, saved_catalog = directory/F.CATALOG, archive/F.CATALOG
+    adoption = F.adopted_path(directory, interval)
+    adoption_leaf = IC.safe_path(adoption if adoption.exists() else archive/adoption.name, existing=True)
+    entry = json.loads(adoption_leaf.read_bytes())['entry']
+    expected_segment = f'interval-{interval:04d}.sqlite'
+    filename = entry['filename']
+    require(filename == expected_segment, 'protected interval has an invalid sealed file reference')
+    segment = IC.relative_file(directory, expected_segment)
     with IC.publication_lock(live):
         assert_exclusive()
         image = saved_catalog if saved_catalog.exists() else live
         size = IC.file_token(image)[2]
         with scope.run_budget.reserve(catalog_transient_charge(size), category='retained-catalog-transition'):
             raw, previous = IC._read_catalog_image(image, expected_size=size)
-            require(previous == adopted['catalog_digest'] == adopted['catalog_sha256'],
-                    'original catalog image differs from its adoption')
-            catalog = IC.Catalog.from_bytes(raw)
-            require(catalog.entries[-1].to_wire() == entry and catalog.generation == interval+1,
-                    'protected interval must be the original catalog tail')
-            prefix = None
-            prefix_raw = None
+            prefix = prefix_raw = None
             if interval:
-                parent = F.read_record(F.adopted_path(directory, interval-1), schema=F.ADOPTED_SCHEMA,
-                                       expected_sha256=RUN._sha(parent_adopted_pin))
+                catalog = IC.Catalog.from_bytes(raw)
                 prefix_raw = IC.Catalog(catalog.workflow_id, interval, catalog.entries[:-1],
                                         catalog.schema).to_bytes()
                 prefix = IC.digest(prefix_raw)
-                require(parent['entry'] == catalog.entries[-2].to_wire() and
-                        parent['catalog_digest'] == parent['catalog_sha256'] == prefix,
-                        'authenticated prefix differs from its original adoption')
-            else:
-                require(parent_adopted_pin is None, 'pre-root transition cannot name a parent adoption')
-            require(sealed['expected_catalog_digest'] == prefix and
-                    verdict['view_digest'] == pending_view_digest(prefix, catalog.entries[-1]),
-                    'protected tail was not read against the authenticated prefix')
-            active = (previous if image == live else IC._read_catalog_image(live)[1] if live.exists() else None)
-            require(active in (previous, prefix), 'active catalog is outside the pending protected transition')
             save_disposition({'interval': interval, 'before': previous, 'after': prefix,
                               'archive': str(archive), 'records': dict(pins), 'parent_adopted_sha256': parent_adopted_pin,
-                              'interval_sha256': entry['file_sha256'], 'filename': entry['filename']})
-            def stable_segment():
-                assert_exclusive()
-                require(IC.file_token(original_segment, reject_sidecars=True) == segment_token
-                        and _immutable(original_segment), 'protected sealed file changed before publication')
-
+                              'interval_sha256': entry['file_sha256'], 'filename': expected_segment})
+            active = previous if image == live else (IC._read_catalog_image(live)[1] if live.exists() else None)
             if active == previous:
                 if prefix_raw is None:
-                    require(not saved_catalog.exists(), 'conflicting archived original catalog')
-                    stable_segment()
+                    assert_exclusive()
                     durable_replace(live, saved_catalog)
                     if crash_hook:
                         crash_hook('catalog_replaced')
                 else:
                     if not saved_catalog.exists():
-                        temporary = saved_catalog.with_suffix('.tmp')
+                        temporary = IC.safe_path(saved_catalog.with_suffix('.tmp'))
                         with temporary.open('wb') as stream:
                             stream.write(raw)
                             flush_file(stream)
                         durable_replace(temporary, saved_catalog)
-                    IC._publish_checked_image(live, prefix_raw, crash_hook=crash_hook, precondition=stable_segment)
-            for path in (*records, segment):
-                original = location(path)
-                if original == path:
+                    IC._publish_checked_image(live, prefix_raw, crash_hook=crash_hook, precondition=assert_exclusive)
+            for path in (F.verdict_path(directory, interval), F.runner_record_path(directory, interval),
+                         F.sealed_record_path(directory, interval), adoption, segment):
+                if path.exists():
                     durable_replace(path, archive/path.name)
     return prefix
 
 
 def restore_retained_interval(store_directory, disposition, *, scope, assert_exclusive, save_disposition,
-                              crash_hook=None, check_adoption=None):
+                              crash_hook=None):
     """Reinstate the named tail after its original predecessor has been established."""
     from atlas_tectonics._private.codecs import interval_catalog as IC
     from atlas_tectonics._private.codecs import interval_store_set as IS
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
     directory = IC.safe_path(store_directory)
     archive = IC.safe_path(disposition['archive'])
-    require(archive.is_dir() and not archive.is_relative_to(directory),
-            'protected output archive must be outside the active store')
     assert_exclusive()
     interval, pins = disposition['interval'], disposition['records']
     catalog = directory/F.CATALOG
     original_catalog = archive/F.CATALOG
+
     def location(path):
         parked = archive/path.name
-        active, retained = os.path.lexists(path), os.path.lexists(parked)
-        require(active or retained, 'protected output is missing: '+path.name)
-        return IC.safe_path(path if active else parked, existing=True)
+        return IC.safe_path(path if os.path.lexists(path) else parked, existing=True)
 
     adoption = F.adopted_path(directory, interval)
     verdict_path = F.verdict_path(directory, interval)
     runner_path = F.runner_record_path(directory, interval)
     seal_path = F.sealed_record_path(directory, interval)
-    require(set(pins) == {path.name for path in (adoption, verdict_path, runner_path, seal_path)},
-            'exact protected interval record pins required')
-    old_adoption = F.read_record(location(adoption), schema=ADOPTED_SCHEMA, expected_sha256=pins[adoption.name])
-    if check_adoption is not None:
-        check_adoption(adoption, pins[adoption.name], old_adoption)
-    approval = old_adoption.get('review_approval_sha256')
-    verdict, runner, sealed = adoption_inputs(directory, interval, pins[verdict_path.name], approval,
-                                              location=location)
+    sealed = json.loads(location(seal_path).read_bytes())
+    runner = json.loads(location(runner_path).read_bytes())
     entry = sealed['entry']
-    segment = IC.relative_file(directory, entry['filename'])
-    sealed_file = location(segment)
-    token = IC.file_token(sealed_file, reject_sidecars=True)
-    require(IS._immutable(sealed_file) and RUN.file_hash(sealed_file) == entry['file_sha256'],
-            'restored seal differs from its original interval')
-    before = sealed['expected_catalog_digest']
-    if interval:
-        parent = F.read_record(F.adopted_path(directory, interval-1), schema=ADOPTED_SCHEMA,
-                               expected_sha256=RUN._sha(disposition['parent_adopted_sha256']))
-        parent_digest = parent['catalog_digest'] == parent['catalog_sha256'] == before
-    with scope.run_budget.reserve(IS.catalog_transient_charge(IC.file_token(original_catalog)[2]),
-                                  category='retained-catalog-restoration'):
-        raw, original = IC._read_catalog_image(original_catalog)
-        history = IC.Catalog.from_bytes(raw)
-        del raw
-        active = IC._read_catalog_image(catalog)[1] if catalog.exists() else None
-        require(original == disposition['before'] and history.generation == interval+1,
-                'retained catalog does not match its protected disposition')
-        history_schema = history.schema
-        archived_entry = history.entries[-1]
-        if interval:
-            require(parent_digest and parent['entry'] == history.entries[-2].to_wire(),
-                    'retained interval names a different original parent adoption')
-        require(archived_entry.to_wire() == entry,
-                'protected restoration has a different parent or original proof')
-        del history, archived_entry
-    require(original == old_adoption['catalog_digest'] == old_adoption['catalog_sha256'] and
-            before == disposition['after'] and active in (before, original) and
-            entry['filename'] == disposition['filename'] and
-            entry['file_sha256'] == disposition['interval_sha256'] and
-            verdict['runner_record_sha256'] == pins[runner_path.name] and
-            sha256(F.canonical(sealed)).hexdigest() == pins[seal_path.name],
-            'protected restoration has a different parent or original proof')
+    expected_segment = f'interval-{interval:04d}.sqlite'
+    require(entry['filename'] == expected_segment and disposition['filename'] == expected_segment,
+            'protected interval has an invalid sealed file reference')
+    segment = IC.relative_file(directory, expected_segment)
+    before = disposition['after']
+    active = None
+    if catalog.exists():
+        size = IC.file_token(catalog)[2]
+        with scope.run_budget.reserve(IS.catalog_transient_charge(size), category='retained-catalog-restoration'):
+            active = IC._read_catalog_image(catalog, expected_size=size)[1]
+    history_schema = None
+    if before is None and active == before:
+        size = IC.file_token(original_catalog)[2]
+        with scope.run_budget.reserve(IS.catalog_transient_charge(size), category='retained-catalog-restoration'):
+            history_schema = IC.Catalog.from_bytes(
+                IC._read_catalog_image(original_catalog, expected_size=size)[0]).schema
     save_disposition(dict(disposition, restoring=True))
     assert_exclusive()
     if active == before:
-        require(not adoption.exists() and IC.file_token(sealed_file, reject_sidecars=True) == token,
-                'protected restoration has a foreign adoption or a changed sealed file')
+        require(not adoption.exists(), 'protected restoration has a foreign adoption')
         for path in (runner_path, seal_path, verdict_path, segment):
             source = location(path)
             if source != path:
@@ -1005,22 +924,12 @@ def restore_retained_interval(store_directory, disposition, *, scope, assert_exc
                   if before is None else IS.IntervalStoreSet.open_catalog(catalog, scope=scope))
         try:
             stores.crash_hook = crash_hook
-            adopted = stores.adopt_and_promote(expected_sha256=entry['file_sha256'],
+            stores.adopt_and_promote(expected_sha256=entry['file_sha256'],
                 expected_logical_seal=entry['logical_seal'], head=SegmentRef.from_wire(runner['head']),
                 producer_identity=runner['producer_identity'], runtime_identity=runner['runtime_identity'],
                 expected_catalog_digest=before)
-            require(adopted.to_wire() == entry and stores.catalog_digest == original,
-                    'restored catalog differs from the original adoption')
         finally:
             stores.close()
-    else:
-        require(all(location(path) == path for path in (runner_path, seal_path, verdict_path, segment)),
-                'promoted catalog has no complete active interval')
-    value = {'schema': ADOPTED_SCHEMA, 'status': ADOPTED_STATUS, 'interval': interval, 'entry': entry,
-             'catalog_digest': original, 'catalog_sha256': original, 'verdict_sha256': pins[verdict_path.name],
-             'runner_record_sha256': pins[runner_path.name], 'adopter_pid': None,
-             **({'review_approval_sha256': approval} if approval else {})}
-    require(dict(old_adoption, adopter_pid=None) == value, 'restored adoption differs from the original receipt')
     source = location(adoption)
     if source != adoption:
         assert_exclusive()

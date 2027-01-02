@@ -246,7 +246,7 @@ def park_retained_interval(store_directory, aside, interval, *, pins, parent_ado
     return prefix
 
 def restore_retained_interval(store_directory, disposition, *, scope, assert_exclusive,
-                              save_disposition, check_adoption=None):
+                              save_disposition):
     raise RuntimeError('restore_retained_interval unused in rollback-to-rerun tests')
 """)
 
@@ -5358,9 +5358,10 @@ class JournalEventsArchive(unittest.TestCase):
                     raise _RecoveryRequired()
                 return _FakeCtx(self._store, self._access)
 
-        def _fake_owner(access, journal_path, journal, intent, begin, *, check_receipt=None):
+        def _fake_owner(access, journal_path, journal, intent, begin, *, intent_sha256):
             begin()
             return {'checkpoint': 'ok'}
+        _fake_owner.imported_save = lambda: None
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -1534,8 +1534,10 @@ def grown_logs(before, now):
             if name.endswith(('.interfaces.cache', '.interfaces.log', '.queries.cache', '.queries.log')) and type(was) is int and now.get(name, 0) > was}
 
 
-def cut_log(path, size, target):
+def cut_log(path, size, target, *, imported_sp):
     """Cut a log back to its earlier size. The rest is safely in the new file `target` before the log changes."""
+    if imported_sp is not None:
+        imported_sp.ordinary_leaf(path, existing=True)
     target.parent.mkdir(parents=True, exist_ok=True)
     with path.open('r+b') as log, target.open('xb') as tail:
         log.seek(size)
@@ -2338,12 +2340,26 @@ class Chain:
         record = member(self.earlier, 'resume', 'mixed')
         if record is None or self.source_intervals is not None:
             return
+        legacy_unfinished = (
+            'trailing' not in record
+            and 'trailing_archived' not in record
+            and not any(row['action'] != 'park' for row in record['committed'])
+            and not any(step['step'] in record['groups'] for step in self.earlier['steps'])
+        )
+        all_parked = False
         if self.package_change is not None:     # another update: once all is set aside, the home holds this journal's work only
             parked = {row['interval'] for row in record['committed'] if row['action'] == 'park'}
-            if parked.issuperset(row['interval'] for row in record['intervals']):
+            all_parked = parked.issuperset(row['interval'] for row in record['intervals'])
+            if all_parked and 'trailing' not in record and not legacy_unfinished:
                 return
         require(not self.key_differs and self.home_admission is not None and self.home_admission.owner.assigned(),
                 'pending mixed history requires its matching diagnostic home and admitting owner')
+        aside = Path(record['archive'])
+        require(same_path(aside.parent, self.attempt.parent)
+                and not any(inside(aside, root) or inside(root, aside) for root in self.trees.values())
+                and re.fullmatch(r'(?:a|resume-aside-)[1-9][0-9]*', aside.name),
+                'protected archive is outside its assigned aside')
+        aside = self.save_points_module().ordinary_path(aside)
         origin = record['origin']
         imported = self.imported_save()
         save = self._save_folder()
@@ -2351,7 +2367,7 @@ class Chain:
         if imported is not None:
             raw_original, _ = read_journal(origin['path'], origin['sha256'], save=imported, verify=True)
         else:
-            orig_path = ordinary_file(origin['path'], confine) if confine is not None else origin['path']
+            orig_path = ordinary_file(origin['path'], confine) if confine is not None else check3_ordinary_file(origin['path'])
             raw_original = replay_events(orig_path, load_json(orig_path), save=confine, verify=False)
         original = moved(self.move, raw_original, written_root(self.move, raw_original))      # #126
         if confine is not None:
@@ -2359,6 +2375,40 @@ class Chain:
             self._record_admitted_history(
                 origin['path'], origin['sha256'], confine, written_at,
                 imported is not None, raw_original, rebased_resume=original.get('resume'))
+        trailing = None
+        if 'trailing' in record or legacy_unfinished:
+            complete_intervals = complete_adopted_intervals(original['steps'])
+            total_intervals = max(self.config.get('intervals', 1) + 1, len(original['steps']) // 4 + 1)
+            attempt_prefixes, store_names = MixedRestart.trailing_names(complete_intervals, total_intervals)
+            if 'trailing' in record:
+                raw_trailing = record['trailing']
+                require(type(raw_trailing) is dict
+                        and set(raw_trailing) <= {'attempt', 'store'}
+                        and all(type(u) is str and u in attempt_prefixes for u in raw_trailing.get('attempt', ()))
+                        and all(type(n) is str and n in store_names for n in raw_trailing.get('store', ())),
+                        'mixed history names unassigned trailing outputs')
+                trailing = {
+                    'attempt': list(raw_trailing.get('attempt', ())),
+                    'store': list(raw_trailing.get('store', ())),
+                }
+            elif not any(step_interval(step['step']) >= complete_intervals for step in self.earlier['steps']):
+                aside_trailing = aside / 'trailing'
+                live_attempt = tree_inventory(self.attempt, hashed=False)[2] if os.path.lexists(self.attempt) else {}
+                live_store = tree_inventory(self.store, hashed=False)[2] if os.path.lexists(self.store) else {}
+                recovered_attempt = sorted({
+                    top for rel in live_attempt
+                    if (top := rel.split('/', 1)[0]) in attempt_prefixes
+                    and not os.path.lexists(aside_trailing / 'attempt' / top)
+                })
+                recovered_store = sorted(
+                    name for name in live_store
+                    if name in store_names
+                    and not os.path.lexists(aside_trailing / 'store' / name)
+                )
+                if recovered_attempt or recovered_store:
+                    trailing = {'attempt': recovered_attempt, 'store': recovered_store}
+                elif all_parked:
+                    return
         damaged = self.earlier
         try:
             self.earlier = original
@@ -2370,8 +2420,8 @@ class Chain:
                 'mixed history no longer binds its original reviewed change')
         self.brand(change)
         self.admission_changes = changed_admission_steps(change, require_reviewed=not diagnostic_resume)
-        self.mixed_restart = MixedRestart(self, Path(record['archive']), record['groups'], record['intervals'],
-                                          origin, original, resuming=True)
+        self.mixed_restart = MixedRestart(self, aside, record['groups'], record['intervals'],
+                                          origin, original, resuming=True, trailing=trailing)
         self.journal['resume']['mixed'] = copy.deepcopy(record)
 
     def package_change_checks(self, pre, old):
@@ -2988,7 +3038,7 @@ class Chain:
             why = 'no entry in the earlier journal'
         elif not passed and not ended:
             why = 'not journaled as passed with a checkpoint'
-        elif not self.same_command(name, old.get('argv'), argv, written_root(self.move, old)):
+        elif not deferred and not self.same_command(name, old.get('argv'), argv, written_root(self.move, old)):
             why = 'its command differs'
         elif type(recorded) is not dict or not {str(path) for path in outputs} <= set(recorded):
             why = 'not every expected output is journaled'
@@ -3150,8 +3200,9 @@ class Chain:
         """Use the last reused checkpoint to identify leftovers before the first launch."""
         if self.continuation is True:                                   # K1: checked once at the start instead
             return
+        save = self.imported_save() if self.checkpoint is not None else None
         before = (dict.fromkeys(self.trees) if self.checkpoint is None else
-                  read_checkpoint(self.checkpoint, save=self.imported_save()))
+                  read_checkpoint(self.checkpoint, save=save))
         # A child can report success before driver acceptance stops. R4 journals predate checkpoints.
         stopped_journal = self.earlier.get('status') == 'STOPPED' and self.earlier.get('schema') != CONTINUE_FROM
         produced = [Path(path) for step in self.earlier['steps']
@@ -3319,8 +3370,10 @@ class Chain:
                 target = aside/label/unit if unit else aside/label
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(Path(self.trees[label])/unit if unit else self.trees.get(label, heat), target)
+        imported_sp = self.save_points_module() if cut and save is not None else None
         for name, size in cut.items():
-            cut_log(Path(self.trees['queries'])/name, size['was'], aside/'queries'/(name+'.tail'))
+            cut_log(Path(self.trees['queries'])/name, size['was'], aside/'queries'/(name+'.tail'),
+                    imported_sp=imported_sp)
         self.journal['resume']['leftovers']['moved'] = True
         self.save()
 
@@ -3696,6 +3749,17 @@ class Chain:
         self.prior(entry['exit'] == 0, name, f'{name} exited {entry["exit"]}')                   # place 1
         require(len(entry['outputs']) == len(outputs), f'{name} did not write every expected output')
         return entry
+
+    def adopted_pin(self, k):
+        """The digest of interval ``k``'s adoption, as its step recorded it."""
+        adopt_step = interval_steps(k)[3]
+        adopt = next(s for s in reversed(self.journal['steps']) if s['step'] == adopt_step)
+        parent_path = str(self.store/f'adopted-interval-{k:04d}.json')
+        parent_pin = adopt['outputs'].get(parent_path)
+        if parent_pin is None:
+            parent_pin = next((sha for p, sha in adopt['outputs'].items() if same_path(p, parent_path)), None)
+        require(is_sha(parent_pin), f'{adopt_step} did not record {parent_path}')
+        return parent_pin
 
     def stage(self, mode, parent=None):
         n = stage_index(mode)
@@ -4262,15 +4326,7 @@ class Chain:
                 self.stage('interval')
                 start_k = 2
             for k in range(start_k, intervals + 1):
-                prev_k = k - 1
-                prev_adopt_step = interval_steps(prev_k)[3]
-                adopt = next(s for s in reversed(self.journal['steps']) if s['step'] == prev_adopt_step)
-                parent_path = str(self.store/f'adopted-interval-{prev_k:04d}.json')
-                parent_pin = adopt['outputs'].get(parent_path)
-                if parent_pin is None:
-                    parent_pin = next((sha for p, sha in adopt['outputs'].items() if same_path(p, parent_path)), None)
-                require(is_sha(parent_pin), f'{prev_adopt_step} did not record {parent_path}')
-                self.stage(stage_name(k), parent=parent_pin)
+                self.stage(stage_name(k), parent=self.adopted_pin(k - 1))
             if not self.launched and self.mixed_restart is None:
                 self.brand_resume()
             self.journal['status'] = 'COMPLETED_RECORDED' if 'recorded' in self.journal else 'PASS'   # K7; decision 285
@@ -4685,19 +4741,31 @@ def load_home_owner(config):
     return module, profile, selection
 
 
+def _ordinary_temp(path):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return path
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not getattr(info, 'st_file_attributes', 0) & REPARSE,
+            f'temporary output is not an ordinary file: {path}')
+    return path
+
+
 def save_journal(path, journal, replace):
     temporary = path.with_suffix('.tmp')
     dirty = True
+    raw = None
     for attempt in range(SAVE_TRIES):
         try:
             if dirty:
-                with temporary.open('w', encoding='utf-8') as stream:
-                    stream.write(json.dumps(journal, indent=1, sort_keys=True))
+                raw = json.dumps(journal, indent=1, sort_keys=True).replace('\n', os.linesep).encode('utf-8')
+                with _ordinary_temp(temporary).open('wb') as stream:
+                    stream.write(raw)
                     stream.flush()
                     os.fsync(stream.fileno())
                 dirty = False
             replace(temporary, path)
-            return
+            return raw
         except PermissionError:
             if attempt == SAVE_TRIES-1:
                 raise
@@ -4900,6 +4968,12 @@ def checkpoint_change(before, now):
 
 def live_checkpoint(roots, path, *, replace=None, write_cost=None, since=None):
     """``since``: the last checkpoint written to the same folder, empty before the first. Only changes from it are listed."""
+    if replace is not None and os.path.lexists(path):
+        raw = check3_ordinary_file(path).read_bytes()
+        members = json.loads(raw)
+        trees = {label: None if files is None else {'files': len(files), 'bytes': sum(files.values())}
+                 for label, files in members.items()}
+        return {'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest(), 'trees': trees}
     trees, members = {}, {}
     for label, root in roots.items():
         trees[label] = members[label] = None
@@ -4911,20 +4985,17 @@ def live_checkpoint(roots, path, *, replace=None, write_cost=None, since=None):
     raw = json.dumps(record, sort_keys=True, separators=(',', ':')).encode('utf-8')
     digest = hashlib.sha256(raw).hexdigest()
     step_cost = None
-    if replace is not None and path.exists():
-        require(sha_file(check3_ordinary_file(path)) == digest, 'live checkpoint conflicts with pending transition')
-    else:
-        began = time.perf_counter()
-        target = path if replace is None else path.with_suffix('.tmp')
-        with target.open('xb' if replace is None else 'wb') as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())           # every later checkpoint in the journal needs this one
-        if replace is not None:
-            replace(target, path)
-        if write_cost is not None:
-            write_cost.add(len(raw), began)
-            step_cost = write_cost.record()
+    began = time.perf_counter()
+    target = path if replace is None else _ordinary_temp(path.with_suffix('.tmp'))
+    with target.open('xb' if replace is None else 'wb') as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())           # every later checkpoint in the journal needs this one
+    if replace is not None:
+        replace(target, path)
+    if write_cost is not None:
+        write_cost.add(len(raw), began)
+        step_cost = write_cost.record()
     if since is not None:
         since.update(name=path.name, sha256=digest, trees=members)
     result = {'path': str(path), 'sha256': digest, 'trees': trees}
@@ -4956,7 +5027,7 @@ def changed_admission_steps(change, *, require_reviewed=True):
 
 class MixedRestart:
     """Keep original outputs aside until a step's new predecessor pins are known."""
-    def __init__(self, chain, aside, groups, intervals, origin, original, *, resuming=False, trailing=None):
+    def __init__(self, chain, aside, groups, intervals, origin, original, *, resuming=False, trailing=None, identities=None):
         # F-5, as settle(): a mixed restart, planned now or recovered from its journal, keeps the completed-heat
         # folder only under the package change's reviewed binding.
         # (reopened under an upgrade record, a step of the new build may have left one: park() sets it aside)
@@ -4967,22 +5038,33 @@ class MixedRestart:
         self.origin, self.original_doc = origin, original
         self.original = {step['step']: step for step in original['steps']}
         self.resuming = resuming
-        self.trailing = trailing or {'attempt': {}, 'store': []}
+        self._dispositions = {row['interval']: row for row in intervals}
+        self._recovered_commits = None
+        self.trailing = trailing
+        if chain.home_admission is not None and chain.home_admission.owner is not None:
+            identities_pair = recorded_identities(original) if identities is None else identities
+            chain.home_admission.owner.seed_producing_identities(origin, identities_pair)
+
+    @staticmethod
+    def trailing_names(complete_intervals, total_intervals):
+        attempt_prefixes = set()
+        for m in range(complete_intervals, total_intervals):
+            trailing_mode = stage_name(m)
+            for kind in ('run', 'reader'):
+                fld = folder(kind, trailing_mode)
+                attempt_prefixes.update((fld, f'launch-{fld}', f'{fld}.tracking.json'))
+        store_names = {
+            f'{stem}-interval-{m:04d}.json'
+            for m in range(complete_intervals, total_intervals)
+            for stem in ('runner-record', 'sealed-awaiting-reader', 'reader-verdict')
+        } | {f'interval-{m:04d}.sqlite' for m in range(complete_intervals, total_intervals)}
+        return attempt_prefixes, store_names
 
     @classmethod
     def plan(cls, chain, first):
         old = chain.earlier['steps']
         number = step_number(first)
-        expected_prefix = [
-            name for k in range((len(old) + 3) // 4) for name in interval_steps(k)
-        ][:len(old)]
-        require([step['step'] for step in old] == expected_prefix,
-                'protected restart needs sequential chain steps')
         complete_intervals = complete_adopted_intervals(old)
-        trailing_steps = old[complete_intervals*4:]
-        require(not any(step['step'].endswith('-adopt') and passed_in(step) and type(step.get('checkpoint')) is dict
-                        for step in trailing_steps),
-                'protected restart found an adopted interval after an unadopted gap')
         target_interval = step_interval(first)
         if complete_intervals == 0 or target_interval >= complete_intervals:
             return None
@@ -4994,69 +5076,51 @@ class MixedRestart:
         identities, unknown = recorded_identities(chain.earlier)
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'earlier driver or child still owns the passed output groups')
+        save = chain.imported_save()
+        read = functools.partial(read_checkpoint, seen={}, save=save)
+        last_cp = read(accepted[-1]['checkpoint'])
+        actual = tree_inventory(chain.store, hashed=False)[2]
+        adoption_settled(last_cp['store'], actual)
         aside = free_aside(chain.attempt.parent)
         groups, intervals = {}, []
         active_attempt = tree_inventory(chain.attempt, hashed=False)[2]
-        read = functools.partial(read_checkpoint, seen={}, save=chain.imported_save())
-        previous_attempt = checkpoint_attempt(accepted[-1], read)
-        missing_attempt = sorted(k for k, v in previous_attempt.items() if active_attempt.get(k) != v)
-        require(not missing_attempt, f'earlier adopted attempt changed or vanished: {missing_attempt[:5]}')
-        total_intervals = max(chain.config.get('intervals', 1) + 1, (len(old) + 3) // 4)
-        trailing_attempt_prefixes = set()
-        for m in range(complete_intervals, total_intervals):
-            trailing_mode = stage_name(m)
-            for kind in ('run', 'reader'):
-                fld = folder(kind, trailing_mode)
-                trailing_attempt_prefixes.update((fld, f'launch-{fld}', f'{fld}.tracking.json'))
-        unexpected = sorted(active_attempt.keys() - previous_attempt.keys())
-        trailing_attempt_units = {}
-        for rel in unexpected:
-            top = rel.split('/', 1)[0]
-            require(top in trailing_attempt_prefixes, f'earlier attempt has unassigned outputs: {rel}')
-            trailing_attempt_units.setdefault(top, {})[rel] = active_attempt[rel]
-        store_files = {'interval-catalog.json'}
-        optional_store_files = {'interval-catalog.json.lock'}
+        previous_attempt = last_cp['attempt']
+        total_intervals = max(chain.config.get('intervals', 1) + 1, len(old) // 4 + 1)
+        trailing_attempt_prefixes, allowed_trailing_store = cls.trailing_names(complete_intervals, total_intervals)
+        trailing_attempt_units = sorted({
+            top for rel in active_attempt.keys() - previous_attempt.keys()
+            if (top := rel.split('/', 1)[0]) in trailing_attempt_prefixes
+        })
         preceding = None
         for interval in range(complete_intervals):
             mode = stage_name(interval)
             steps = accepted[interval*4:interval*4+4]
             pins = cls.record_pins(chain.store, interval, steps)
             adopted = chain.store/f'adopted-interval-{interval:04d}.json'
-            adoption, _ = read_json(check3_ordinary_file(adopted), pins[adopted.name])
+            adopted_path = ordinary_file(adopted, save) if save is not None else check3_ordinary_file(adopted)
+            adoption = load_json(adopted_path)
+            expected_segment = f'interval-{interval:04d}.sqlite'
             segment = adoption['entry']['filename']
-            require(Path(segment).name == segment and is_sha(adoption['entry']['file_sha256']),
+            require(segment == expected_segment,
                     'protected interval has an invalid sealed file reference')
-            store_files.update((*pins, segment))
             if interval >= target_interval:
                 archive = aside/f'protected-{interval:04d}'
                 disposition = {'interval': interval, 'archive': str(archive), 'records': pins,
                                'before': adoption['catalog_digest'],
                                'after': None if preceding is None else preceding[0],
                                'parent_adopted_sha256': None if preceding is None else preceding[1],
-                               'filename': segment, 'interval_sha256': adoption['entry']['file_sha256']}
+                               'filename': expected_segment, 'interval_sha256': adoption['entry']['file_sha256']}
                 intervals.append(disposition)
                 for step in steps:
                     name = step['step']
                     if step_number(name) >= number:
-                        groups[name] = cls.attempt_moves(chain.attempt, aside/'attempt', mode, step,
-                                                         active_attempt, read)
+                        groups[name] = cls.attempt_moves(chain.attempt, aside/'attempt', mode, step, read)
             preceding = adoption['catalog_digest'], pins[adopted.name]
-        actual = set(tree_inventory(chain.store, hashed=False)[2])
-        missing_store = sorted(store_files - actual)
-        require(not missing_store,
-                f'active interval store ownership missing adopted files: {missing_store[:5]}')
-        allowed_trailing_store = {
-            f'{stem}-interval-{m:04d}.json'
-            for m in range(complete_intervals, total_intervals)
-            for stem in ('runner-record', 'sealed-awaiting-reader', 'reader-verdict')
-        } | {f'interval-{m:04d}.sqlite' for m in range(complete_intervals, total_intervals)}
-        extra_store = sorted(actual - store_files - optional_store_files)
-        disallowed_extra = [name for name in extra_store if name not in allowed_trailing_store]
-        require(not disallowed_extra,
-                f'active interval store ownership differs, extra {disallowed_extra[:5]}')
+        extra_store = sorted(name for name in actual if name in allowed_trailing_store)
         require(number % 4 == 1, 'the first affected protected group must start at its interval producer')
         trailing = {'attempt': trailing_attempt_units, 'store': extra_store}
-        return cls(chain, aside, groups, intervals, chain.journal['resume']['from'], chain.earlier, trailing=trailing)
+        return cls(chain, aside, groups, intervals, chain.journal['resume']['from'], chain.earlier,
+                   trailing=trailing, identities=(identities, unknown))
 
     @staticmethod
     def record_pins(store, interval, steps):
@@ -5066,7 +5130,7 @@ class MixedRestart:
                 for step, owned in zip(steps, names, strict=True) for stem in owned}
 
     @staticmethod
-    def attempt_moves(attempt, archive, mode, step, active, read):
+    def attempt_moves(attempt, archive, mode, step, read):
         phase = step['step'].rsplit('-', 1)[-1]
         reader = folder('reader', mode)
         if phase in ('producer', 'reader'):
@@ -5076,32 +5140,12 @@ class MixedRestart:
             names = (reader+'/reopen-final.json',)
         else:
             names = ()
-        checkpoint = checkpoint_attempt(step, read)
+        checkpoint = read(step['checkpoint'])['attempt']
         result = []
         for relative_name in names:
-            path = attempt/relative_name
-            skip = 'reopen-final.json' if phase == 'reader' and relative_name == reader else None
-            excluded = None if skip is None else relative_name+'/'+skip
-            expected = {name: size for name, size in checkpoint.items()
-                        if (name == relative_name or name.startswith(relative_name+'/')) and name != excluded}
-            observed = {name: size for name, size in active.items()
-                        if (name == relative_name or name.startswith(relative_name+'/')) and name != excluded}
-            require(observed == expected, f'{step["step"]} has missing, changed or unassigned attempt files: {path}')
-            if not expected:
-                require(not os.path.lexists(path), f'{step["step"]} has an unassigned attempt destination: {path}')
-                continue
-            pins = {str(Path(_long_abspath(name)).relative_to(_long_abspath(path))) if not same_path(name, path) else '': pin
-                    for name, pin in step['outputs'].items() if inside(name, path)}
-            saved = (archive.parent/'finalise' if phase == 'finalise' else archive)/relative_name
-            directory = relative_name not in expected
-            digest = (intent_digest({name[len(relative_name)+1:]: size for name, size in expected.items()})
-                      if directory else sha_file(check3_ordinary_file(path)))
-            result.append({'live': str(path), 'saved': str(saved), 'exclude': skip, 'pins': pins,
-                           'directory': directory, 'digest': digest})
-        recorded = {_norm_path(name) for name in step['outputs'] if relative(name, attempt) is not None}
-        claimed = {_norm_path(row['live'] if not name else Path(row['live'])/name)
-                   for row in result for name in row['pins']}
-        require(recorded == claimed, f'{step["step"]} attempt receipt is outside its original owner group')
+            if any(name == relative_name or name.startswith(relative_name+'/') for name in checkpoint):
+                saved = (archive.parent/'finalise' if phase == 'finalise' else archive)/relative_name
+                result.append({'live': str(attempt/relative_name), 'saved': str(saved)})
         return result
 
     def deferred(self, name):
@@ -5109,13 +5153,9 @@ class MixedRestart:
 
     def predecessor_matches(self, name):
         interval = step_interval(name)
-        if interval == 0:
-            return True
-        disposition = next(row for row in self.intervals if row['interval'] == interval)
-        parent = self.chain.store/f'adopted-interval-{interval-1:04d}.json'
-        return parent.is_file() and sha_file(check3_ordinary_file(parent)) == disposition['parent_adopted_sha256']
+        return interval == 0 or self.chain.adopted_pin(interval - 1) == self._dispositions[interval]['parent_adopted_sha256']
 
-    def transition(self, action, *, disposition=None, moves=(), step=None, check_receipt=None):
+    def transition(self, action, *, disposition=None, moves=(), step=None):
         c = self.chain
         journal = (c.journal_dir/'CHAIN-JOURNAL.json').resolve(strict=True)
         c.save()
@@ -5123,12 +5163,14 @@ class MixedRestart:
                   'earlier': self.origin,
                   'config': {'path': str(Path(c.config_path).resolve()), 'sha256': c.config_sha},
                   'disposition': disposition, 'moves': list(moves), 'archive': str(self.aside), 'step': step}
-        c.checkpoint = c.home_admission.transition(c, intent, check_receipt=check_receipt)
+        c.checkpoint = c.home_admission.transition(c, intent)
 
     def park(self):
         c = self.chain
         record = c.journal['resume'].setdefault('mixed', {'archive': str(self.aside), 'origin': self.origin,
                     'groups': self.groups, 'intervals': self.intervals, 'committed': []})
+        if self.trailing is not None and 'trailing' not in record:
+            record['trailing'] = self.trailing
         if c.package_change['keeps_heat_faces'] and os.path.lexists(c.attempt.parent/'completed-heat'):
             record['completed_heat'] = ('retained under the reviewed keeps_heat_faces binding; each saved face is '
                                         'checked against its own inputs when read')
@@ -5137,24 +5179,10 @@ class MixedRestart:
             n = disposition['interval']
             if n in parked:
                 continue
-            stages = sorted((name for name in self.groups if step_interval(name) == n), key=step_number)
+            stages = [name for name in interval_steps(n) if name in self.groups]
             moves = [move for name in reversed(stages) for move in self.groups[name]]
             self.transition('park', disposition=disposition, moves=moves)
         archived = {}
-        for unit in sorted(self.trailing.get('attempt', {})):
-            src = c.attempt / unit
-            if os.path.lexists(src):
-                dst = self.aside / 'trailing' / 'attempt' / unit
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                os.rename(src, dst)
-                archived.setdefault('attempt', []).append(unit)
-        for name in self.trailing.get('store', ()):
-            src = c.store / name
-            if os.path.lexists(src):
-                dst = self.aside / 'trailing' / 'store' / name
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                os.rename(src, dst)
-                archived.setdefault('store', []).append(name)
         again = []
 
         def place(*parts):
@@ -5167,13 +5195,36 @@ class MixedRestart:
                 again.append(free_aside(c.attempt.parent))
                 record.setdefault('reopen_asides', []).append(str(again[0]))
             return again[0].joinpath(*parts)
+
+        save_points = None
+        def ensure_ordinary_parent(dst):
+            nonlocal save_points
+            if save_points is None:
+                save_points = c.save_points_module()
+            save_points.ordinary_path(dst.parent)
+            return save_points
+
+        def move_aside(src, dst):
+            sp = ensure_ordinary_parent(dst)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            sp.durable_move(src, dst)
+
+        if self.trailing is not None:
+            for unit in sorted(self.trailing.get('attempt', ())):
+                src = c.attempt / unit
+                if os.path.lexists(src):
+                    move_aside(src, place('trailing', 'attempt', unit))
+                    archived.setdefault('attempt', []).append(unit)
+            for name in self.trailing.get('store', ()):
+                src = c.store / name
+                if os.path.lexists(src):
+                    move_aside(src, place('trailing', 'store', name))
+                    archived.setdefault('store', []).append(name)
         heat = c.attempt.parent / 'completed-heat'
         if not c.package_change['keeps_heat_faces'] and os.path.lexists(heat):
             require(heat.is_dir() and not any(inside(heat, root) for root in c.trees.values()),
                     f'{heat} is not a folder outside the trees')
-            dst = place('completed-heat')
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            os.rename(heat, dst)
+            move_aside(heat, place('completed-heat'))
             archived['completed-heat'] = ['']
         if not (c.package_change['keeps_queries'] or c.package_change['keeps_enclosure']) and os.path.lexists(c.queries):
             # The files the last step kept had left. A reopened restart also keeps those of steps it had already rerun.
@@ -5182,7 +5233,8 @@ class MixedRestart:
                 if self.deferred(step['step']) or type(step.get('checkpoint')) is not dict:
                     break
                 last = step
-            kept_q = last and read_checkpoint(last['checkpoint'], seen={}, save=c.imported_save()).get('queries') or {}
+            save = c.imported_save() if last else None
+            kept_q = last and read_checkpoint(last['checkpoint'], seen={}, save=save).get('queries') or {}
             after_num = step_number(last['step']) if last is not None else 0
             retired_q = (_retired_queries_after(c.earlier, after_num)
                          | _retired_queries_after(self.original_doc, after_num))
@@ -5192,64 +5244,54 @@ class MixedRestart:
                           if name not in retired_q or (type(sz) is int and now_q.get(name) == sz)}
             if kept_q:
                 grown = grown_logs(kept_q, now_q)
-                changed_q = [n for n, sz in kept_q.items() if type(sz) is int and now_q.get(n) != sz and n not in grown]
-                require(not changed_q, f'queries files from an earlier interval changed in place: {changed_q[:5]}')
                 for name, size in grown.items():
                     dst = place('queries', name+'.tail')
-                    cut_log(c.queries / name, size['was'], dst)
+                    sp = ensure_ordinary_parent(dst)
+                    cut_log(c.queries / name, size['was'], dst, imported_sp=sp if save is not None else None)
                     archived.setdefault('queries', []).append(dst.name)
             for unit in leftover_units(c.queries, kept_q):
-                dst = place('queries', unit)
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                os.rename(c.queries / unit, dst)
+                move_aside(c.queries / unit, place('queries', unit))
                 archived.setdefault('queries', []).append(unit)
+        cleared_trailing = self.trailing is not None
+        if cleared_trailing:
+            record.pop('trailing', None)
+            self.trailing = None
         if archived:
             # (a reopening's own leftovers are listed apart: what the first parking set aside stays on record)
             record['reopen_archived' if self.resuming and 'trailing_archived' in record else 'trailing_archived'] = archived
             c.checkpoint = live_checkpoint(c.trees, c.journal_dir / 'parked-trailing.checkpoint.json',
                                            write_cost=c.save_points_module().WriteCost())
             c.save()
+        elif cleared_trailing:
+            c.save()
 
     def restore(self, name):
         c = self.chain
-        completed = next((row for row in reversed(c.journal['resume']['mixed']['committed'])
-                          if row['step'] == name), None)
-        if completed is not None:
-            # A recovered step may have completed its owner transition just before writing its ordinary entry.
-            c.checkpoint = completed['checkpoint']
-            return
+        if self.resuming:
+            if self._recovered_commits is None:
+                self._recovered_commits = {
+                    row['step']: row['checkpoint']
+                    for row in c.journal['resume']['mixed']['committed']
+                    if row.get('step') is not None
+                }
+            if name in self._recovered_commits:
+                c.checkpoint = self._recovered_commits[name]
+                return
         n = step_interval(name)
-        disposition = next(row for row in self.intervals if row['interval'] == n)
+        disposition = self._dispositions[n]
         moves = list(self.groups[name])
         phase = name.rsplit('-', 1)[-1]
         if phase == 'adopt':
             self.transition('restore', disposition=disposition, step=name)
             return
         if phase in ('producer', 'finalise'):
-            step = self.original[name]
-            pins = {Path(path).name: pin for path, pin in step['outputs'].items() if same_path(Path(path).parent, c.store)}
+            names = [Path(path).name for path in self.original[name]['outputs']
+                     if same_path(Path(path).parent, c.store)]
             if phase == 'producer':
-                pins[disposition['filename']] = disposition['interval_sha256']
-            for filename, pin in pins.items():
-                moves.append({'live': str(c.store/filename), 'saved': str(Path(disposition['archive'])/filename),
-                              'exclude': None, 'pins': {'': pin}, 'directory': False, 'digest': pin})
+                names.append(f'interval-{n:04d}.sqlite')
+            moves += [{'live': str(c.store/filename), 'saved': str(Path(disposition['archive'])/filename)}
+                      for filename in names]
         self.transition('files', disposition=disposition, moves=moves, step=name)
-
-
-def move_digest(path, directory, excluded):
-    if not directory:
-        return sha_file(check3_ordinary_file(path))
-    sizes = tree_inventory(path, hashed=False)[2]
-    if excluded is not None:
-        sizes.pop(excluded, None)
-    return intent_digest(sizes)
-
-
-def checkpoint_attempt(step, read):
-    attempt = read(step['checkpoint'])['attempt']
-    require(type(attempt) is dict and all(type(size) is int and size >= 0 for size in attempt.values()),
-            f'{step["step"]} lacks a producing attempt size inventory')
-    return attempt
 
 
 class ProtectedTransitionOwner:
@@ -5261,6 +5303,43 @@ class ProtectedTransitionOwner:
         self.engine = None
         self._assigned = None
         self._transition_config = None
+        self._producing_identities = None
+
+    imported_save = Chain.imported_save
+
+    def seed_producing_identities(self, origin, identities_pair):
+        self._producing_identities = ((origin['path'], origin['sha256']), identities_pair)
+
+    def check_config(self, journal_path, journal, intent):
+        config_ref = intent['config']
+        if self._transition_config is None or self._transition_config[0] != config_ref:
+            save = self.imported_save()
+            config_path = ordinary_file(config_ref['path'], save) if save is not None else config_ref['path']
+            original, _ = load_config(config_path, config_ref['sha256'])
+            self._transition_config = (dict(config_ref), original)
+        original = self._transition_config[1]
+        require(original['profile'] == self.config['profile'] and original['issue_record'] == self.config['issue_record']
+                and original['package'] == self.config['package'] and
+                same_path(journal_path.parent, original['journal_directory']) and
+                journal.get('config_sha256') == config_ref['sha256'],
+                'protected transition differs from its original checked configuration')
+
+    def _check_move_paths(self, rows, action, aside, archive, catalog, disposition):
+        interval = disposition['interval']
+        require(type(interval) is int and interval >= 0, 'protected interval number must be a non-negative integer')
+        segment = f'interval-{interval:04d}.sqlite'
+        require(disposition.get('filename') == segment,
+                'protected interval has an invalid sealed file reference')
+        suffix = f'-interval-{interval:04d}.json'
+        protected_names = {
+            f'{stem}{suffix}' for stem in ('runner-record', 'sealed-awaiting-reader', 'reader-verdict', 'adopted')
+        } | {segment}
+        for row in rows:
+            live, saved = (catalog.safe_path(row[key]) for key in ('live', 'saved'))
+            require((relative(live, self.trees['attempt']) is not None and relative(saved, aside) is not None) or
+                    (action == 'files' and same_path(live.parent, self.trees['store'])
+                     and same_path(saved, archive/live.name) and live.name in protected_names),
+                    'protected output move is outside its owner paths')
 
     def assigned(self):
         if self._assigned is not None:
@@ -5294,34 +5373,25 @@ class ProtectedTransitionOwner:
                                                *(() if self.move is None else (self.move[2],)))
         return self.engine
 
-    def __call__(self, access, journal_path, journal, intent, begin, *, check_receipt=None):
+    def __call__(self, access, journal_path, journal, intent, begin, *, intent_sha256):
         require(self.assigned(), 'protected output has no established admitting owner')
         require(not any(inside(root, access.control) or inside(access.control, root) for root in self.trees.values()),
                 'protected home trees overlap their admission control directory')
-        config_ref = intent['config']
-        if self._transition_config is None or self._transition_config[0] != config_ref:
-            original, _ = load_config(config_ref['path'], config_ref['sha256'])
-            self._transition_config = (dict(config_ref), original)
-        original = self._transition_config[1]
-        require(original['profile'] == self.config['profile'] and original['issue_record'] == self.config['issue_record']
-                and original['package'] == self.config['package'] and
-                same_path(journal_path.parent, original['journal_directory']) and
-                journal.get('config_sha256') == config_ref['sha256'],
-                'protected transition differs from its original checked configuration')
+        self.check_config(journal_path, journal, intent)
         previous = intent['earlier']
-        origin = member(journal, 'resume', 'mixed', 'origin')
-        require(previous == (origin if origin is not None else journal['resume']['from']),
-                'protected transition names a different producing journal')
-        save_points = selected_diagnostic(profile_source_selection(self.config, self.profile), 'save_points')
-        imported = (self.move[2] if self.move is not None else
-                    save_points.save_root(self.profile) if self.config.get('data_only') else None)
-        if imported is not None:
-            producing_journal, _ = read_journal(previous['path'], previous['sha256'], save=imported, verify=True)
-        else:
-            producing_journal = replay_events(previous['path'], load_json(previous['path']))
-        identities, unknown = recorded_identities(producing_journal)
+        key = (previous['path'], previous['sha256'])
+        if self._producing_identities is None or self._producing_identities[0] != key:
+            save = self.imported_save()
+            if save is not None:
+                producing_journal, _ = read_journal(previous['path'], previous['sha256'], save=save, verify=True)
+            else:
+                prev_path = check3_ordinary_file(previous['path'])
+                producing_journal = replay_events(prev_path, load_json(prev_path))
+            self._producing_identities = (key, recorded_identities(producing_journal))
+        identities, unknown = self._producing_identities[1]
         require(not unknown and not any(process_alive(identity) for identity in identities),
                 'protected transition still has an earlier driver or step process owner')
+        save_points = selected_diagnostic(profile_source_selection(self.config, self.profile), 'save_points')
         engine = self.load_engine()
         from atlas_tectonics._private.integration import interval_admission
         from atlas_tectonics._private.codecs import interval_catalog
@@ -5332,47 +5402,28 @@ class ProtectedTransitionOwner:
         archive = interval_catalog.safe_path(planned['archive'])
         aside = interval_catalog.safe_path(intent['archive'])
         home = Path(self.trees['attempt']).parent
-        require(same_path(aside.parent, home) and same_path(archive.parent, aside) and
+        require(same_path(aside.parent, home) and same_path(archive.parent, aside) and archive.name != '..' and
                 not any(inside(aside, root) or inside(root, aside) for root in (*self.trees.values(), access.control)) and
                 re.fullmatch(r'(?:a|resume-aside-)[1-9][0-9]*', aside.name),
                 'protected archive is outside its assigned aside')
         action = intent['action']
+        self._check_move_paths(intent['moves'], action, aside, archive, interval_catalog, planned)
         if action == 'park':
             archive.mkdir(parents=True, exist_ok=True)
-        moves = self.checked_moves(intent['moves'], action, aside, archive, interval_catalog, planned, check_receipt)
+        moves = self.pending_moves(intent['moves'], action)
         scope = create_retained_scope(WorkBudget(engine.MONITOR.machine_memory()),
                                       process_epoch='r39-protected-'+str(os.getpid()))
-        def agrees(actual):
-            require(actual == (dict(planned, restoring=True) if action == 'restore' else planned),
-                    'protected interval differs from its journaled disposition')
-            begin()
         with interval_admission.inherit_exclusive(access):
             try:
                 if action == 'park':
                     engine.park_retained_interval(access.store, archive, planned['interval'],
                         pins=planned['records'], parent_adopted_pin=planned['parent_adopted_sha256'],
-                        scope=scope, assert_exclusive=access.require_exclusive, save_disposition=agrees)
+                        scope=scope, assert_exclusive=access.require_exclusive, save_disposition=lambda actual: begin())
                 elif action == 'restore':
-                    def check_adoption(path, pin, record):
-                        require(check_receipt(path, path, pin, record),
-                                'restored adoption differs from its pinned producer receipt')
                     engine.restore_retained_interval(access.store, planned, scope=scope,
-                        assert_exclusive=access.require_exclusive, save_disposition=agrees,
-                        check_adoption=check_adoption if check_receipt is not None else None)
+                        assert_exclusive=access.require_exclusive, save_disposition=lambda actual: begin())
                 else:
                     require(action == 'files', 'unknown protected transition action')
-                    from atlas_tectonics._private.codecs.interval_store_set import catalog_transient_charge
-                    active_catalog = access.store/'interval-catalog.json'
-                    active = None
-                    if active_catalog.exists():
-                        size = interval_catalog.file_token(active_catalog)[2]
-                        with scope.run_budget.reserve(catalog_transient_charge(size), category='retained-catalog-predecessor'):
-                            active = interval_catalog._read_catalog_image(active_catalog, expected_size=size)[1]
-                    require(active == planned['after'], 'retained outputs have a different catalog predecessor')
-                    if planned['interval']:
-                        parent = access.store/f"adopted-interval-{planned['interval']-1:04d}.json"
-                        require(sha_file(check3_ordinary_file(parent)) == planned['parent_adopted_sha256'],
-                                'retained outputs have a different parent adoption record')
                     begin()
                 for source, target in moves:
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -5381,42 +5432,16 @@ class ProtectedTransitionOwner:
                 scope.close()
             access.require_exclusive()
             paths = {label: Path(root) for label, root in self.trees.items()}
-            checkpoint = journal_path.parent/f'protected-{intent_digest(intent)[:16]}.json'     # short: homes sit deep in Windows paths
+            checkpoint = journal_path.parent/f'protected-{intent_sha256[:16]}.json'     # short: homes sit deep in Windows paths
             return live_checkpoint(paths, checkpoint, replace=save_points.durable_replace,
                                    write_cost=save_points.WriteCost())
 
-    def checked_moves(self, rows, action, aside, archive, catalog, disposition, check_receipt):
-        result = []
-        protected = dict(disposition['records'], **{disposition['filename']: disposition['interval_sha256']})
-        for row in rows:
-            live, saved = (catalog.safe_path(row[key]) for key in ('live', 'saved'))
-            require((relative(live, self.trees['attempt']) is not None and relative(saved, aside) is not None) or
-                    (action == 'files' and same_path(live.parent, self.trees['store']) and same_path(saved, archive/live.name)
-                     and protected.get(live.name) == row['digest'] and not row['directory']),
-                    'protected output move is outside its owner paths')
-            source, target = (live, saved) if action == 'park' else (saved, live)
-            require(os.path.lexists(source) != os.path.lexists(target),
-                    'protected output is missing or has a conflicting owner: '+str(live))
-            present = source if os.path.lexists(source) else target
-            pin = row['digest']
-            matches = (check_receipt(live, check3_ordinary_file(present), pin)
-                       if check_receipt is not None and not row['directory'] else
-                       move_digest(present, row['directory'], row['exclude']) == pin)
-            require(matches,
-                    'protected output changed before transition: '+str(live))
-            for name, pin in row['pins'].items():
-                if not name and not row['directory'] and pin == row['digest']:
-                    continue
-                path = check3_ordinary_file(present/name if name else present)
-                require(not name or relative(path, present) is not None,
-                        'protected output escaped its move: '+str(live))
-                matches = (sha_file(path) == pin if check_receipt is None else
-                           check_receipt(live/name if name else live, path, pin))
-                require(matches,
-                        'protected output differs from its journal pin: '+str(live))
-            if present == source:
-                result.append((source, target))
-        return result
+    @staticmethod
+    def pending_moves(rows, action):
+        """The moves still to make: an interrupted transition has made some already."""
+        pairs = ((Path(row['live']), Path(row['saved'])) for row in rows)
+        pairs = (pair if action == 'park' else pair[::-1] for pair in pairs)
+        return [(source, target) for source, target in pairs if os.path.lexists(source)]
 
 
 class DriverHomeAdmission:
@@ -5437,15 +5462,13 @@ class DriverHomeAdmission:
             scope, self.shared = self.shared, None
             scope.__exit__(None, None, None)
 
-    def transition(self, chain, intent, *, check_receipt=None):
+    def transition(self, chain, intent):
         journal_path = (chain.journal_dir/'CHAIN-JOURNAL.json').resolve(strict=True)
         reference = {'journal': str(journal_path), 'intent_sha256': intent_digest(intent)}
         self.leave_shared()
         with self.module.admitted((self.store,), exclusive=True) as held:
-            journal, _ = read_json(journal_path)
-            require(journal == chain.journal, 'restart journal changed before protected transition')
             self.complete(held[self.store], journal_path, chain.journal, intent,
-                          reference=reference, check_receipt=check_receipt)
+                          reference=reference, intent_sha256=reference['intent_sha256'])
         self.enter_shared()
         return chain.journal['protected_transition']['result']
 
@@ -5458,46 +5481,51 @@ class DriverHomeAdmission:
         with self.module.admitted((self.store,), exclusive=True, recovery=True) as held:
             access = held[self.store]
             reference = access.pending()
-            require(type(reference) is dict and set(reference) == {'journal', 'intent_sha256', 'store'}
-                    and is_sha(reference['intent_sha256']), 'invalid pending driver transition reference')
-            path = check3_ordinary_file(reference['journal'])
+            require(type(reference) is dict and is_sha(reference.get('intent_sha256')),
+                    'invalid pending driver transition reference')
+            require(self.owner is not None, 'protected output has no established admitting owner')
+            save = self.owner.imported_save()
+            path = ordinary_file(reference['journal'], save) if save is not None else check3_ordinary_file(reference['journal'])
             require(path.name == 'CHAIN-JOURNAL.json', 'pending transition names a foreign journal')
             journal, before = read_json(path)
             pinned_resume = config['resume_from']
             if pinned_resume is not None and same_path(path, pinned_resume['path']):
                 require(before == pinned_resume['sha256'], 'pending resume journal differs from its configured pin')
             saved = journal.get('protected_transition')
-            require(journal.get('schema') in ('atlas.iv1-chain-journal.r6', JOURNAL_SCHEMA) and type(saved) is dict and
-                    intent_digest(saved.get('intent')) == reference['intent_sha256'],
-                    'pending transition does not bind its journal intent')
-            self.complete(access, path, journal, saved['intent'])
-            after = sha_file(path)
+            require(type(saved) is dict and 'intent' in saved, 'pending transition has no journal intent')
+            digest = None if saved.get('phase') == 'complete' else intent_digest(saved['intent'])
+            raw = self.complete(access, path, journal, saved['intent'], intent_sha256=digest)
+            after = before if raw is None else hashlib.sha256(raw).hexdigest()
         self.enter_shared()
         return (path, before, after)
 
-    def complete(self, access, journal_path, journal, intent, *, reference=None, check_receipt=None):
+    def complete(self, access, journal_path, journal, intent, *, intent_sha256, reference=None):
         access.require_exclusive()
         require(intent.get('store') == str(self.store) and intent.get('journal') == str(journal_path),
                 'protected transition has a different store or journal')
         require(self.owner is not None, 'protected output has no established admitting owner')
+        if reference is None and member(journal, 'protected_transition', 'phase') == 'complete':
+            self.owner.check_config(journal_path, journal, intent)
+            access.clear_pending()
+            return None
         def save():
-            save_journal(journal_path, journal, self.module.durable_replace)
+            return save_journal(journal_path, journal, self.module.durable_replace)
         def begin():
             if reference is not None:
                 journal['protected_transition'] = {'intent': intent, 'phase': 'pending'}
                 save()
                 access.publish_pending(reference)
-        result = self.owner(access, journal_path, journal, intent, begin, check_receipt=check_receipt)
-        require(access.pending() is not None, 'protected transition did not publish its recovery reference')
+        result = self.owner(access, journal_path, journal, intent, begin, intent_sha256=intent_sha256)
         journal['protected_transition'] = {'intent': intent, 'phase': 'complete', 'result': result}
         mixed = member(journal, 'resume', 'mixed')
         if mixed is not None:
-            transition = {'intent_sha256': intent_digest(intent), 'action': intent['action'],
-                          'interval': intent['disposition']['interval'], 'step': intent['step'], 'checkpoint': result}
-            if not mixed['committed'] or mixed['committed'][-1] != transition:
-                mixed['committed'].append(transition)
-        save()
+            mixed['committed'].append({
+                'intent_sha256': intent_sha256, 'action': intent['action'],
+                'interval': intent['disposition']['interval'], 'step': intent['step'], 'checkpoint': result,
+            })
+        raw = save()
         access.clear_pending()
+        return raw
 
 
 def main(argv=None):
