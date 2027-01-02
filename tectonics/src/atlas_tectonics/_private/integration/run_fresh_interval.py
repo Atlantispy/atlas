@@ -893,7 +893,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
     # interval starts empty (D-2).
     from atlas_tectonics.integration.geometry import wall_measures    # function-local, as width_gate below
     memo_path = store_directory.with_name(wall_measures.pose_memo_name(store_directory.name))
-    held = frozenset() if lineage is None else wall_measures.load_pose_memo(memo_path)
+    held = 0 if lineage is None else wall_measures.load_pose_memo(memo_path)
     record.update(_install_compiled_routes(
         identities['producer_identity'],
         rss_cap_bytes=record.get('guard_limits', {}).get('rss_bytes')))
@@ -918,7 +918,7 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
                 record=record, save=save, query_checkpoints=query_checkpoints, finish=finish,
                 worker_selection=lineage['worker_selection'],
                 output_proofs=WG.collect_proofs)
-        # Only this process's entries: the loaded, older histories can no longer be a prefix.
+        # From the version held after loading onwards. Suffix backfill may include older rows.
         wall_measures.save_pose_memo(memo_path, held)    # not in a finally: a failed advance saves nothing
         return sealed
 

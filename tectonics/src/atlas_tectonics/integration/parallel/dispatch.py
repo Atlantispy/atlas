@@ -421,6 +421,9 @@ def _read_inputs(directory, requests):
     return inputs
 
 
+_snapshot_read = False        # module level: this worker process has read its session's pose snapshot
+
+
 def _complete(directory, binding_bytes, requests, inputs, record, observed, *, batch_seconds=None):
     """Every member through the unchanged issuer call into one receipt; result.json written.
 
@@ -428,6 +431,10 @@ def _complete(directory, binding_bytes, requests, inputs, record, observed, *, b
     tried, in order: zero for one refused before its call began. They are
     differences of the rounded running time, so they add up to its total.
     """
+    global _snapshot_read
+    if not _snapshot_read:
+        W.load_pose_memo(directory.parent/W.pose_memo_file)
+        _snapshot_read = True
     held = W.load_pose_memo(directory/W.pose_memo_file)
     wall = requests[0].get('kind') == WALL_KIND
 
@@ -836,7 +843,7 @@ class _Child:
                 time.sleep(0.05)
             if process.returncode:
                 raise RuntimeError('optional exact child declined: '+self._stderr())
-            W.load_pose_memo(self.directory/W.pose_memo_added_file)
+            W.load_pose_memo(self.directory/W.pose_memo_added_file, refresh=False)
             return _mapped_read(self.directory/'result.json', MAX_RECEIPT)
         finally:
             self.elapsed = time.perf_counter()-launched
@@ -932,7 +939,7 @@ class _Child:
                     raise RuntimeError('optional child resource guard reached')
                 signalled.wait(0.05)
             self._final_record()
-            W.load_pose_memo(path/W.pose_memo_added_file)
+            W.load_pose_memo(path/W.pose_memo_added_file, refresh=False)
             return _mapped_read(path/'result.json', MAX_RECEIPT)
         except BaseException:
             self.stop()
@@ -1106,7 +1113,7 @@ class InterfaceParallelSession:
         self.units = None if budget._predicate_work is None else predicate_units
         self.timeout = timeout_seconds
         self.owner = self.storage = self.pool = self.directory = None
-        self._pose_memo_examined = self._pose_memo_path = self._pose_memo_version = None
+        self._pose_base = None
         self._owner_bytes = 0
         self.jobs = {}
         self.prepared = self.closed = False
@@ -1187,16 +1194,13 @@ class InterfaceParallelSession:
                 return None
             self.directory = tempfile.TemporaryDirectory(prefix='atlas-interfaces-')
             (Path(self.directory.name)/'inputs').mkdir()
-            if W._pose_memo:
-                memo_path = Path(self.directory.name)/W.pose_memo_file
-                with W._pose_lock:
-                    state = (W._pose_version, len(W._pose_memo))
-                wrote = W.save_pose_memo(memo_path)
-                self._pose_memo_examined = state
-                if wrote:
-                    self._pose_memo_path = memo_path
-                    self._pose_memo_version = state[0]
         return identity
+
+    def _pose_snapshot(self):
+        """Write, once per session, the poses a new worker starts from. Returns their version."""
+        if self._pose_base is None:
+            self._pose_base = W.save_pose_memo(Path(self.directory.name)/W.pose_memo_file)
+        return self._pose_base
 
     def _prepare_automatic(self, jobs):
         """Planner route: decide from estimates first, fund only a likely plan.
@@ -1339,6 +1343,7 @@ class InterfaceParallelSession:
                         _write_input(input_path, raw, input_path.with_name(input_path.name+'.tmp'))
                 with (path/'binding.json').open('xb') as stream:
                     stream.write(binding.encoded)
+                self._pose_snapshot()
                 child = _Child(path, self.timeout, CHILD_BASELINE+self.child_bytes, leaf_cache=self._leaf_cache)
                 dispatch = OwnedDispatch(binding)
                 token = hint.request
@@ -2497,25 +2502,15 @@ class BatchParallelSession(InterfaceParallelSession):
             (inputs_dir/(identity+'.json')).unlink(missing_ok=True)
 
     def _sync_pose_memo(self, batch_path, requests, worker=None):
-        if not W._pose_memo or requests[0].get('schema') in ('atlas.private.pressure-wall.r1', PARTITION_SCHEMA, SUPPORT_CELLS_SCHEMA):
+        """Send a suffix covering surviving poses placed since this worker's previous send, or since the snapshot for a new one.
+
+        Older rows may be included. No acknowledgement."""
+        if requests[0].get('schema') in ('atlas.private.pressure-wall.r1', PARTITION_SCHEMA, SUPPORT_CELLS_SCHEMA):
             return None
-        with W._pose_lock:
-            state = (W._pose_version, len(W._pose_memo))
-        if state != self._pose_memo_examined:
-            memo_file = Path(self.directory.name)/W.pose_memo_file
-            wrote = W.save_pose_memo(memo_file)
-            self._pose_memo_examined = state
-            if wrote:
-                self._pose_memo_path = memo_file
-                self._pose_memo_version = state[0]
-        if self._pose_memo_path is None or (worker is not None and worker._pose_memo_version == self._pose_memo_version):
-            return None
-        target = batch_path/W.pose_memo_file
-        try:
-            os.link(self._pose_memo_path, target)
-        except OSError:
-            shutil.copyfile(self._pose_memo_path, target)
-        return self._pose_memo_version
+        since = self._pose_snapshot()
+        if worker is not None and worker._pose_memo_version is not None:
+            since = worker._pose_memo_version
+        return W.save_pose_memo(batch_path/W.pose_memo_file, since)
 
     def _start(self, requests, tokens, inputs, timeout, *, kind=None, width_text=None,
                batch_seconds=None, pass_key=None):
@@ -3168,7 +3163,6 @@ class BatchParallelSession(InterfaceParallelSession):
         self._retained_inputs.clear()
         self._retained_input_bytes = 0
         self._input_refs.clear()
-        self._pose_memo_examined = self._pose_memo_path = self._pose_memo_version = None
         self._pass_callbacks.clear()
         self.on_wait = self.on_finish = None
         self.closed = True

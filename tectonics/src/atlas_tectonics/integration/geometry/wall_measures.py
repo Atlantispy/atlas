@@ -8,6 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 from fractions import Fraction as Q
 import hashlib
+from itertools import islice
 import json
 from pathlib import Path
 import math
@@ -251,7 +252,7 @@ def _round_up(value, quantum):
 # tuple keeps its id unique.
 _history_digests = {}
 # Forward pose after a history's steps, by (vector, vector types, level, history digest):
-# (vector, error, arena work charges of those steps). Shared by all queries of the process.
+# (vector, error, singleton total work tuple or () for zero work). Shared by all queries of the process.
 _pose_memo = {}
 _pose_version = 0
 _pose_lock = threading.Lock()
@@ -293,8 +294,17 @@ def _replay(arena, charges):
         arena.work(sum(charges))
 
 
-def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False):
+def _remember(key, value):
+    """Put a pose at the newest end, under _pose_lock. The oldest go first at the cap."""
     global _pose_version
+    _pose_memo.pop(key, None)                # assigning to a held key would leave it in its old place
+    while len(_pose_memo) >= pose_memo_limit:
+        del _pose_memo[next(iter(_pose_memo))]
+    _pose_memo[key] = value
+    _pose_version += 1                       # one per placement: the last k entries cover the last k placements
+
+
+def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False):
     digests = None if inverse or not prior else _history_digest(prior)
     if digests is None:
         steps = tuple((w, duration, duration) for w, duration in prior)+((omega, t0, t1),)
@@ -311,19 +321,14 @@ def _pose_vector(vector, omega, t0, t1, level, arena, prior=(), *, inverse=False
         charges = _Charges(arena)
         if start is None:
             posed, error = _pose_steps(vector, tuple((w, d, d) for w, d in prior), level, charges, Q(0))
-            counts = ()
         else:
-            _replay(arena, start[2])
+            _replay(charges, start[2])
             w, d = prior[-1]
             posed, error = _pose_steps(start[0], ((w, d, d),), level, charges, start[1])
-            counts = start[2]
-        hit = posed, error, counts+tuple(charges.counts)
+        units = sum(charges.counts)
+        hit = posed, error, (units,) if units else ()
         with _pose_lock:
-            # Insertion order is history age: the oldest histories go first at the cap.
-            while len(_pose_memo) >= pose_memo_limit:
-                del _pose_memo[next(iter(_pose_memo))]
-            _pose_memo[head+digests[:1]] = hit
-            _pose_version += 1
+            _remember(head+digests[:1], hit)
     else:
         # Same work units as the skipped steps; their temporary reservations are not re-taken.
         _replay(arena, hit[2])
@@ -351,44 +356,42 @@ from atlas_shared.execution.memo import (
 )
 
 
-def save_pose_memo(path, since=frozenset()):
-    """Write the memo entries whose keys are not in `since`; nothing is written when there are none."""
+def save_pose_memo(path, since=0):
+    """Write a suffix covering surviving poses placed after version ``since`` (older rows may be included).
+
+    Writes no file when there are none. Returns the version covered."""
     with _pose_lock:
-        entries = [item for item in _pose_memo.items() if item[0] not in since]
-    rows = []
-    for (vector, _, level, digest), (posed, error, counts) in entries:
-        if all(type(x) in (int, Q) for x in (*vector, *posed, error)):
-            rows.append([[_memo_number(x) for x in vector], level, digest, [_memo_number(x) for x in posed],
-                         _memo_number(error), list(counts)])
-    if rows:
+        version = _pose_version
+        entries = list(islice(reversed(_pose_memo.items()), version-since))
+    if entries:
+        entries.reverse()                                       # oldest first, as the store keeps them
+        rows = [[[_memo_number(x) for x in vector], level, digest, [_memo_number(x) for x in posed],
+                 _memo_number(error), list(counts)] for (vector, _, level, digest), (posed, error, counts) in entries]
         # Whole file, then rename: a killed process leaves the old file or none.
-        save_points.atomic_write(path, lambda stream: json.dump(rows, stream, separators=(',', ':')), fsync=False)
-        return True
-    return False
+        save_points.atomic_write(path, json.dumps(rows, separators=(',', ':')), fsync=False)
+    return version
 
 
-def load_pose_memo(path):
-    """Merge a memo file this run wrote (read on trust, 1804); missing or unreadable is a miss.
+def load_pose_memo(path, *, refresh=True):
+    """Merge a pose file this run wrote; an absent, OS-unreadable, invalid UTF-8 or unparseable JSON file is a miss.
 
-    Returns the keys held afterwards, so a worker can save only what it added."""
-    global _pose_version
+    Returns the version held afterwards. ``refresh`` moves poses already held to the newest end, so later ones in
+    the same file don't push them out. When ``refresh`` is False, keys already held skip decoding their posed,
+    error and counts payloads."""
     number = lambda pair: (Q if pair[0] else int)(pair[1])
-    entries = {}
     try:
-        for vector, level, digest, posed, error, counts in json.loads(Path(path).read_text(encoding='utf-8')):
-            vector = tuple(map(number, vector))
-            entries[vector, tuple(map(type, vector)), level, digest] = (
-                tuple(map(number, posed)), number(error), tuple(counts))
-    except (OSError, ValueError, TypeError):
-        entries = {}
+        rows = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        rows = ()
+    keyed = []
+    for vector, level, digest, *value in rows:
+        vector = tuple(map(number, vector))
+        keyed.append(((vector, tuple(map(type, vector)), level, digest), value))
     with _pose_lock:
-        for key, value in entries.items():
-            if len(_pose_memo) >= pose_memo_limit:
-                break
-            if key not in _pose_memo:
-                _pose_memo[key] = value
-                _pose_version += 1
-        return frozenset(_pose_memo)
+        for key, (posed, error, counts) in keyed:
+            if refresh or key not in _pose_memo:
+                _remember(key, (tuple(map(number, posed)), number(error), tuple(counts)))
+        return _pose_version
 
 
 def _pose_steps(vector, steps, level, arena, error):

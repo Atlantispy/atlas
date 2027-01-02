@@ -67,28 +67,32 @@ class PoseHistoryMemo(unittest.TestCase):
     def test_memo_file_round_trip(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/W.pose_memo_file
-            self.assertEqual(W.load_pose_memo(path), frozenset())  # missing file: a miss
+            W.load_pose_memo(path)  # missing file: a miss
+            self.assertFalse(W._pose_memo)
             full = _pose(tuple(DG._history(_rows(5))), 3)
             _pose(DG._history(_rows(5)), 3)
-            held = frozenset(W._pose_memo)
-            W.save_pose_memo(path)
+            keys = frozenset(W._pose_memo)
+            held = W.save_pose_memo(path)
             W.save_pose_memo(Path(folder)/'none.json', held)  # nothing added: no file
             self.assertFalse((Path(folder)/'none.json').exists())
             _clear()
-            self.assertEqual(W.load_pose_memo(path), held)
+            W.load_pose_memo(path)
+            self.assertEqual(frozenset(W._pose_memo), keys)
             self.assertEqual(_pose(DG._history(_rows(5)), 3), full)  # hit from the file
             longer = _rows(6)
             self.assertEqual(_pose(DG._history(longer), 3), _pose(tuple(DG._history(longer)), 3))  # prefix
             path.write_text(path.read_text(encoding='utf-8')[:-7], encoding='utf-8')
             _clear()
-            self.assertEqual(W.load_pose_memo(path), frozenset())  # truncated: empty
+            W.load_pose_memo(path)  # truncated: empty
+            self.assertFalse(W._pose_memo)
 
     def test_other_method_file_is_not_found(self):
         with tempfile.TemporaryDirectory() as folder:
             _pose(DG._history(_rows(3)), 0)
             W.save_pose_memo(Path(folder)/W.pose_memo_name('store').replace(W.METHOD, W.METHOD+'-old'))
             _clear()
-            self.assertEqual(W.load_pose_memo(Path(folder)/W.pose_memo_name('store')), frozenset())
+            W.load_pose_memo(Path(folder)/W.pose_memo_name('store'))
+            self.assertFalse(W._pose_memo)
 
     def _mutant(self, old, new):
         source = Path(W.__file__).read_text(encoding='utf-8')

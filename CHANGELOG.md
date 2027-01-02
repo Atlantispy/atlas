@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev856 - 2027-01-02
+
+### Changes
+
+- Eligible worker batches now send a suffix covering surviving boundary poses placed since that worker's previous send (new workers also start from a session snapshot, and older rows may be included). A full worker store replaces its oldest poses on import instead of ignoring file imports while full. Per-pose results and work sums are unchanged. (#138)
+
 ## 0.1.0.dev855 - 2027-01-02
 
 ### Changes
