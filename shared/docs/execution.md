@@ -66,12 +66,12 @@ must be released before either transfer. Closing provides no durability guarante
 
 [`save_points.py`](../src/atlas_shared/execution/save_points.py)
 
-- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L281) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1638) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
-- Use `FramedLog.count_retained` for inactive quota counts and `scan_entries` for verified content. A subsequent `read_entry(verify=False)` requires a verified scan and uninterrupted ownership of the folder lock.
+- [`WriteCost`](../src/atlas_shared/execution/save_points.py#L281) collects bytes and elapsed write time per family. The [checkpoint writer](../../tectonics/src/atlas_tectonics/integration/endpoint_checkpoints.py#L1622) calls `add` after a write. `record()` exposes `written_bytes` and `write_seconds` for reporting.
+- Use `FramedLog.count_retained` for inactive quota counts and `scan_entries` to index results. Use `read_entry(verify=False)` only after scanning under the same uninterrupted folder lock.
 
 - `producer_save_key`, `prepare_producer_key`: the binding bytes and key of a saved result.
 - `runtime_compat_digest`, `legacy_runtime_digest`: the numerical runtime digest a store is keyed by, now and as an earlier build recorded it.
-- `FramedLog`: an append-only file of saved results, written in compressed groups that each carry their own digest. It also reads and continues the plain frames and commit records of earlier builds. `file_bytes` is the size on disk.
+- `FramedLog` writes compressed groups with a SHA-256 digest. Opening and scanning check the PACK header CRC32 and decompress the zlib stream. They skip the stored group digest, which `read` and `read_entry` check by default (`verify=True`). Scans still check legacy plain frame and commit digests. `file_bytes` is the size on disk.
 - `DirectoryLock`: the one writer of a save folder, held through `owner.lock`.
 - `canonical`, `parse_digest`, `plain_path`, `absolute_path`: canonical JSON and digest parsing. `absolute_path` returns a lexical absolute path. `plain_path` also rejects a link or junction at the leaf only.
 - `atomic_write(..., durable=False)`, `replace_with_retry(..., replace=None)`: exclusive sibling-temp atomic replacement (`attempts=1` default) and Windows `PermissionError` retry (`replace_with_retry` defaults to `attempts=50`).

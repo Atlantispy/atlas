@@ -587,7 +587,7 @@ class _FamilyLog:
             if log is not None and (size := log.size_of(digest)) is not None:
                 held.enter_context(budget.reserve(raw_capacity(size), category=self._read_category))
                 try:
-                    payload = log.read(binding, digest, verify=False)     # checked by this open's scan/write
+                    payload = log.read(binding, digest, verify=False)     # indexed under this lock
                 except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                     raise CheckpointRefused(str(error)) from None
             elif (sealed := self._sealed.get(digest)) is not None:
@@ -597,7 +597,7 @@ class _FamilyLog:
                 try:
                     payload = SP.FramedLog.read_entry(
                         self._paths[seq], offset, blen, plen, binding, digest,
-                        verify=False, **self._log_marks)                  # checked by this open's scan, under its lock
+                        verify=False, **self._log_marks)                  # indexed under this lock
                 except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                     raise CheckpointRefused(str(error)) from None
             else:
@@ -1140,7 +1140,7 @@ class EndpointCheckpoints:
                     arena.stack.enter_context(budget.reserve(
                         raw_capacity(size), category='endpoint-checkpoint-read'))
                     try:
-                        payload = qlog.read(binding, digest, verify=False)   # checked by this open's scan
+                        payload = qlog.read(binding, digest, verify=False)   # indexed under this lock
                     except SP.SavePointCorrupt as error:
                         raise CheckpointRefused(str(error)) from None
                 elif (sealed := self._sealed_queries.get(digest)) is not None:
@@ -1150,7 +1150,7 @@ class EndpointCheckpoints:
                     try:
                         payload = SP.FramedLog.read_entry(
                             self._query_paths[seq], offset, blen, plen, binding, digest,
-                            verify=False, **QUERY_LOG)                    # checked by this open's scan, under its lock
+                            verify=False, **QUERY_LOG)                    # indexed under this lock
                     except (SP.SavePointCorrupt, SP.SavePointRefused) as error:
                         raise CheckpointRefused(str(error)) from None
             current_payload = payload
@@ -1679,7 +1679,7 @@ class EndpointCheckpoints:
                 return None
             arena.stack.enter_context(budget.reserve(raw_capacity(size), category='interface-checkpoint-read'))
             try:
-                payload = log.read(binding, digest, verify=False)     # checked by this open's scan
+                payload = log.read(binding, digest, verify=False)     # indexed under this lock
             except SP.SavePointCorrupt as error:
                 raise CheckpointRefused(str(error)) from None
             record = _decoded(payload, arena)

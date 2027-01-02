@@ -332,11 +332,11 @@ class DirectoryLock:
 class FramedLog:
     """Append-only saved results in one file, written in batches of compressed groups.
 
-    Each flush writes its groups, whole records with their own digest, then syncs once. Opening reads the whole
-    file in order and checks every record. A final write the process did not finish is cut off; any other damage
-    raises SavePointCorrupt and leaves the file as it is. The caller holds the folder's DirectoryLock.
+    Each flush writes compressed groups with a SHA-256 digest and syncs once. Opening checks each PACK header's
+    CRC32 and decompresses the group without checking its stored digest. It cuts an unfinished final write.
+    Detected damage raises SavePointCorrupt. The caller holds the folder's DirectoryLock.
 
-    Before #147 a flush wrote one plain frame a result and a commit record. Those are still read, in the same file.
+    Scans still check the digests of legacy plain frames and commit records, which can share the file with groups.
     A result's place is its frame's offset or, in a group, ~(the group's offset << 32 | its start in the text).
     """
 
@@ -407,7 +407,7 @@ class FramedLog:
         raise SavePointCorrupt('a saved group does not match its digest: '+str(self.path))
 
     def _scan(self, file, size, *, index=True, on_entry=None, bodies=True):
-        """Check every frame (its body too unless ``bodies`` is false), indexing when ``index`` is true. Returns (offset reached, batch start, uncommitted digests)."""
+        """Scan headers and, with bodies, decompress groups and verify legacy frames. Return offset, batch start and uncommitted digests."""
         window = HOLD_BYTES+COMMIT.size+FRAME.size+self.max_binding+self.max_payload
         window += window >> 10          # text that does not compress is stored a little longer
         offset = start = 0
@@ -436,11 +436,11 @@ class FramedLog:
                 group = self._pack_head(head)
                 if group is None or digests:
                     raise SavePointCorrupt('a damaged group header, or a group after an uncommitted frame: '+str(self.path))
-                length, stored, entries, mark = group
+                length, stored, entries, _ = group
                 if offset+PACK.size+stored <= size:
                     if bodies:
                         file.seek(offset+PACK.size)
-                        text, at = self._pack_text(file.read(stored), length, mark), 0
+                        text, at = self._pack_text(file.read(stored), length, None), 0
                         while at < length:
                             blen, plen = PACK_ENTRY.unpack_from(text, at)
                             first = at+PACK_ENTRY.size
@@ -493,7 +493,7 @@ class FramedLog:
         return offset, start, digests
 
     def open(self):
-        """Open for appending, creating the file if absent; cut an unfinished final write."""
+        """Open or create for appending, scan as above and cut an unfinished final write."""
         self._file = open(self.path, 'r+b' if _plain_or_absent(self.path) else 'x+b', buffering=0)
         try:
             size = os.fstat(self._file.fileno()).st_size
@@ -515,7 +515,7 @@ class FramedLog:
 
     @classmethod
     def scan_entries(cls, path, *, on_entry=None, **marks):
-        """Check every frame and report (key_digest, place, binding_len, payload_len) without keeping the file open."""
+        """Scan as for open without repairs and report (key_digest, place, binding_len, payload_len) for each result."""
         log = cls(path, **marks)
         with open(plain_path(log.path, directory=False), 'rb') as file:
             size = os.fstat(file.fileno()).st_size
@@ -630,9 +630,9 @@ class FramedLog:
     def read(self, binding, key_digest, *, verify=True):
         """The saved payload of exactly this binding, or None.
 
-        ``verify=False`` (#91 Slice 4): trust the digests this open handle checked when it scanned or wrote the
-        frame; the frame's place, header and binding are still compared. The trust ends with the handle: a reopen
-        scans again."""
+        By default, check the stored digest even for compressed groups. With ``verify=False``, rely on the
+        scan or write under the current lock and skip digest verification. The place, header and binding
+        are still compared."""
         found = self._index.get(key_digest)
         if found is None or self._file is None:
             return None
@@ -641,9 +641,9 @@ class FramedLog:
 
     @classmethod
     def read_entry(cls, path, offset, blen, plen, binding, key_digest, *, verify=True, **marks):
-        """Read one saved frame at ``offset`` without keeping the file open.
+        """Read a result at ``offset``, checking the stored digest by default, including for compressed groups.
 
-        ``verify=False``: for a caller that scanned this file with scan_entries and has held the folder's lock since."""
+        Use ``verify=False`` only after scan_entries under the same uninterrupted folder lock."""
         log = cls(path, **marks)
         with open(plain_path(log.path, directory=False), 'rb') as file:
             return log._read_entry(file, log.path, offset, blen, plen, binding, key_digest, verify)
