@@ -69,7 +69,7 @@ def _bounds(funding, row, budget, saves=None, controller=None, leaves=128, *, pa
              support_ids=[support.support_id], identity_start_cells=[],
              start_time_s=row['start_time_s'], end_time_s=row['end_time_s'])
     partition = NS(record=lambda: p, supports=(support,), partition_id=pid)
-    native = NS(record=lambda: dict(faces=[]), validate_source=lambda *_: None,
+    native = NS(record=lambda: dict(faces=[]),
                 measure_id=_ident('m'), projection_id=_ident('p'), directed_id=_ident('d'))
     owner = NS(owner_id=_ident('owner'), _checked_registry_id=lambda: _ident('registry'))
     finite = NS(record=lambda: dict(stocks=[]), state_id=_ident('state'), _owner=owner)

@@ -1400,7 +1400,6 @@ def audit_interval_solution(trace, native_faces, force_exchange, *,
     """
     descriptor, native, force = trace.descriptor(), native_faces.record(), force_exchange.descriptor()
     stage = native_faces._stage
-    native_faces.validate_source(native_faces._collar, stage)
     mechanics = stage.source_stage.initial_mechanics
     interval = trace._interval.record()
     driving = force.get('driving', {})

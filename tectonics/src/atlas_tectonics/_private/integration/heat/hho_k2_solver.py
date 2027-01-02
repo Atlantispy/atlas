@@ -5,7 +5,6 @@ capacity vector and time step. A new load never changes its factors.
 """
 from contextlib import ExitStack, contextmanager
 import math
-import os
 from pathlib import Path
 from tempfile import TemporaryFile
 from types import SimpleNamespace as NS
@@ -976,15 +975,6 @@ def _dispatchers(functions, *, helpers=False):
     return compiled
 
 
-def _raise_fatal(error):
-    seen = set()
-    while error is not None and id(error) not in seen:
-        if isinstance(error, (L2.CancelledError, L2.MemoryLimitError, MemoryError, Refused)):
-            raise error
-        seen.add(id(error))
-        error = error.__cause__ if error.__cause__ is not None else error.__context__
-
-
 def _disk_kernels(cache_root):
     root = (Path(cache_root) if cache_root is not None else
             _NUMBA_CACHE.default_cache_root('hho-k2-solver-cache'))
@@ -1006,21 +996,17 @@ def _disk_kernels(cache_root):
 
 def _memory_group(functions, compile_group):
     def build():
-        try:
-            if compile_group is _compile_action:
-                _dispatchers(_PLAIN_HELPERS, helpers=True)
-            kernels = _dispatchers(functions)
-            compile_group(*kernels)
-            for kernel in kernels:
-                kernel.disable_compile()
-            if compile_group is _compile_action:
-                return kernels[0]
-            if compile_group is _compile_schur:
-                return _accumulator(*kernels)
-            return kernels
-        except Exception as error:
-            _raise_fatal(error)
-            raise
+        if compile_group is _compile_action:
+            _dispatchers(_PLAIN_HELPERS, helpers=True)
+        kernels = _dispatchers(functions)
+        compile_group(*kernels)
+        for kernel in kernels:
+            kernel.disable_compile()
+        if compile_group is _compile_action:
+            return kernels[0]
+        if compile_group is _compile_schur:
+            return _accumulator(*kernels)
+        return kernels
 
     return L2._compile_route(build)
 
@@ -1029,23 +1015,15 @@ def _init_compiled_kernels(cache_root=None):
     try:
         import numba
     except Exception as error:
-        _raise_fatal(error)
+        _NUMBA_CACHE.raise_fatal(error, Refused)
     else:
         with _NUMBA_CACHE.CACHE_LOCK:
             if numba.config.DISABLE_JIT:
                 return ((None, 'reference:disabled'),) * 3
-            saved_env = os.environ.get('NUMBA_CACHE_DIR')
-            saved_cfg = numba.config.CACHE_DIR
             try:
                 return _disk_kernels(cache_root)
             except Exception as error:
-                _raise_fatal(error)
-            finally:
-                if saved_env is None:
-                    os.environ.pop('NUMBA_CACHE_DIR', None)
-                else:
-                    os.environ['NUMBA_CACHE_DIR'] = saved_env
-                numba.config.CACHE_DIR = saved_cfg
+                _NUMBA_CACHE.raise_fatal(error, Refused)
 
     # A bad generation must not take down unrelated in-memory kernels.
     return (_memory_group(_PLAIN_ENTRYPOINTS[:1], _compile_action),

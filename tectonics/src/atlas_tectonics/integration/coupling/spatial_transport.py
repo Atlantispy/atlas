@@ -637,11 +637,6 @@ def _transport_plan_capacity(rows, faces, budget, *, plm=False):
         plm_meta = 0
         if plm:
             retained += 64
-        for row in rows:
-            for name in ('start_volume_m3', 'end_volume_m3'):
-                bits = _hex_pair_bits(row[name])
-                retained += _rational_storage(bits)
-                largest = max(largest, sum(bits))
         for face in faces:
             bits = _hex_pair_bits(face['volume_m3'])
             retained += _rational_storage(bits)
@@ -659,7 +654,9 @@ def _transport_plan_capacity(rows, faces, budget, *, plm=False):
                 if at is not None:
                     _add_profile(profiles[at], bits)
         sums = 0
-        for start, end, inc, out in zip(starts, ends, incoming, outgoing):
+        for start, end, inc, out in zip(starts, ends, incoming, outgoing, strict=True):
+            retained += _rational_storage(start) + _rational_storage(end)
+            largest = max(largest, sum(start), sum(end))
             inc_sum, out_sum = _sum_profile_bits(inc), _sum_profile_bits(out)
             sums += _rational_storage(inc_sum) + _rational_storage(out_sum)
             # Exact GCL can form a+incoming-out even for a refused graph.

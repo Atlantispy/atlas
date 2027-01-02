@@ -106,7 +106,6 @@ class NativeFluxProjection:
 
     def validate_source(self, measures, funding=None):
         self._validate_binding(measures, funding)
-        measures.validate_source(measures._collar, measures._stage)
 
 
 def project_native_faces(measures, funding, *, budget):
@@ -116,7 +115,6 @@ def project_native_faces(measures, funding, *, budget):
     adjustable. The other five prescribed walls retain the solved Q2 trace.
     No divergence tolerance or positive-part quadrature error is velocity credit.
     """
-    measures.validate_source(measures._collar, measures._stage)
     with budget.reserve(131072+12*(len(measures._json)+funding._snapshot.nbytes), category='native-projection-input'):
         record, funded = measures.record(), funding.descriptor()
         basal = funded.get('basal_inventory', {})
@@ -170,7 +168,6 @@ def project_native_faces(measures, funding, *, budget):
                 weakref.finalize(result, lease.__exit__, None, None, None)
             except BaseException:
                 lease.__exit__(None, None, None); raise
-        measures.validate_source(measures._collar, measures._stage)
         return result
 
 

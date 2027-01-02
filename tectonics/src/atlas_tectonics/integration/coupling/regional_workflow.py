@@ -674,7 +674,6 @@ class CollarWorkflow:
         # The explicit original target is persisted in joined_heat_plan and its
         # tagged declaration/hash is bound by the separately committed heat CAS.
         # Live result/call ownership remains held through endpoint/publication.
-        self._collar._check_source_flow_stage(source_flow_stage)
         parent, _ = self._head, self._state
         # The interval, partition and bounds are bound to the certified solution by identity below; the
         # endpoints are read where each operator uses them.

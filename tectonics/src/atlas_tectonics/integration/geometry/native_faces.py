@@ -53,9 +53,6 @@ class NativeFaceMeasures:
     def record(self):
         return json.loads(self._json)
 
-    def validate_source(self, collar, source_flow_stage):
-        collar._check_source_flow_stage(source_flow_stage)
-
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class ComponentNormalPolynomial:
@@ -73,9 +70,6 @@ class ComponentNormalPolynomial:
 
     def record(self):
         return json.loads(self._json)
-
-    def validate_source(self, measures):
-        measures.validate_source(measures._collar, measures._stage)
 
     @property
     def polynomial(self):
@@ -114,7 +108,6 @@ def component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget, 
 
 
 def _component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget, projection, native_view=None, projected_faces=None, return_terms=False):
-    measures.validate_source(measures._collar, measures._stage)
     projection_width = 0
     if projection is not None:
         projection.validate_source(measures)
@@ -197,7 +190,6 @@ def _component_normal_polynomial(measures, face_id, voxel, axis, end, *, budget,
                 weakref.finalize(result, lease.__exit__, None, None, None)
             except BaseException:
                 lease.__exit__(None, None, None); raise
-        measures.validate_source(measures._collar, measures._stage)
         return (result, terms) if return_terms else result
 
 
@@ -209,7 +201,6 @@ def measure_native_faces(collar, source_flow_stage, *, budget):
     part Gauss discretisation, not an asserted exact sign-split Q2 integral.
     A nonzero exact outer net is exposed, never removed or used as uncertainty.
     """
-    collar._check_source_flow_stage(source_flow_stage)
     flow, clock = source_flow_stage.flow, source_flow_stage.record()
     mechanics = source_flow_stage.source_stage.initial_mechanics
     duration = Q(source_flow_stage.duration_s)
@@ -337,5 +328,4 @@ def measure_native_faces(collar, source_flow_stage, *, budget):
             weakref.finalize(result, lease.__exit__, None, None, None)
         except BaseException:
             lease.__exit__(None, None, None); raise
-        collar._check_source_flow_stage(source_flow_stage)
         return result

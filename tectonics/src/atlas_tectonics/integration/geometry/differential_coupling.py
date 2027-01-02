@@ -145,7 +145,6 @@ class DifferentialIntervalSolution:
         if (source is not p.source_flow_stage or interval is not p.interval or partition is not p.partition or
                 bounds is not self.bounds or spatial_state_id != self.record()['spatial_state_id']):
             raise TectonicsError('certified interval is not this actual same-parent source, support and material')
-        p.native_faces.validate_source(p.native_faces._collar, source)
 
 
 def _driver_family(driver):

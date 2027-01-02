@@ -687,6 +687,27 @@ def _scan_json_object(
     return rc
 
 
+def _disk_scanner(numba, np, lut, cache):
+    compiled = numba.njit(cache=False)(_scan_json_object)
+    key, meta = cache.cache_provenance(schema='atlas.json-member-scanner.v1', source_paths=(__file__,))
+
+    def warm():
+        state = np.zeros(24, dtype=np.int64)
+        state[19] = -1
+        state[22:24] = 1
+        compiled(np.frombuffer(b'{"a":1}', dtype=np.uint8), 7, 1, state,
+                 np.empty(64, dtype=np.uint8), np.empty(64, dtype=np.uint8),
+                 np.empty(2, dtype=np.int64), np.zeros(1, dtype=np.uint8),
+                 np.frombuffer(b'a', dtype=np.uint8), np.asarray((0,), dtype=np.int64),
+                 np.asarray((1,), dtype=np.int64), lut)
+
+    cache.populate_cached_route(
+        cache.default_cache_root('json-member-scanner-cache'), cache_key=key, meta=meta,
+        dispatchers=(compiled,), entrypoints=(compiled,), compile_entrypoints=warm,
+        label='json_member_scanner', staging_prefix='json-member-scanner')
+    return compiled
+
+
 def _compiled_scanner():
     cached = _COMPILED_SCANNER[0]
     if cached is not None:
@@ -695,17 +716,25 @@ def _compiled_scanner():
         cached = _COMPILED_SCANNER[0]
         if cached is not None:
             return cached
+        from atlas_tectonics._private import numba_cache
         try:
             import numba
             import numpy as np
-        except ImportError:
+        except ImportError as error:
+            numba_cache.raise_fatal(error)
             _COMPILED_SCANNER[0] = False
             return False
         if bool(getattr(numba.config, 'DISABLE_JIT', False)):
             _COMPILED_SCANNER[0] = False
             return False
-        compiled = numba.njit(cache=False)(_scan_json_object)
         lut = np.frombuffer(_STR_LUT_BYTES, dtype=np.uint8)
+        with numba_cache.CACHE_LOCK:
+            try:
+                compiled = _disk_scanner(numba, np, lut, numba_cache)
+            except Exception as error:
+                numba_cache.raise_fatal(error)
+                # A partially bound or locked dispatcher cannot be reused.
+                compiled = numba.njit(cache=False)(_scan_json_object)
         _COMPILED_SCANNER[0] = (compiled, np, lut)
         return _COMPILED_SCANNER[0]
 
@@ -744,7 +773,6 @@ def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit
         k_count = len(requested)
         key_bound = 4 * sum(len(n) for n in requested)
         should_jit = (total >= _JIT_MIN_BYTES) if use_jit is None else bool(use_jit)
-        backend = _compiled_scanner() if should_jit else False
         stack_cap = 64
 
         with ExitStack() as held:
@@ -755,6 +783,9 @@ def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit
                         category='selective-bounds-scan',
                     )
                 )
+            if check is not None:
+                check()
+            backend = _compiled_scanner() if should_jit else False
             data = None
             req_buf = None
             try:
@@ -782,6 +813,7 @@ def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit
                 if backend:
                     scanner, np, str_lut = backend
                     data = np.frombuffer(octets, dtype=np.uint8)
+                    data.flags.writeable = False
                     state = np.zeros(24, dtype=np.int64)
                     st_kind = np.empty(stack_cap, dtype=np.uint8)
                     st_state = np.empty(stack_cap, dtype=np.uint8)
@@ -810,9 +842,9 @@ def _member_spans_impl(blob, names, check=None, *, start=0, budget=None, use_jit
                 state[23] = -1 if optional else k_count
 
                 while True:
-                    if check is not None:
-                        check()
                     pos = int(state[1])
+                    if check is not None and pos != start:
+                        check()
                     limit = total if check is None else min(total, pos + _CHECK_CHUNK)
                     at_eof = 1 if limit == total else 0
                     rc = scanner(

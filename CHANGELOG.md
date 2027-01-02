@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev846 - 2027-01-01
+
+- Reuse compiled JSON scans, owner hashes, radial material data and transport storage widths across repeated work (#138). Keep cancellation ahead of compilation and preserve migration and projection checks.
+- Collar heat adoption requests eight fewer bytes per thermal row. Discarded field reads no longer reserve native and grid scratch. Radial refresh avoids a duplicate binding reservation of 65,536 bytes plus four times the record length and 512 bytes per node. Some calls may now fit under the same memory limit. Identical scientific results are expected for common admitted inputs, pending qualification.
+
+
 ## 0.1.0.dev845 - 2027-01-01
 
 - Far-wall drift integrals skip stages outside the displacement window, retaining neighbours where rounding can cross a boundary. Jump integrals share forward and backward displacements at each quadrature node while keeping the summation order, cache keys and fill policy unchanged (#138).

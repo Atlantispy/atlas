@@ -305,7 +305,7 @@ def bind_owner_call(owner, step, mesh, *, boundary, absolute_residual_target,
         if policy is not None:
             plan['direct_coarse_policy'] = policy
         meta = dict(schema='atlas.private.composed-owner-call.r1', owner_id=owner.owner_id,
-                    owner_definition_id=_hash(owner._definition), heat_capacity_j_kg_k=cp,
+                    owner_definition_id=origin['owner_definition_id'], heat_capacity_j_kg_k=cp,
                     state_id=step.result.result_id, source_stage_id=step.source.result_id,
                     graph_id=step.graph.geometry_id, thermal_mesh_id=mesh.geometry_id,
                     duration_s=float(step.source.duration_s), cell_ids=[r['cell_id'] for r in cells],
@@ -361,7 +361,7 @@ def _bind_indexed_owner_call(owner, step, mesh, *, g, t, origin, target,
     if policy is not None:
         plan['direct_coarse_policy'] = policy
     meta = dict(schema='atlas.private.composed-owner-call.r1', owner_id=owner.owner_id,
-        owner_definition_id=_hash(owner._definition),
+        owner_definition_id=origin['owner_definition_id'],
         heat_capacity_j_kg_k=cp_value,
         state_id=step.result.result_id, source_stage_id=step.source.result_id,
         graph_id=step.graph.geometry_id, thermal_mesh_id=mesh.geometry_id,

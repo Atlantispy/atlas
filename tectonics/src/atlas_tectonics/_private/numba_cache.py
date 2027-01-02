@@ -21,10 +21,12 @@ import sys
 import threading
 import uuid
 from collections.abc import Callable, Sequence
+from concurrent.futures import CancelledError
 from pathlib import Path
 from typing import Any
 
 from atlas_shared.errors import AtlasError
+from atlas_shared.execution.budgets import MemoryLimitError
 
 PROVENANCE_FILENAME = 'cache-provenance.json'
 CACHE_LOCK = threading.RLock()
@@ -36,6 +38,22 @@ class RouteError(RuntimeError, AtlasError):
     def __init__(self, reason_code: str, detail: str = '') -> None:
         self.reason_code = reason_code
         super().__init__(detail or reason_code)
+
+
+def raise_fatal(error: BaseException, *extra: type[BaseException]) -> None:
+    """Do not turn cancellation or resource refusal into a second compilation."""
+    pending = [error]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        if isinstance(current, (MemoryError, MemoryLimitError, CancelledError, InterruptedError, *extra)):
+            raise current
+        seen.add(id(current))
+        for linked in (current.__context__, current.__cause__):
+            if linked is not None:
+                pending.append(linked)
 
 
 def fallback_route_reason(error: BaseException) -> str:
@@ -535,9 +553,23 @@ def populate_cached_route(
     label: str,
     staging_prefix: str,
 ) -> str:
-    """Load or compile one runtime generation. Caller holds CACHE_LOCK with JIT enabled
-    and restores process cache settings on exit.
-    """
+    """Load or compile one generation under the caller's CACHE_LOCK with JIT enabled."""
+    cfg = _numba_config()
+    saved_env = os.environ.get('NUMBA_CACHE_DIR')
+    saved_cfg = cfg.CACHE_DIR
+    try:
+        return _populate_route(cache_root, cache_key, meta, dispatchers, entrypoints,
+                               compile_entrypoints, label, staging_prefix)
+    finally:
+        if saved_env is None:
+            os.environ.pop('NUMBA_CACHE_DIR', None)
+        else:
+            os.environ['NUMBA_CACHE_DIR'] = saved_env
+        cfg.CACHE_DIR = saved_cfg
+
+
+def _populate_route(cache_root, cache_key, meta, dispatchers, entrypoints,
+                    compile_entrypoints, label, staging_prefix):
     cache_dir = _safe_generation_dir(Path(cache_root), cache_key)
     if (cache_dir / PROVENANCE_FILENAME).is_file():
         _load_cached_route(cache_dir, dispatchers, entrypoints, compile_entrypoints, label, lock=True)

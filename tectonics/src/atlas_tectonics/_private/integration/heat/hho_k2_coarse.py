@@ -1,6 +1,5 @@
 """Pair-aware algebraic coarse correction for the direct HHO operator."""
 import math
-from concurrent.futures import CancelledError
 from functools import cache
 from types import SimpleNamespace as NS
 
@@ -11,7 +10,8 @@ from scipy.sparse import _sparsetools
 from scipy.sparse.linalg import splu
 
 from atlas_shared.execution import process_meter as METER
-from atlas_shared.execution.budgets import MemoryLimitError, _ResizableLease, _workspace
+from atlas_shared.execution.budgets import _ResizableLease, _workspace
+from atlas_tectonics._private import numba_cache
 from atlas_tectonics.regional.multigrid3d import _native_factor_bytes
 from .hho_k2_closure import Refused
 from .low_geometry_kernel import _check
@@ -88,9 +88,8 @@ def _scaled_hypot(a, b):
 def _compile_route(build):
     try:
         kernel = build()
-    except (CancelledError, MemoryLimitError, MemoryError, Refused):
-        raise
     except Exception as error:
+        numba_cache.raise_fatal(error, Refused)
         return None, 'reference:' + type(error).__name__
     return kernel, 'compiled:numba' if kernel is not None else 'reference:disabled'
 

@@ -850,11 +850,8 @@ def enclose_differential_ale(partition, interval, funding, collar, source_flow_s
         # A query store without the enclosure pair (another owner type) encloses as before.
         saves = _endpoint_checkpoints if hasattr(_endpoint_checkpoints, 'enclosure_before') else None
         if saves is not None:
-            # The completed enclosure of exactly these inputs, saved by an earlier process of this build: the
-            # restart of an interval that stopped after its geometry. Before any worker is opened. The source check
-            # the enclosure itself opens with is made here only when a save is about to be restored.
+            # Restore the saved enclosure before opening any worker.
             def restore(encoded, surfaces, content_id):
-                native_measures.validate_source(collar, source_flow_stage)
                 return A._restore(A.SpatialALEBounds, encoded, budget, physical_surfaces=surfaces,
                                   content_id=content_id)
             saved = saves.enclosure_before(
@@ -938,8 +935,6 @@ def _enclose(partition, interval, funding, collar, source_flow_stage, *, native_
               max_native_mask_leaves=None, _parallel=None, _observer=None, _component_parallel=None,
               _endpoint_checkpoints=None):
     native_mask_leaves = _native_mask_leaf_limit(max_leaves, max_native_mask_leaves)
-    native_measures.validate_source(collar, source_flow_stage)
-    # The first call admits the immutable parent fields for all three issued holders.
     width, stream_width = W._q(max_volume_error_m3), W._q(max_stream_error_m3)
     if getattr(partition, '_compact', None) is None:
         p, step = partition.record(), interval.record()

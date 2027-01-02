@@ -247,17 +247,12 @@ class PreparedRegionalCollar3D:
     def _slice(self, name, value):
         return value[(slice(None), *self._inner)] if name == 'component_mass_kg' else value[self._inner]
 
-    def _fields(self, state, *, _caloric=False):
-        self._native._fields(state.native_state)
+    def _fields(self, state):
         arrays = {}
         for name in state.fields.array_names:
             shape = (len(self._native._composition), *self.cells) if name == 'component_mass_kg' else self.cells
             arrays[name] = _array(state.fields.array(name), shape)
-        with _component_workspace(self.cells, len(self._native._composition), self._budget) as (scratch, _scratch_owner):
-            mass = _component_sum(arrays['component_mass_kg'], out=np.empty(self.cells), scratch=scratch)
-            temperature = arrays['enthalpy_j']/(mass*self._native._material.heat_capacity_j_kg_k)
-            del scratch, _scratch_owner
-        return (arrays, mass, temperature) if _caloric else arrays
+        return arrays
 
     def initial_state_from_funding(self, funding, owner):
         """Consume one issued fresh physical funding proposal, without resampling.
@@ -279,7 +274,6 @@ class PreparedRegionalCollar3D:
             result = RegionalCollarState(RegionalMechanicalSnapshot(dict(schema='atlas.regional-collar-fields.v1',
                 plan_id=self.plan_id, source_id=funding.funding_id, parent_id=None,
                 time_s=native_state.descriptor()['time_s']), fields), native_state)
-            self._fields(result)
             return result
 
     def restore(self, record, arrays):
@@ -287,7 +281,6 @@ class PreparedRegionalCollar3D:
             fields = RegionalMechanicalSnapshot(record['fields'], arrays)
             native = RegionalMechanicalSnapshot(record['native'], {k: self._slice(k, fields.array(k)) for k in fields.array_names})
             state = RegionalCollarState(fields, native)
-            self._fields(state)
             return state
 
     def _flow(self, stage, cancel):
@@ -298,12 +291,6 @@ class PreparedRegionalCollar3D:
         _cancel(cancel)
         return ConservativeFaceFlow3D(descriptor,
             {name: stage.flow.array(name) for name in stage.flow.array_names})
-
-    def _check_transport_stage(self, stage):
-        self._fields(stage.parent)
-
-    def _check_source_flow_stage(self, stage):
-        self._fields(stage.parent)
 
     def _source_flow_stage(self, state, dt, cancel, driving):
         arrays = self._fields(state)
@@ -334,7 +321,6 @@ class PreparedRegionalCollar3D:
             return self._source_flow_stage(state, dt, cancel, driving)
 
     def _spatial_layout(self, source, graph):
-        self._check_source_flow_stage(source)
         record = LIVE_COLLAR.graph_rows(graph)
         n_cells = math.prod(self.cells)
         indices = {}
@@ -401,7 +387,6 @@ class PreparedRegionalCollar3D:
         from atlas_tectonics.integration.heat.mimetic_heat import _q, _enc
         from atlas_tectonics.integration.coupling.regional_inventory import _width, _project
         from atlas_tectonics.integration.coupling.spatial_owner import _capacity_shape, _capacity_work_bytes, _capacity_pair_bytes
-        self._check_transport_stage(stage)
         private_header = None
         if type(result).__module__ == 'atlas_tectonics._private.integration.heat.joined_consumer':
             private_header = result.header()
@@ -425,16 +410,14 @@ class PreparedRegionalCollar3D:
                     cp_float = self._native._material.heat_capacity_j_kg_k
                     shapes = [_capacity_shape(exact, nc, gi, residual_cp=cp_float) for gi in order]
                     scratch_bytes = max((_capacity_work_bytes(bits) for bits, _ in shapes), default=0)
-                    output_bytes = 8*len(rows)+sum(_capacity_pair_bytes(shape) for _, shape in shapes)
+                    output_bytes = sum(_capacity_pair_bytes(shape) for _, shape in shapes)
                     with LIVE_SPATIAL.workspace(self._budget, scratch_bytes+output_bytes) as _capacity_output:
-                        capacities = np.empty(len(rows), dtype=np.float64)
                         capacity_projection = []
-                        for ti, gi in enumerate(order):
+                        for gi in order:
                             _cancel(cancel)
                             mass = sum((_q(exact['component_mass_kg:'+str(i)][gi])
                                         for i in range(nc)), Fraction(0))
                             value = float(_project(mass)*cp_float)
-                            capacities[ti] = value
                             capacity_projection.append(_enc(Fraction(cp_float)*mass-Fraction(value)))
                             del mass
                         n_cells = math.prod(self.cells); indices = {}
@@ -472,7 +455,6 @@ class PreparedRegionalCollar3D:
                         return issued
 
     def _endpoint_from_transport(self, stage, heated, cancel):
-        self._check_transport_stage(stage)
         source, transport, heat = stage.source_stage, stage.transport, heated.heat
         fields = {k: transport.array(k) for k in stage.parent.fields.array_names}
         fields['enthalpy_j'] = heat.array('enthalpy_j')
@@ -483,7 +465,7 @@ class PreparedRegionalCollar3D:
             plan_id=self.plan_id, source_id=source.result_id, parent_id=stage.parent_state_id,
             transport_id=transport.result_id, heat_id=heat.result_id,
             time_s=endpoint.state.descriptor()['time_s']), fields), endpoint.state)
-        self._fields(result); _cancel(cancel)
+        _cancel(cancel)
         return RegionalCollarAdvance(result, source, endpoint, stage.flow, transport, heat, stage, heated)
 
     def endpoint_from_transport(self, stage, heated, *, cancel=None):

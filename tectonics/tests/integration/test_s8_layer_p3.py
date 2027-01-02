@@ -521,7 +521,6 @@ class TestP3DispositionAndContracts(unittest.TestCase):
                 heat=lambda *a, **kw: 'heat', finish=lambda *a, **kw: 'ext1',
             )
             wf._collar = SimpleNamespace(
-                _check_source_flow_stage=lambda s: None,
                 transport_from_spatial=lambda *a, **kw: 'ctr',
                 heat_from_spatial=lambda *a, **kw: 'ch',
                 endpoint_from_transport=lambda *a, **kw: 'res',
@@ -781,7 +780,6 @@ class TestP3DispositionAndContracts(unittest.TestCase):
                 owner_fields['_budget'] = budget
             wf._exterior_owner = SimpleNamespace(**owner_fields)
             wf._collar = SimpleNamespace(
-                _check_source_flow_stage=lambda s: None,
                 transport_from_spatial=lambda *a, **kw: 'ctr',
                 heat_from_spatial=lambda *a, **kw: 'ch',
                 endpoint_from_transport=lambda *a, **kw: 'res',
@@ -1711,7 +1709,6 @@ class TestMovingGroupAndReservoirDisposition(unittest.TestCase):
         )
         wf._collar = SimpleNamespace(
             _native=SimpleNamespace(_material=object()),
-            _check_source_flow_stage=lambda s: None,
             transport_from_spatial=lambda *a, **kw: 'col-tr',
             heat_from_spatial=lambda *a, **kw: 'col-heat',
             endpoint_from_transport=lambda *a, **kw: 'endpoint-ok',
@@ -1802,7 +1799,6 @@ class TestMovingGroupAndReservoirDisposition(unittest.TestCase):
         )
         wf._collar = SimpleNamespace(
             _native=SimpleNamespace(_material=object()),
-            _check_source_flow_stage=lambda s: None,
             transport_from_spatial=lambda *a, **kw: 'col-tr',
             heat_from_spatial=lambda *a, **kw: 'col-heat',
             endpoint_from_transport=lambda *a, **kw: 'endpoint-ok',

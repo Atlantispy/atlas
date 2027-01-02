@@ -226,7 +226,7 @@ class SeededFixture(unittest.TestCase):
                     # The same trace through the final audit, whose stage and force are stand-ins.
                     record, described = trace._interval.record(), trace.descriptor()
                     mechanics = SimpleNamespace(result_id='m', nbytes=0, array=lambda name: velocity if name == 'velocity_m_s' else reaction)
-                    faces = SimpleNamespace(_collar=None, measure_id='f', validate_source=lambda *a: None,
+                    faces = SimpleNamespace(measure_id='f',
                         _stage=SimpleNamespace(result_id='g', source_stage=SimpleNamespace(initial_mechanics=mechanics)),
                         record=lambda: dict(mechanical_result_id='m', volume_map_id=described['volume_map_id'], parent_state_id='p',
                                             start_time_s=record['start_time_s'], end_time_s=record['end_time_s']))

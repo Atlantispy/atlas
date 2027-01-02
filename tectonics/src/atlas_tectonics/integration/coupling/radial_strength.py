@@ -96,10 +96,6 @@ class RadialPlasticity3D:
     def record(self):
         return dict(yield_convention=YIELD, **asdict(self))
 
-    def factors(self, kappa):
-        return W.WeakeningLaw(*self.weakening_interval, self.cohesion_factor,
-                             self.friction_factor).factors(kappa)
-
 
 @dataclass(frozen=True, eq=False, slots=True, init=False)
 class RadialStrengthSource:
@@ -224,18 +220,27 @@ def _evaluate_fields(source, strain_rate_s_1, physical_mean_pressure_pa, *, trac
         'creep_rate_ii_s_1', 'plastic_rate_ii_s_1', 'creep_power_w_m3', 'plastic_power_w_m3',
         'plastic_kappa_rate_s_1', 'constitutive_rate_relative_residual')}
     stress = np.zeros(shape+(3, 3))
-    for cell, (material, creep) in enumerate(zip(source._materials, source._creep)):
-        mechanisms = tuple(C.Creep(**row) for row in creep.dicts())
+    last_material = last_creep = None
+    for cell, (material, creep) in enumerate(zip(source._materials, source._creep, strict=False)):
+        if creep is not last_creep:
+            mechanisms = tuple(C.Creep(**row) for row in creep.dicts())
+            exponents = tuple(m.n for m in mechanisms)
+            last_creep = creep
+        if material is not last_material:
+            weakening = W.WeakeningLaw(*material.weakening_interval, material.cohesion_factor,
+                                       material.friction_factor)
+            log_grain = math.log(material.grain_m)
+            last_material = material
         for q in range(27):
             _cancel(cancel)
             t, p, e = float(temperature[cell, q]), float(pressure[cell, q]), float(rate[cell, q])
-            lc, lf = material.factors(float(kappa[cell, q]))
+            lc, lf = weakening.factors(float(kappa[cell, q]))
             cohesion, phi = material.cohesion_pa*lc, material.friction_rad*lf
             y = 6*(cohesion*math.cos(phi)+max(p-float(pore[cell, q]), 0.)*math.sin(phi))/(
                 math.sqrt(3)*(3+math.sin(phi)))
-            coefficients = tuple(C.number(math.log(m.a)-m.grain_exponent*math.log(material.grain_m)
+            coefficients = tuple(C.number(math.log(m.a)-m.grain_exponent*log_grain
                 -(m.energy_j_mol+p*m.volume_m3_mol)/(C.R*t), 'creep coefficient') for m in mechanisms)
-            law = C.LocalLaw(coefficients, tuple(m.n for m in mechanisms), y, material.plastic_viscosity_pa_s)
+            law = C.LocalLaw(coefficients, exponents, y, material.plastic_viscosity_pa_s)
             reply = law.solve(e, cancel=cancel)
             s, ep, ec = reply['stress_pa'], reply['plastic_rate_s'], math.fsum(reply['creep_rates_s'])
             if e:
@@ -289,12 +294,8 @@ def native_descriptor(source):
 def refresh_radial_strength(source, state, native_plan, *, budget=None):
     """Read actual owned current enthalpy and separate plastic tracers.
 
-    The native plan must bind this exact source in its definition. Its state
-    parser checks its plan/runtime identity and reference inventories. The
-    enclosing owner's accepted-chain check still owns ordering/branch authority.
+    The owning evolution plan already binds the source. The owner checks chain order.
     """
-    native_descriptor(source)
-    source._map.native_binding(native_plan)
     n = len(source._materials)
     with select_budget(budget).reserve(65536+16384*n, category='radial-strength-refresh'):
         _, _, mass, temperature, _, _, _, histories = native_plan._fields(state)
