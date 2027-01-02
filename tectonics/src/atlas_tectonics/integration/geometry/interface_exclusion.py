@@ -6,9 +6,9 @@ one strict throughout 0<t<=T, its admitted face is at most a line. This proves
 zero area, not zero material velocity, approximate incidence or a small sliver.
 Two identically zero generator values do not prove exclusion.
 
-For the homogeneous proofs only exact coaxial rigid normal/ray paths are used. Common prior rotations
-cancel; unequal prior phases and noncommuting histories decline unless the
-normal or ray is exactly axial. Unsupported cases retain ordinary enclosure.
+After the rigid and joint proofs, coaxial phase shifts and deforming cuts
+use rational harmonic bounds. A second-derivative envelope extends endpoint
+bounds to the full interval. Unsupported cases retain ordinary enclosure.
 
 The fixed voxel is an actual retained clip of the measured face too. A voxel
 wall through the sphere centre is therefore admitted as one more homogeneous
@@ -100,16 +100,33 @@ def _clone_cert(value):
 def _replay_fixed_walls(wall_traces, arena, *, keep_values=None):
     last = len(wall_traces) - 1
     budget = V.select_budget(arena.resource)
-    for index, (reserve_size, ray_traces) in enumerate(wall_traces):
+
+    def replay_ray(entry):
+        wb_ops, count, wb_coeffs = entry
+        with budget.reserve(wb_ops, category='i03-physical-volume'):
+            base, steps = (count, 0) if type(count) is int else count
+            arena.work(base)
+            if wb_coeffs is not None:
+                with budget.reserve(wb_coeffs, category='i03-physical-volume'):
+                    if steps:
+                        for _ in range(steps):
+                            arena.work(32)
+
+    for index, wall in enumerate(wall_traces):
+        reserve_size, ray_traces = wall[0], wall[1]
+        wb_proof0 = wall[2] if len(wall) == 3 else None
         with arena.resource.reserve(reserve_size, category='interface-exclusion-paths'):
-            for wb_ops, work_count, wb_coeffs in ray_traces:
-                with budget.reserve(wb_ops, category='i03-physical-volume'):
-                    arena.work(work_count)
-                    if wb_coeffs is not None:
-                        with budget.reserve(wb_coeffs, category='i03-physical-volume'):
-                            pass
-            if keep_values is not None and index == last:
-                arena.keep(keep_values, 24)
+            if wb_proof0 is None:
+                for entry in ray_traces:
+                    replay_ray(entry)
+                if keep_values is not None and index == last:
+                    arena.keep(keep_values, 24)
+            else:
+                replay_ray(ray_traces[0])
+                with budget.reserve(wb_proof0, category='i03-physical-volume'):
+                    replay_ray(ray_traces[1])
+                    if keep_values is not None and index == last:
+                        arena.keep(keep_values, 24)
 
 
 def _replay_radcap(wall_traces, arena, *, keep_values=None):
@@ -481,6 +498,228 @@ def radial_cap_zero_area(constraint, layer, cell, duration, arena, *, planes=Non
     return None
 
 
+COAXIAL_MAX_TERMS = 64
+COAXIAL_MAX_Q = (2*COAXIAL_MAX_TERMS + 1)*(2*COAXIAL_MAX_TERMS + 2)
+
+
+def _coaxial_axis(vectors, raw=None):
+    """Return the first nonzero axis, None for rest, False for a tilt."""
+    if raw is None:
+        raw = next((v for v in vectors if any(v)), None)
+    if raw is not None and any(any(O._cross(raw, v)) for v in vectors):
+        return False
+    return raw
+
+
+def _coaxial_cut_from_key(node):
+    layers = []
+    while node[0] == 2:
+        layers.append(node[1:3])
+        node = node[3]
+    if node[0] != 3 or len(node[1]) != 2:
+        return None
+    vectors, rays = [], []
+    for direction, omega, history in node[1]:
+        theta = tuple(sum((w[j]*dt for w, dt in history), Q(0)) for j in range(3))
+        vectors.extend(w for w, dt in history if dt)
+        vectors.append(omega)
+        rays.append((direction, theta, omega))
+    for offset, carrier in reversed(layers):
+        rays = [(d, tuple(a + offset*b for a, b in zip(th, om, strict=True)), carrier)
+                for d, th, om in rays]
+        vectors.append(carrier)
+    raw = _coaxial_axis(vectors)
+    return None if raw is False else (tuple(rays), tuple(vectors), raw)
+
+
+def _coaxial_k_bound(q):
+    if not q:
+        return 0
+    n, d = q.numerator, q.denominator
+    if n*10000 <= d:
+        return 5
+    if n*100 <= d:
+        return 8
+    return 14 if n <= d else COAXIAL_MAX_TERMS
+
+
+def _coaxial_trig_bounds(q, arena):
+    """Bracket cos(sqrt(q)) and sinc(sqrt(q)) with the first omitted term."""
+    one = Q(1)
+    if not q:
+        return (one, one), (one, one), 0
+    threshold = Q(1, 10**24)
+    cosine = sinc = Q(0)
+    term = one
+    for k in range(COAXIAL_MAX_TERMS + 1):
+        arena.work(32)
+        odd = 2*k + 1
+        divisor = odd*(odd + 1)
+        signed = -term if k % 2 else term
+        next_cos, next_sinc = cosine + signed, sinc + signed/odd
+        if q < divisor and (term <= threshold or k == COAXIAL_MAX_TERMS):
+            if k % 2:
+                cosine, next_cos = next_cos, cosine
+                sinc, next_sinc = next_sinc, sinc
+            return (max(-one, cosine), min(one, next_cos)), (max(-one, sinc), min(one, next_sinc)), k+1
+        cosine, sinc = next_cos, next_sinc
+        term = term*q/divisor
+
+
+def _coaxial_generator_nonpositive(cut, rigid, sign, path, duration, arena, trace, projections):
+    direction, theta, omega, prior = path
+    cut_values, raw, operand, cut_bits = cut
+    operands = (*direction, *theta, *omega, *(q for w in prior for q in w), duration)
+    base = 128 + 16*len(prior) if rigid else 192 + 16*(len(operand[1]) + len(prior))
+    wb_ops = _work_bytes(cut_bits + sum(V._bits(v) for v in operands), len(cut_values) + len(operands))
+    budget = V.select_budget(arena.resource)
+    steps, wb_live = 0, None
+    try:
+        with budget.reserve(wb_ops, category='i03-physical-volume'):
+            arena.work(base)
+            axis0 = _coaxial_axis((theta, omega, *prior), raw)
+            if not axis0:
+                return None
+            if projections and (raw is not None or not any(O._cross(projections[1], axis0))):
+                pivot, axis, aa, data = projections
+            else:
+                pivot = max(range(3), key=lambda i: abs(axis0[i]))
+                axis = tuple(q/axis0[pivot] for q in axis0)
+                aa = O._dot(axis, axis)
+                if rigid:
+                    n = tuple(sign*q for q in operand[0])
+                    data = n, O._dot(n, axis)/aa
+                else:
+                    data = tuple((v, th[pivot], om[pivot], O._dot(v, axis), O._cross(axis, v))
+                                 for v, th, om in operand[0])
+                projections[:] = pivot, axis, aa, data
+            terms = []
+            c0 = Q(0)
+
+            def add(c, s, alpha, beta):
+                nonlocal c0
+                if not alpha and not beta:
+                    c0 += c
+                elif c or s:
+                    terms.append((c, s, alpha, beta))
+
+            if rigid:
+                n, projection = data
+                c0 = projection*O._dot(direction, axis)
+                add(O._dot(n, direction)-c0, O._dot(n, O._cross(axis, direction)),
+                    theta[pivot]-operand[1][pivot], omega[pivot]-operand[2][pivot])
+            else:
+                # Each cyclic determinant term has exactly one axial component.
+                u, v = data
+                g = direction, theta[pivot], omega[pivot], O._dot(direction, axis), O._cross(axis, direction)
+                for w, x, y in ((u, v, g), (v, g, u), (g, u, v)):
+                    if w[3]:
+                        factor = sign*w[3]
+                        add(factor*O._dot(x[4], y[0])/aa, factor*(O._dot(x[0], y[0])-x[3]*y[3]/aa),
+                            y[1]-x[1], y[2]-x[2])
+            if not terms:
+                return (c0 < 0, (c0,), 'exact-coaxial-constant') if c0 <= 0 else None
+
+            start, moving = [], []
+            for c, s, alpha, beta in terms:
+                start.append((c, s*alpha, alpha*alpha*aa))
+                if beta:
+                    end = alpha + beta*duration
+                    moving.append((c, s*end, end*end*aa))
+            qs = tuple(row[2] for row in (*start, *moving))
+            if any(q >= COAXIAL_MAX_Q for q in qs):
+                return None
+            scalars = (c0, aa, duration, *(x for term in terms for x in term))
+            # accounting.rational_bits combines numerator and denominator widths.
+            # work_bytes reserves 128 bytes per proxy bit plus base and operand charges.
+            peak = sum(_coaxial_k_bound(q)*(V._bits(q)+14) for q in qs)
+            wb_live = _work_bytes(sum(V._bits(v) for v in scalars)+peak, len(scalars)+4*len(qs)+8)
+            with budget.reserve(wb_live, category='i03-physical-volume'):
+                def upper(c, s, q):
+                    nonlocal steps
+                    cos_iv, sinc_iv, count = _coaxial_trig_bounds(q, arena)
+                    steps += count
+                    return c*cos_iv[c >= 0] + s*sinc_iv[s >= 0]
+
+                stationary, upper_0 = c0, c0
+                for row, term in zip(start, terms, strict=True):
+                    value = upper(*row)
+                    upper_0 += value
+                    if not term[3]:
+                        stationary += value
+                if upper_0 >= 0:
+                    return None
+                if moving:
+                    upper_t = sum((upper(*row) for row in moving), stationary)
+                    norm_upper = (1+aa)/2
+                    m2 = sum(beta*beta*(aa*abs(c)+norm_upper*abs(s)) for c, s, _, beta in terms if beta)
+                else:
+                    upper_t, m2 = upper_0, Q(0)
+                top = max(upper_0, upper_t) + duration*duration*m2/8
+                if top < 0:
+                    return True, (c0, m2, upper_0, upper_t, top), 'strict-negative-coaxial-concavity'
+                return None
+    finally:
+        trace.append((wb_ops, (base, steps), wb_live))
+
+
+def _coaxial_exclusion(candidate, constraints, paths, duration, arena, G, can_cache_dur):
+    name, sign, reserve_size, rigid = candidate
+    table = G._ROTATION_TABLE
+    record = constraints[name]
+    key = _record_text(record)
+    coax_key = None
+    if key is not None and can_cache_dur and type(sign) is int:
+        lit_key = key, sign, paths, duration
+        coax_key = ('coaxial', *lit_key)
+        hit = table.get('ie_lit', coax_key)
+        if hit is not None:
+            if hit[0] == 'miss':
+                _replay_fixed_walls(hit[1], arena)
+                return None
+            _replay_fixed_walls(hit[1], arena, keep_values=hit[2])
+            result = _clone_cert(hit[3])
+            result['constraint_name'] = name
+            return result
+
+    with arena.resource.reserve(reserve_size, category='interface-exclusion-paths'):
+        literal = None if coax_key is None else table.get('ie_lit', lit_key)
+        if rigid:
+            operand = literal[2] if literal is not None else G._rigid_plane_path(record)
+            raw = next((v for v in operand[1:] if any(v)), None)  # Already coaxial in _rigid_plane_path.
+            values = tuple(q for row in operand for q in row)
+            method = 'exact-coaxial-phase-shifted-exclusion'
+        else:
+            operand = literal[2] if literal is not None else _coaxial_cut_from_key(G._constraint_key(record))
+            rays, vectors, raw = operand
+            values = (*(q for ray in rays for row in ray for q in row), *(q for row in vectors for q in row))
+            method = 'exact-coaxial-two-ray-exclusion'
+        cut = values, raw, operand, sum(V._bits(v) for v in values)
+        traces, projections = [], []
+        first = _coaxial_generator_nonpositive(cut, rigid, sign, paths[0], duration, arena, traces, projections)
+        wb_proof0 = None
+        if first is not None:
+            wb_proof0 = V._keep_bytes(first[1], 8)
+            with V.select_budget(arena.resource).reserve(wb_proof0, category='i03-physical-volume'):
+                second = _coaxial_generator_nonpositive(cut, rigid, sign, paths[1], duration, arena, traces, projections)
+                if second is not None and (first[0] or second[0]):
+                    values = (*values, *first[1], *second[1])
+                    arena.keep(values, 24)
+                    result = dict(method=method, constraint_name=name, halfspace_sign=sign,
+                        open_interval='0 <= t <= duration', duration_s=V._encoded(duration),
+                        generator_proofs=[dict(strict=p[0], rule=p[2], coefficients=list(map(V._encoded, p[1])))
+                                          for p in (first, second)],
+                        area_rule='nonnegative ray cone meets this actual halfspace in at most a line')
+                    if coax_key is not None:
+                        table.put('ie_lit', coax_key, ('cert', ((reserve_size, tuple(traces), wb_proof0),),
+                                                      values, _clone_cert(result)))
+                    return result
+                del first, second
+        if coax_key is not None:
+            table.put('ie_lit', coax_key, ('miss', ((reserve_size, tuple(traces), wb_proof0),)))
+        return None
+
+
 def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
     """Certify actual cutting halfspaces; None never authorises zero flux.
 
@@ -507,6 +746,7 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
         can_cache_dur = type(duration) is Q
         halfspaces, founds = [], []    # each retained cut, and its forms along both generators
         zero = (Q(0),)*3
+        coaxial_candidates = []
         for name, sign in literals:
             cut = constraints[name]
             key = _record_text(cut)
@@ -523,19 +763,38 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
                 if kind == 'miss':
                     halfspaces.append((name, sign, hit[2], False))
                     founds.append(hit[3])
+                    if None in hit[3]:
+                        coaxial_candidates.append((name, sign, wall_traces[0][0], True))
+                elif hit[2] is not None:
+                    coaxial_candidates.append((name, sign, wall_traces[0][0], False))
+                del hit
                 continue
             held = None if key is None else table.get('ie_plane', key)
-            width, plane = (_width(cut), None) if held is None else held
+            width = _width(cut) if held is None else held[0]
             reserve_size = 8192+32*width
             ray_traces = []
             with arena.resource.reserve(reserve_size, category='interface-exclusion-paths'):
                 if held is None:
-                    plane = G._rigid_plane_path(cut)
+                    decomp = None
+                    if cut.get('kind') in ('moving-ray-edge', 'snapshot-rotated'):
+                        decoded = G._constraint_key(cut)
+                        plane = G._rigid_plane_path(None, decoded_key=decoded)
+                        if plane is None:
+                            decomp = _coaxial_cut_from_key(decoded)
+                        del decoded
+                    else:
+                        plane = G._rigid_plane_path(cut)
                     if key is not None:
-                        table.put('ie_plane', key, (width, plane))
+                        table.put('ie_plane', key, (width, plane, decomp))
+                else:
+                    _, plane, decomp = held
+                    del held
                 if plane is None or not any(plane[0]):
                     if lit_key is not None:
-                        table.put('ie_lit', lit_key, ('skip', ((reserve_size, ()),)))
+                        table.put('ie_lit', lit_key, ('skip', ((reserve_size, ()),), decomp))
+                    if decomp is not None:
+                        coaxial_candidates.append((name, sign, reserve_size, False))
+                    del decomp
                     continue
                 proofs, forms = zip(*(_nonpositive(plane, ray, sign, duration, arena, table,
                                                    trace=ray_traces if lit_key is not None else None)
@@ -546,6 +805,8 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
                         table.put('ie_lit', lit_key, ('miss', wall_traces, plane, forms))
                     halfspaces.append((name, sign, plane, False))
                     founds.append(forms)
+                    if None in forms:
+                        coaxial_candidates.append((name, sign, reserve_size, True))
                     continue
                 values = (*(q for row in plane for q in row),
                           *(q for p in proofs for q in p[1]))
@@ -560,6 +821,7 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
                 if lit_key is not None:
                     table.put('ie_lit', lit_key, ('cert', wall_traces, values, _clone_cert(result)))
                 return result
+        key = lit_key = None
         fixed = tuple(fixed)
         if fixed:
             ie_key = None
@@ -655,4 +917,16 @@ def zero_area(constraint, constraints, literals, duration, arena, *, fixed=()):
                         shared_rate_upper=V._encoded(bounds[0]), other_value_upper=V._encoded(bounds[1]),
                         determinant_rate_lower=V._encoded(bounds[2]),
                         area_rule='nonnegative ray cone meets these two actual halfspaces only on its generator rays')
+        if coaxial_candidates:
+            halfspaces.clear()
+            founds.clear()
+            forms.clear()
+            incident.clear()
+            # Drop loop variables that can still refer to the earlier proof data.
+            plane = found = first = second = proofs = operands = hit = None
+            fixed_halfspaces = fixed_founds = None
+            for candidate in coaxial_candidates:
+                result = _coaxial_exclusion(candidate, constraints, paths, duration, arena, G, can_cache_dur)
+                if result is not None:
+                    return result
     return None

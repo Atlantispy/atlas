@@ -446,7 +446,7 @@ class OffsetWall(unittest.TestCase):
         facts = results._interface_facts(hit)
         self.assertEqual(facts, (hit['work_units'], results.ZERO_AREA))
         self.assertFalse(selection._Observer._integrator(None, hit))
-        self.assertEqual(EC.INTERFACE_QUERY_CONTRACT, 'atlas.moving-interface-save.v3')
+        self.assertEqual(EC.INTERFACE_QUERY_CONTRACT, 'atlas.moving-interface-save.v4')
         for second in ((0, 4, 3), (0, -4, -3)):
             with self.assertRaisesRegex(V.VolumeError, 'finite radial parameter chart'):
                 query(second=second)

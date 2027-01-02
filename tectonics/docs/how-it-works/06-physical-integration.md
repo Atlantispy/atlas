@@ -3257,6 +3257,21 @@ remap*, <https://doi.org/10.1137/22M1518359>, not Atlas validation).
 
 ### Order moving-face and interface proofs by their geometry
 
+When single moving cuts, fixed walls, opposite cuts and paired cuts fail to
+prove zero area, the query tries a common rotation axis before the radial cap.
+It tests the signed projection of each generator onto a rigid normal with a
+different starting phase, or the signed triple product with two moving cut
+rays. Nested snapshots contribute their accumulated phases. Any tilt away
+from the common axis rules out this calculation.
+
+The query uses rational alternating series to bound the cosine and the sine
+divided by its argument at both ends of the interval. A bound M on the
+absolute second derivative adds at most M times the squared duration divided
+by eight to the larger endpoint bound. Both generators must be nonpositive,
+with at least one strictly negative throughout. Under these conditions the retained
+face contains at most a line. An inconclusive bound leaves later proofs and
+integration available. This applies in every interval, including the first.
+
 After certifying a finite chart, the interface query reuses both whole-interval
 ray boxes. It bounds each wall projection over the arc between unit rays,
 including a possible interior minimum, then over the shell radii. A lower
@@ -3276,8 +3291,11 @@ the plane in at most a line, so both directed swept volumes are zero.
 The test requires an `interface-exclusion-paths` reservation. It releases
 that reservation before charging 256 work units for a proof or continuing
 to integration on a miss. The scheduler counts a proof as a shortcut.
-Interface save contract v3 retires v2 individual contact results from live
-reuse. Completed v1 whole enclosures remain reusable.
+
+Interface save contract v4 supersedes v3 individual contact saves. Enclosure
+and interval solution contracts v2 supersede v1, so upgrading during an
+interval repeats those stages even for one ridge. Matching v1 endpoint
+volume queries remain reusable.
 
 The later [moving-moment prototype](https://github.com/Atlantispy/atlas/blob/1542b8d717ffd7dd8478be7637a9cda3b532aee0/tectonics/optimisation/working-snapshot-20261113/README.md#order-moving-moment-and-zero-proofs-by-their-exact-geometry)
 orders active edges, clipping planes and cone-proof candidates by their exact

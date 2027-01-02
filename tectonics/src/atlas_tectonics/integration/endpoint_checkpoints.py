@@ -40,12 +40,12 @@ MAX_ENCLOSURE_INDEX = 16 << 20
 # What each family of saved results promises. A landing that changes the numbers a family produces raises
 # that family's contract, which retires its saves; the package version is in no key.
 ENDPOINT_QUERY_CONTRACT = 'atlas.endpoint-query-save.v1'
-INTERFACE_QUERY_CONTRACT = 'atlas.moving-interface-save.v3'
-ENCLOSURE_SAVE_CONTRACT = 'atlas.spatial-ale-enclosure-save.v1'
+INTERFACE_QUERY_CONTRACT = 'atlas.moving-interface-save.v4'
+ENCLOSURE_SAVE_CONTRACT = 'atlas.spatial-ale-enclosure-save.v2'
 # #91 Slice 3: the certified interval solution (final trace audit and exact closure) after the enclosure. It sits
 # with the enclosure in this store, so keeps_enclosure keeps or sets aside both; its key names no package version.
 SOLUTION_SCHEMA = 'private.completed-interval-solution.v1'
-SOLUTION_SAVE_CONTRACT = 'atlas.interval-solution-save.v1'
+SOLUTION_SAVE_CONTRACT = 'atlas.interval-solution-save.v2'
 # The contracts whose results the builds before these keys also produced: only while a family is still at
 # this contract may a named earlier build's saves of it be read.
 LEGACY_CONTRACTS = {'query': 'atlas.endpoint-query-save.v1', 'enclosure': 'atlas.spatial-ale-enclosure-save.v1'}
