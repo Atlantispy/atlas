@@ -55,24 +55,25 @@ ALE_PARALLEL = {'mode': 'auto', 'workers': 4, 'keep_workers': True, 'stage': 'al
                 'child_bytes': ALE_CHILD_BYTES}    # o3, Part B: execution-only policy; no result depends on it
 
 
-def launch_samples():
+def launch_samples(folder=None):
     """The store's folder, its samples read once: a pool sized before it has a worker counts one at the stored peak."""
     from atlas_shared.machine import resources_monitor as MON
-    from atlas_tectonics._private.integration.prepared_interval_driver import profile_folder
-    folder = profile_folder()
+    if folder is None:
+        from atlas_tectonics._private.integration.prepared_interval_driver import profile_folder
+        folder = profile_folder()
     MON.use_store(folder)
     return folder
 
 
-def samples_saved():
+def samples_saved(folder=None):
     """The launch's measured samples go to the store when the launch ends, however it ends."""
     from atlas_shared.machine import resources_monitor as MON
     end = ExitStack()
-    end.callback(MON.save_store, launch_samples())
+    end.callback(MON.save_store, launch_samples(folder))
     return end
 
 
-def first_workers(policy_type, policy, load=None, stage=None):
+def first_workers(policy_type, policy, load=None, stage=None, *, profile_dir=None):
     """An interval-1 interface pool: the resources gate's launch width for its stage (ATLAS_RESOURCES).
 
     The policy's gates still step the count down at each dispatch. Execution only.
@@ -80,15 +81,15 @@ def first_workers(policy_type, policy, load=None, stage=None):
     from atlas_tectonics._private.integration.parallel.interface_worker_selection import (
         first_interval_workers,
     )
-    launch_samples()
+    launch_samples(profile_dir)
     return first_interval_workers(policy_type(**policy), load, stage)
 
 
-def _width(stage, allowance, load):
+def _width(stage, allowance, load, *, profile_dir=None):
     # A worker is counted at the stored largest peak of its pool, at the allowance before one is stored.
     from atlas_shared.machine import resources_monitor as MON
     from atlas_shared.machine import resources_gate as RG
-    launch_samples()
+    launch_samples(profile_dir)
     machine = MON.reading(load)
     stored = MON.Timings().peak((stage, 'worker', 'peak'))
     width = RG.launch_width(machine, RG.setting(machine), stored or allowance, stage=stage)
@@ -116,7 +117,7 @@ def initial_admission_workers(load=None):
 HEAT_START_SECONDS = 0.25    # the stretch the heat stage's own width choice measures other processes over
 
 
-def heat_workers(load=None, *, opens_launch=False, at_start=False):
+def heat_workers(load=None, *, opens_launch=False, at_start=False, profile_dir=None):
     """The heat pool by the resources gate's launch rule; its per-call bound still applies.
 
     ``opens_launch``: a migrated restart opens the record here because it does not call pool_widths.
@@ -137,7 +138,7 @@ def heat_workers(load=None, *, opens_launch=False, at_start=False):
         if before[2] is not None:
             sleep(HEAT_START_SECONDS)
             load = MON.others_load(before, MON.tree_mark())
-    return _width('heat', CHILD_START, load)
+    return _width('heat', CHILD_START, load, profile_dir=profile_dir)
 
 
 def note_heat_width(record, configured):
@@ -206,7 +207,7 @@ def preparation_ids(case, owner):
 
 def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0,
               launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False,
-              transport_method='implicit-upwind', s8_footprints=None):
+              transport_method='implicit-upwind', s8_footprints=None, profile_dir=None):
     """r9's deterministic admission with r9's execution contexts and measurement cache open.
 
     A plain function returning the context manager, not a decorated one: the loaded-source
@@ -225,7 +226,7 @@ def admission(m, *, budget, artifacts, phase, measurements=None, initial_workers
                                       launch_load=launch_load,
                                       observe_heat_width=observe_heat_width, start_state=start_state,
                                       keep_workers=keep_workers, transport_method=transport_method,
-                                      s8_footprints=s8_footprints)
+                                      s8_footprints=s8_footprints, profile_dir=profile_dir)
 
 
 # A2: queries per Plan09 admission batch (the pool accepts 1 to 64; its default is 16).
@@ -234,7 +235,7 @@ INITIAL_BATCH_JOBS = 64
 
 def _admission(m, *, budget, artifacts, phase, measurements=None, initial_workers=0,
                launch_load=None, observe_heat_width=None, start_state=True, keep_workers=False,
-               transport_method='implicit-upwind', s8_footprints=None):
+               transport_method='implicit-upwind', s8_footprints=None, profile_dir=None):
     # Only root creation uses initial admission workers.
     from atlas_tectonics.integration.parallel.initial_parallel import initial_ceiling
     _require(type(initial_workers) is int and (initial_workers == 0 or 1 <= initial_workers <= initial_ceiling()),
@@ -242,12 +243,12 @@ def _admission(m, *, budget, artifacts, phase, measurements=None, initial_worker
     phase('begin-fresh-native-admission')
     # The launch's sample is taken long before an interval's heat stage: the width is chosen again when that begins.
     def again():    # the driver's own requirement of the width is asked of the second choice too
-        width = heat_workers(at_start=True)
+        width = heat_workers(at_start=True, profile_dir=profile_dir)
         if observe_heat_width is not None:
             observe_heat_width(width)
         return width
 
-    heat_width = m.J.I.F.FUNCTIONS.PARALLEL.configure(workers=heat_workers(launch_load))
+    heat_width = m.J.I.F.FUNCTIONS.PARALLEL.configure(workers=heat_workers(launch_load, profile_dir=profile_dir))
     if observe_heat_width is not None:
         observe_heat_width(heat_width)
     with m.J.I.F.FUNCTIONS.PARALLEL.chosen_again(again), \
@@ -347,6 +348,37 @@ def reopen_root(m, *, store, expected_root, budget, artifacts, phase):
             return {**{name: found[name] for name in ROOT_IDENTITY}, 'inspect': before}
 
 
+def _enter_fresh_advance(stack, m, *, store, budget, artifacts, phase, guard, record,
+                         require_heat_pool=False):
+    from atlas_shared.execution import profiling as TIMING
+    from atlas_shared.machine import resources_monitor as MON
+    from atlas_tectonics._private.integration.prepared_interval_driver import profile_folder
+
+    if TIMING.diagnostic_captures_enabled():
+        from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
+        require_capture_route(store)
+    # Item 11 M: the schema, closures included, resolves before the record and the admission (fail closed).
+    stages, ticks = _stages(m), _ticks(m)
+    record['observed_stages'] = [name for _, name in stages]
+    record['heat_workers_strict'] = m.J.I.F.FUNCTIONS.PARALLEL.strict()     # a value other than unset, '' or 1 refuses
+    load = MON.launch_load()    # this launch's one CPU sample, shared by its pools
+    record['pool_widths'] = pool_widths(load)    # effective width per stage and its source
+
+    def observe_heat_width(configured):
+        again = note_heat_width(record, configured)
+        if require_heat_pool:
+            _require(configured >= 2, f'Matched ordinary interval deferred: configured heat workers {configured}; '
+                                     'required minimum 2 ' + ('at the heat stage' if again else 'before geometry'))
+
+    costs = profile_folder()
+    stack.enter_context(samples_saved(costs))
+    stack.enter_context(guard.check3.forward(budget, [name for _, name in stages
+                                                      if name != 'actual-differential-geometry']))
+    a = stack.enter_context(admission(m, start_state=False, budget=budget, artifacts=artifacts,
+        phase=phase, launch_load=load, observe_heat_width=observe_heat_width, profile_dir=costs))
+    return SimpleNamespace(a=a, stages=stages, ticks=ticks, load=load, costs=costs)
+
+
 def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase, guard, record, save,
                            query_checkpoints, finish, end_geometry_provider_factory=None,
                            require_heat_pool=False, output_proofs=nullcontext, s8_walls=None):
@@ -361,98 +393,83 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
     ``output_proofs(store)`` optionally collects
     proofs from the advance through finish, after the parent open.
     """
-    from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
     from atlas_shared.execution import profiling as TIMING
-    require_capture_route(store)
-    # Item 11 M: the schema, closures included, resolves before the record and the admission (fail closed).
-    stages, ticks = _stages(m), _ticks(m)
-    record['observed_stages'] = [name for _, name in stages]
-    record['heat_workers_strict'] = m.J.I.F.FUNCTIONS.PARALLEL.strict()     # a value other than unset, '' or 1 refuses
-    from atlas_shared.machine import resources_monitor as MON
-    load = MON.launch_load()    # this launch's one CPU sample, shared by its pools
-    record['pool_widths'] = pool_widths(load)    # effective width per stage and its source
 
-    def observe_heat_width(configured):
-        again = note_heat_width(record, configured)
-        if require_heat_pool:
-            _require(configured >= 2, f'Matched ordinary interval deferred: configured heat workers {configured}; '
-                                     'required minimum 2 ' + ('at the heat stage' if again else 'before geometry'))
+    with ExitStack() as stack:
+        launch = _enter_fresh_advance(stack, m, store=store, budget=budget, artifacts=artifacts,
+            phase=phase, guard=guard, record=record, require_heat_pool=require_heat_pool)
+        a = launch.a
+        end_mesh_scope = stack.enter_context(m.geometry_observer.observe(guard, launch.stages,
+            launch.ticks, joined=m.joined, geometry=m.G.enclose_differential_ale))
+        stack.enter_context(m.threadpool_limits(1))
+        checkpoints = stack.enter_context(query_checkpoints(a.heat_execution))
+        with m.Workflow.open(store, expected_root['workflow_id'], a.case['collar'], a.case['owner'],
+                             a.case['funding'], budget=budget) as workflow:
+            a.owner, a.current, a.partition = (workflow._exterior_owner, workflow.current_geometry,
+                                               workflow.differential_partition)
+            _bind_record_scope(store, a.owner, budget)
+            record['start_owner'] = 'restored-from-root'
+            record['selector_gate_before_advance'] = m.prepared_interval_driver.selector_gate(m.PF)
+            save()
+            from atlas_tectonics.integration.coupling import pressure_walls as integration_pressure_walls
+            # Plan11 separates the selected ALE policy from Plan07 pressure.
+            rss_cap = record.get('guard_limits', {}).get('rss_bytes')
+            parallel_policy = m.InterfaceParallelPolicy(
+                **m.prepared_interval_driver.selected_pressure_policy(load=launch.load,
+                    rss_cap_bytes=rss_cap, profile_dir=launch.costs),
+                profile_path=str(launch.costs/'parallel-profile.json'))
+            ale_workers = first_workers(m.InterfaceParallelPolicy, ALE_PARALLEL, launch.load, 'ale',
+                                        profile_dir=launch.costs)
+            ale_policy = m.InterfaceParallelPolicy(**dict(ALE_PARALLEL, workers=ale_workers),
+                **({} if rss_cap is None else {'rss_cap_bytes': rss_cap}),
+                profile_path=str(launch.costs/'ale-parallel-profile.json'))
+            record['pressure_parallel_policy'] = asdict(parallel_policy)
+            record['ale_parallel_policy'] = asdict(ale_policy)
+            record['pool_widths']['widths'].update(pressure=parallel_policy.workers, ale=ale_policy.workers)
+            save()
 
-    with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
-                                      if name != 'actual-differential-geometry']), \
-            admission(m, start_state=False, budget=budget, artifacts=artifacts, phase=phase,
-                      launch_load=load, observe_heat_width=observe_heat_width) as a, \
-            m.geometry_observer.observe(guard, stages, ticks, joined=m.joined,
-                                        geometry=m.G.enclose_differential_ale) as end_mesh_scope, \
-            m.threadpool_limits(1), query_checkpoints(a.heat_execution) as checkpoints, ExitStack() as root_scope:
-        workflow = root_scope.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
-            a.case['collar'], a.case['owner'], a.case['funding'], budget=budget))
-        a.owner, a.current, a.partition = (workflow._exterior_owner, workflow.current_geometry,
-                                           workflow.differential_partition)
-        _bind_record_scope(store, a.owner, budget)
-        record['start_owner'] = 'restored-from-root'
-        record['selector_gate_before_advance'] = m.prepared_interval_driver.selector_gate(m.PF)
-        save()
-        from atlas_tectonics.integration.coupling import pressure_walls as integration_pressure_walls
-        # Plan11 separates the selected ALE policy from Plan07 pressure.
-        costs = m.prepared_interval_driver.profile_folder()    # W-1 (c): outside the home, which PF refuses
-        rss_cap = record.get('guard_limits', {}).get('rss_bytes')
-        cap_extra = {} if rss_cap is None else {'rss_cap_bytes': rss_cap}
-        parallel_policy = m.InterfaceParallelPolicy(**dict(PARALLEL, workers=first_workers(m.InterfaceParallelPolicy,
-                                                                                      PARALLEL, load, 'pressure'),
-                                                           **cap_extra),
-            profile_path=str(costs/'parallel-profile.json'))
-        ale_policy = m.InterfaceParallelPolicy(**dict(ALE_PARALLEL, workers=first_workers(m.InterfaceParallelPolicy,
-                                                                                          ALE_PARALLEL, load, 'ale'),
-                                                      **cap_extra),
-            profile_path=str(costs/'ale-parallel-profile.json'))
-        record['pressure_parallel_policy'] = asdict(parallel_policy)
-        record['ale_parallel_policy'] = asdict(ale_policy)
-        record['pool_widths']['widths'].update(pressure=parallel_policy.workers, ale=ale_policy.workers)
-        save()
+            def prepared(driver, pressure, datum, **extra):
+                TIMING.checkpoint('pressure-and-force-selection-complete')
+                phase('prepare-actual-force-selected-interval')
+                before = workflow.inspect()
+                parent, root_bytes = dict(workflow._head), workflow._root
+                with output_proofs(store):
+                    report = m.joined._advance_current_interval(a.case, workflow,
+                        s8_walls=s8_walls,
+                        current=a.current, parent=a.partition, owner=a.owner, driver=driver, pressure=pressure,
+                        datum=datum, network=a.case['source'][0].network, force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
+                        heat_execution=a.heat_execution, absolute_heat_residual_target=m.D.TARGET,
+                        cancel=m.D._Cancel(guard.check),
+                        before_advance=_before_advance(D=m.D, J=m.J, budget=a.case['budget'], guard=guard,
+                            artifacts=artifacts, record=record, save=save, phase=phase,
+                            store_limits=asdict(store.limits),
+                            receiving_capture=m.prepared_interval_driver.P26ReceivingCapture,
+                            door_provenance=a.heat_execution.provenance, save_after=True),
+                        completed_observer=_completed(D=m.D, J=m.J, meter=m.J.I.F.METER,
+                            meter_policy=m.J.I.F.METER_POLICY, note=m.prepared_interval_driver._note,
+                            workflow=workflow, root_key=expected_root['root_key'], case=a.case, owner=a.owner,
+                            execution_provenance=a.heat_execution.provenance, budget=a.case['budget'],
+                            record=record, phase=phase, artifacts=artifacts,
+                            receiving_capture=m.prepared_interval_driver.P26ReceivingCapture,
+                            strict_heat_reports=True, record_door=True),
+                        endpoint_checkpoints=checkpoints,
+                        # Suspend return monitoring for mesh assembly and qualification endpoint workers.
+                        end_mesh_scope=end_mesh_scope,
+                        **({} if end_geometry_provider_factory is None else dict(
+                            end_geometry_provider_factory=functools.partial(end_geometry_provider_factory,
+                                ale_parallel=ale_policy, component_return=guard.check))),
+                        ale_parallel=ale_policy, partition_context=a.reference_execution,
+                        **m.D.ADVANCE_OPTIONS, **extra)
+                    record['joined_global_and_created_tracer_controls'] = report
+                    after = workflow.inspect()
+                    save()
+                    TIMING.checkpoint('post-publication-reopen-controls-complete')
+                    return finish(workflow, before=before, after=after, parent=parent, root_bytes=root_bytes)
 
-        def prepared(driver, pressure, datum, **extra):
-            TIMING.checkpoint('pressure-and-force-selection-complete')
-            phase('prepare-actual-force-selected-interval')
-            before = workflow.inspect()
-            parent, root_bytes = dict(workflow._head), workflow._root
-            with output_proofs(store):
-                report = m.joined._advance_current_interval(a.case, workflow,
-                    s8_walls=s8_walls,
-                    current=a.current, parent=a.partition, owner=a.owner, driver=driver, pressure=pressure,
-                    datum=datum, network=a.case['source'][0].network, force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
-                    heat_execution=a.heat_execution, absolute_heat_residual_target=m.D.TARGET,
-                    cancel=m.D._Cancel(guard.check),
-                    before_advance=_before_advance(D=m.D, J=m.J, budget=a.case['budget'], guard=guard,
-                        artifacts=artifacts, record=record, save=save, phase=phase,
-                        store_limits=asdict(store.limits),
-                        receiving_capture=m.prepared_interval_driver.P26ReceivingCapture,
-                        door_provenance=a.heat_execution.provenance, save_after=True),
-                    completed_observer=_completed(D=m.D, J=m.J, meter=m.J.I.F.METER,
-                        meter_policy=m.J.I.F.METER_POLICY, note=m.prepared_interval_driver._note,
-                        workflow=workflow, case=a.case, owner=a.owner,
-                        execution_provenance=a.heat_execution.provenance, budget=a.case['budget'],
-                        record=record, phase=phase, artifacts=artifacts,
-                        receiving_capture=m.prepared_interval_driver.P26ReceivingCapture,
-                        strict_heat_reports=True, record_door=True),
-                    endpoint_checkpoints=checkpoints,
-                    # Suspend return monitoring for mesh assembly and qualification endpoint workers.
-                    end_mesh_scope=end_mesh_scope,
-                    **({} if end_geometry_provider_factory is None else dict(
-                        end_geometry_provider_factory=functools.partial(end_geometry_provider_factory,
-                            ale_parallel=ale_policy, component_return=guard.check))),
-                    ale_parallel=ale_policy, partition_context=a.reference_execution,
-                    **m.D.ADVANCE_OPTIONS, **extra)
-                record['joined_global_and_created_tracer_controls'] = report
-                after = workflow.inspect()
-                save()
-                TIMING.checkpoint('post-publication-reopen-controls-complete')
-                return finish(workflow, before=before, after=after, parent=parent, root_bytes=root_bytes)
-
-        with integration_pressure_walls.parallel(parallel_policy, a.reference_execution):
-            return m.check_initial_pressure_force(a.case, a.current, a.partition, workflow.exterior_state,
-                force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
-                endpoint_checkpoints=checkpoints, **PRESSURE_FORCE, prepared_control=prepared)
+            with integration_pressure_walls.parallel(parallel_policy, a.reference_execution):
+                return m.check_initial_pressure_force(a.case, a.current, a.partition, workflow.exterior_state,
+                    force_control=a.case.get('force_control', m.ACTUATED_CONTROL),
+                    endpoint_checkpoints=checkpoints, **PRESSURE_FORCE, prepared_control=prepared)
 
 
 def advance_successor_interval(m, *, store, expected_root, lineage, budget, artifacts, phase, guard, record, save,
@@ -464,43 +481,33 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
     sealed lineage directly. The prepared driver then advances that state.
     ``query_checkpoints``, ``finish`` and ``output_proofs`` are as for advance_first_interval.
     """
-    from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
-    require_capture_route(store)
-    # Item 11 M: prepared_interval_driver observes this schema; a missing closure refuses before the admission.
-    _stages(m)
-    _ticks(m)
-    record['heat_workers_strict'] = m.J.I.F.FUNCTIONS.PARALLEL.strict()     # a value other than unset, '' or 1 refuses
-    from atlas_shared.machine import resources_monitor as MON
-    load = MON.launch_load()    # this launch's one CPU sample, shared by its pools
-    record['pool_widths'] = pool_widths(load)    # effective width per stage and its source
-    with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
-                                      if name != 'actual-differential-geometry']), \
-            admission(m, budget=budget, artifacts=artifacts, phase=phase, launch_load=load, start_state=False,
-                      observe_heat_width=functools.partial(note_heat_width, record)) as a:
-        if worker_selection is not None:
-            from atlas_tectonics._private.integration.parallel.interface_worker_selection import policy_from_selection
-            pressure_workers = policy_from_selection(worker_selection, stage='pressure', keep_workers=False)['workers']
-        else:
-            pressure_workers = first_workers(m.InterfaceParallelPolicy, PARALLEL, load, 'pressure')
-        record['pool_widths']['widths']['pressure'] = pressure_workers
+    with ExitStack() as stack:
+        launch = _enter_fresh_advance(stack, m, store=store, budget=budget, artifacts=artifacts,
+            phase=phase, guard=guard, record=record)
+        a = launch.a
+        pressure_policy = m.prepared_interval_driver.selected_pressure_policy(load=launch.load,
+            worker_selection=worker_selection, rss_cap_bytes=getattr(budget, 'rss_cap_bytes', None),
+            profile_dir=launch.costs)
+        record['pool_widths']['widths']['pressure'] = pressure_policy['workers']
         phase('reopen-adopted-successor-head')
-        with ExitStack() as opened:
-            workflow = opened.enter_context(m.Workflow.open(store, expected_root['workflow_id'],
-                a.case['collar'], a.case['owner'], a.case['funding'], budget=budget, head_key=lineage['head_key']))
+        with m.Workflow.open(store, expected_root['workflow_id'], a.case['collar'], a.case['owner'],
+                             a.case['funding'], budget=budget, head_key=lineage['head_key']) as workflow:
             a.owner = workflow._exterior_owner
             _bind_record_scope(store, a.owner, budget)
             record['start_owner'] = 'restored-from-root'
             before = workflow.inspect()
             parent, root_bytes = dict(workflow._head), workflow._root
             with output_proofs(store), query_checkpoints(a.heat_execution) as checkpoints:
-                m.prepared_interval_driver.advance_prepared_interval(case=a.case, workflow=workflow, base=None,
+                after = m.prepared_interval_driver.advance_prepared_interval(case=a.case, workflow=workflow, base=None,
                     s8_walls=s8_walls,
                     execution=a.heat_execution, guard=guard, record=record, save=save, artifacts=artifacts,
                     query_checkpoints=checkpoints, lineage=lineage, joined_module=m.joined,
                     ale_policy=SUCCESSOR_COMPARISON_ALE if worker_selection is None else None,
                     worker_selection=worker_selection, heat_pool_set=True,
-                    reference_execution=a.reference_execution, launch_load=load)
-                after = workflow.inspect()
+                    reference_execution=a.reference_execution, launch_load=launch.load,
+                    pressure_policy=pressure_policy, observed=(launch.stages, launch.ticks),
+                    root_identity=(expected_root['root_key'], expected_root['kind']),
+                    before_inspect=before, profile_dir=launch.costs)
                 save()
                 return finish(workflow, before=before, after=after, parent=parent, root_bytes=root_bytes)
 
@@ -673,12 +680,11 @@ def _before_advance(*, D, J, budget, guard, artifacts, record, save, phase, stor
     return before_advance
 
 
-def _completed(*, D, J, meter, meter_policy, note, workflow, case, owner, execution_provenance,
+def _completed(*, D, J, meter, meter_policy, note, workflow, root_key, case, owner, execution_provenance,
                budget, record, phase, artifacts, receiving_capture,
                strict_heat_reports=False, record_door=False):
     def completed(result):
         store = workflow._store
-        root_key = json.loads(workflow._root)['key']
         audit = result.collar.source_stage.source_audit
         record['completed_endpoint'] = {'workflow_id': workflow.workflow_id, 'root_key': root_key,
             'root_metadata': store.metadata(root_key), 'head_key': workflow._head['key'],

@@ -22,11 +22,8 @@ commit-window stages. The migrated route above is unchanged.
 """
 from contextlib import ExitStack
 from dataclasses import asdict
-import inspect
 import json
 import sys
-from types import SimpleNamespace
-from typing import cast
 from atlas_shared.errors import AtlasError
 from atlas_shared.execution.save_points import plain_path
 from atlas_tectonics._identity import PKG_PARENT
@@ -221,10 +218,6 @@ class P26ReceivingCapture:
                 output_directory=output_directory, limits=limits, bounds_chunks=chunks)
 
 
-def _require(condition, message):
-    if not condition:
-        raise PreparedIntervalRefused(message)
-
 
 def _note(record, key, read):
     # Diagnostic availability never substitutes for required acceptance.
@@ -287,7 +280,7 @@ def selected_ale_policy(policy, *, ordinary, worker_selection=None, rss_cap_byte
     return _with_rss_cap(selected, rss_cap_bytes)
 
 
-def selected_pressure_policy(*, load=None, worker_selection=None, rss_cap_bytes=None):
+def selected_pressure_policy(*, load=None, worker_selection=None, rss_cap_bytes=None, profile_dir=None):
     """Plan07 pressure scheduling, or measured successor bounds when worker_selection is given."""
     if worker_selection is not None:
         from atlas_tectonics._private.integration.parallel.interface_worker_selection import policy_from_selection
@@ -295,24 +288,25 @@ def selected_pressure_policy(*, load=None, worker_selection=None, rss_cap_bytes=
     else:
         from atlas_tectonics._private.integration.fresh_interval_driver import PARALLEL, first_workers
         from atlas_tectonics.integration.parallel.selection import InterfaceParallelPolicy
-        selected = dict(PARALLEL, workers=first_workers(InterfaceParallelPolicy, PARALLEL, load, 'pressure'))
+        selected = dict(PARALLEL, workers=first_workers(InterfaceParallelPolicy, PARALLEL, load, 'pressure',
+                                                       profile_dir=profile_dir))
     return _with_rss_cap(selected, rss_cap_bytes)
 
 
 def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                              save, artifacts, query_checkpoints, lineage=None, joined_module=None,
                              ale_policy=None, worker_selection=None, heat_pool_set=False,
-                             reference_execution=None, launch_load=None, s8_walls=None):
+                             reference_execution=None, launch_load=None, s8_walls=None,
+                             pressure_policy=None, observed=None, root_identity=None,
+                             before_inspect=None, profile_dir=None):
     from atlas_tectonics._private.integration.heat import heat_interval_spec as D
     from atlas_tectonics._private.integration.heat import geometry_observer as geometry_observer
     from atlas_tectonics._private.integration.heat import original_continuation as continuation
     from atlas_tectonics._private.integration.heat import joined_consumer as J
     from atlas_shared.execution import process_meter as METER
     from atlas_tectonics._private.integration.heat.meter_policy import HEAT as METER_POLICY
-    from atlas_tectonics._private.integration import workflow_transfer as W
     from atlas_shared.execution import profiling as TIMING
     from atlas_tectonics.integration.coupling import pressure_walls
-    from atlas_tectonics.integration.coupling.regional_workflow import CollarWorkflow
     from atlas_tectonics.integration.parallel.selection import InterfaceParallelPolicy
     from atlas_tectonics.integration.geometry import differential_geometry as G
     from atlas_tectonics.integration.parallel import profile as PF
@@ -328,41 +322,35 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                                        rss_cap_bytes=rss_cap)
     if not ordinary:
         from atlas_tectonics._private.integration.heat import prepared_joined_control as joined
-        # Fail before any physical work, never after hours of geometry.
-        _require('endpoint_checkpoints' in inspect.signature(joined._advance_current_interval).parameters,
-                 'composed joined helper with an explicit completed-query owner is required')
-        scratch = W._decode_allocation(budget, cast('W.MigratedWorkflowBase', base)._endpoint)
-        first_duration = json.loads(cast('W.MigratedWorkflowBase', base)._endpoint)['head']['advance']['duration_s']
-        _ = scratch
+        published_root = record['published_root']
+        root_key, before = published_root['root_key'], published_root['inspect']
         duration = control.duration(case)
     else:
         joined = joined_module
-        # Fail before any physical work, never after hours of geometry.
-        _require('endpoint_checkpoints' in inspect.signature(joined._advance_current_interval).parameters,
-                 'composed joined helper with an explicit completed-query owner is required')
-        root_record, head = json.loads(workflow._root), workflow._head
-        found = dict(workflow_id=workflow.workflow_id, root_key=root_record.get('key'),
-                     root_kind=root_record.get('kind'), head_key=head.get('key'), kind=head.get('kind'),
+        root_key, root_kind = root_identity
+        before = before_inspect
+        head = workflow._head
+        found = dict(workflow_id=workflow.workflow_id, root_key=root_key,
+                     root_kind=root_kind, head_key=head.get('key'), kind=head.get('kind'),
                      sequence=head.get('sequence'))
         # Every fresh interval runs the same fixture workload (r9 continuation:
         # "Same frozen initial workload"); the parent's own advance recorded it.
         first_duration = head['advance']['duration_s']
         duration = control.duration(case)
         record['lineage_gate'] = dict(found, lineage_schema=LINEAGE_SCHEMA, parent_advance_duration_s=first_duration)
-    from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
-    require_capture_route(workflow._store)
+    if observed is None and TIMING.diagnostic_captures_enabled():
+        from atlas_tectonics._private.codecs.compact_restart_patch import require_capture_route
+        require_capture_route(workflow._store)
     derivations = dict(joined=joined.derivation(), continuation=continuation.derivation())
     # Bindings are keyed by code, seed, instrumentation and machine; a retry of
     # the same source reuses observations instead of relearning serially. W-1 (c): interval 1's ALE store, so a
     # successor starts from its class costs.
-    profile_path = profile_folder()/'ale-parallel-profile.json'
-    pressure_profile_path = profile_folder()/'parallel-profile.json'
-    pressure_policy = InterfaceParallelPolicy(
-        **selected_pressure_policy(load=launch_load, worker_selection=worker_selection, rss_cap_bytes=rss_cap),
-        profile_path=str(pressure_profile_path))
-    ale_parallel_policy = InterfaceParallelPolicy(**selected_ale, profile_path=str(profile_path))
-    before = workflow.inspect()
-    root = workflow._root
+    costs = profile_folder() if profile_dir is None else profile_dir
+    if pressure_policy is None:
+        pressure_policy = selected_pressure_policy(load=launch_load, worker_selection=worker_selection,
+                                                   rss_cap_bytes=rss_cap, profile_dir=costs)
+    pressure_policy = InterfaceParallelPolicy(**pressure_policy, profile_path=str(costs/'parallel-profile.json'))
+    ale_parallel_policy = InterfaceParallelPolicy(**selected_ale, profile_path=str(costs/'ale-parallel-profile.json'))
     prior_id = workflow.differential_interval.interval_id
     record.update(original_target=D.TARGET, advance_options=dict(D.ADVANCE_OPTIONS),
         continuation_helper_work_ceilings=dict(pressure_max_leaves=PRESSURE_MAX_LEAVES,
@@ -376,11 +364,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         physical_inputs_changed=False, independent_process_reopen=False)
     save()
     if ordinary:
-        # Items 11 and 11 M: one schema with the fresh first interval, through its _stages and _ticks.
-        from atlas_tectonics._private.integration.fresh_interval_driver import _stages, _ticks
-        shared = SimpleNamespace(G=G, J=J, Workflow=CollarWorkflow)
-        stages, ticks = _stages(shared), _ticks(shared)
-        record['observed_stages'] = [name for _, name in stages]
+        stages, ticks = observed
     else:
         # The migrated route keeps r9's six stages and three ticks (unchanged by item 11).
         stages = [(G.enclose_differential_ale, 'actual-differential-geometry'),
@@ -390,13 +374,17 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         ticks = [(G.component_volume_bounds, 'component_volume_queries'),
                  (J.I.F.FUNCTIONS._face, 'heat_faces'),
                  (J.I.F.FUNCTIONS.PARALLEL.completed, 'heat_faces_collected')]
-    record['heat_workers_strict'] = J.I.F.FUNCTIONS.PARALLEL.strict()     # a value other than unset, '' or 1 refuses
+    if 'heat_workers_strict' not in record:
+        record['heat_workers_strict'] = J.I.F.FUNCTIONS.PARALLEL.strict()     # a value other than unset, '' or 1 refuses
     if not heat_pool_set:    # a fresh successor launch has set this launch's width (its _admission); restarts set it here
         from atlas_tectonics._private.integration.fresh_interval_driver import heat_workers
-        J.I.F.FUNCTIONS.PARALLEL.configure(workers=heat_workers(opens_launch=True))
+        J.I.F.FUNCTIONS.PARALLEL.configure(workers=heat_workers(opens_launch=True, profile_dir=costs))
+
+    after_inspect = None
 
     def second(driver, pressure, datum, current, partition, prior_interval, network,
                state, spatial_state, owner, provenance, **extra):
+        nonlocal after_inspect
         record['continuation_force'] = json.loads(json.dumps(provenance, default=repr))
         TIMING.checkpoint('pressure-and-force-selection-complete')
         guard.phase('prepare-actual-force-selected-interval')
@@ -409,7 +397,7 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                            'boundary': 'zero prescribed power on every declared boundary face',
                            'geometry_scope': 'original coarse construction contract; not arbitrary-mesh accuracy'})
         completed = _completed(D=D, J=J, meter=METER, meter_policy=METER_POLICY, note=_note,
-            workflow=workflow, case=case, owner=owner, execution_provenance=execution.provenance,
+            workflow=workflow, root_key=root_key, case=case, owner=owner, execution_provenance=execution.provenance,
             budget=budget, record=record, phase=guard.phase, artifacts=artifacts,
             receiving_capture=P26ReceivingCapture)
         options = dict(D.ADVANCE_OPTIONS)
@@ -435,12 +423,13 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
         _note(record, 'heat_memory_through_post_publication_re_read', lambda: METER.record(budget, METER_POLICY))
         _note(record, 'observed_returns_at_the_end', lambda: dict(guard.counts))
         after = workflow.inspect()
+        after_inspect = after
         geometry = workflow._head['differential_geometry']
         record['continuation'] = dict(parent_head_key=before['head'], parent_interval_id=prior_id,
             interval_id=workflow.differential_interval.interval_id,
             parent_interval_number=before['intervals'], interval_number=after['intervals'],
             parent_time_seconds=geometry['start_time_s'], time_seconds=geometry['end_time_s'],
-            root_key=json.loads(root)['key'], funding_id=before['funding_id'])
+            root_key=root_key, funding_id=before['funding_id'])
         save()
         TIMING.checkpoint('post-publication-reopen-controls-complete')
         return report
@@ -463,3 +452,4 @@ def advance_prepared_interval(*, case, workflow, base, execution, guard, record,
                     current_trace_max_leaves=CURRENT_TRACE_MAX_LEAVES,
                     endpoint_checkpoints=query_checkpoints)
     TIMING.checkpoint('interval-source-boundary-verification-complete')
+    return after_inspect

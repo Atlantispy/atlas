@@ -92,9 +92,9 @@ def capture_backend():
 def require_capture_route(store):
     """Refuse at run start, not after the advance, when a compact run cannot write its captures.
 
-    Every entry point that reaches inspect_compact_preadvance calls this before any
-    physical work: fresh_interval_driver's advance_first_interval and
-    advance_successor_interval, and prepared_interval_driver's advance_prepared_interval.
+    When diagnostic captures are enabled, the fresh driver calls this before
+    physical work in advance_first_interval and advance_successor_interval.
+    For migrated starts, advance_prepared_interval makes the same check.
     The two capture modules are imported, not only found, so inside the selected
     runtime its Loader runs their pin check now; capture_backend() then loads the pinned
     library and checks its sha256. This module itself imports without the capture route,

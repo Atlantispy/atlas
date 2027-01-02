@@ -2135,6 +2135,7 @@ class Stage2Wiring(unittest.TestCase):
              mock.patch.object(FID, '_ticks', return_value=()), \
              mock.patch.object(FID, 'pool_widths', return_value={'widths': {}}), \
              mock.patch.object(FID, 'samples_saved', return_value=nullcontext()), \
+             mock.patch('atlas_tectonics._private.integration.prepared_interval_driver.profile_folder'), \
              mock.patch('atlas_tectonics._private.codecs.compact_restart_patch.require_capture_route'), \
              mock.patch('atlas_shared.machine.resources_monitor.launch_load', return_value=0):
             advance = dict(guard=dummy_guard, record={}, save=lambda: None, query_checkpoints=None, finish=None)
