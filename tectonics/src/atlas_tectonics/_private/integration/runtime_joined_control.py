@@ -235,7 +235,7 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
     for callback in (cancel, before_advance, completed_observer):
         if callback is not None and not callable(callback):
             raise TypeError('Optional driver callbacks must be callable')
-    # Refused before any expensive work, like the ceilings below.
+    # Refused before any expensive work.
     ale_parallel = _interface_parallel_policy(ale_parallel)
     if native_directed_max_leaves is None:
         native_directed_max_leaves = force_control.native_directed_max_leaves
@@ -243,14 +243,6 @@ def _advance_current_interval(_fresh_mode, /, case, workflow, *, current, parent
         native_mask_max_leaves = force_control.native_mask_max_leaves
     if ale_max_leaves is None:
         ale_max_leaves = force_control.ale_max_leaves
-    for name, value in (('orientation_max_leaves', orientation_max_leaves),
-                        ('native_directed_max_leaves', native_directed_max_leaves),
-                        ('native_mask_max_leaves', native_mask_max_leaves),
-                        ('ale_max_leaves', ale_max_leaves),
-                        ('final_trace_max_leaves', final_trace_max_leaves),
-                        ('thermal_max_leaves', thermal_max_leaves)):
-        if type(value) is not int or value < 1:
-            raise ValueError(name+' must be an explicit positive integer work ceiling')
     budget, collar, funding = case['budget'], case['collar'], case['funding']
     sphere = case['source'][0]
     state, spatial_state, before_head = workflow.state, workflow.exterior_state, workflow.inspect()

@@ -19,7 +19,7 @@ import uuid
 
 from atlas_shared.execution.save_points import SavePointRefused, durable_replace, flush_file, ordinary_info
 from atlas_tectonics._private.codecs.compact_contracts import ContractError, SegmentRef, _sha, _uint
-from atlas_tectonics.integration.resources import canonical_json as canonical
+from atlas_tectonics.integration.resources import canonical_json as canonical, check_event
 
 CATALOG_SCHEMA = 'atlas.interval-catalog.v1'      # each entry lists every (interval, seal) it depends on
 RANGE_SCHEMA = 'atlas.interval-catalog.v2'        # each entry lists inclusive interval ranges; new runs
@@ -43,8 +43,7 @@ def tagged(tag, value):
 
 
 def check_cancel(cancel):
-    if cancel is not None and cancel.is_set():
-        raise InterruptedError('interval operation cancelled')
+    check_event(cancel, 'interval operation cancelled')
 
 
 def _checked_path(path, *, existing=False):

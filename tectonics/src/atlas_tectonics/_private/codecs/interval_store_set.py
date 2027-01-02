@@ -236,7 +236,7 @@ def _serial(method):
         with self._lock:
             try:
                 return method(self, *args, **kwargs)
-            except (InterruptedError, sqlite3.Error):
+            except (CancelledError, sqlite3.Error):
                 if hasattr(self, '_failed'):
                     self._failed = True
                 raise
@@ -1209,8 +1209,6 @@ class _SavedIdsIndex:
     def _cache_io(*, opening=False):
         try:
             yield
-        except InterruptedError:
-            raise
         except OSError as error:
             if (opening or error.errno in (errno.ENOSPC, getattr(errno, 'EDQUOT', -1))
                     or getattr(error, 'winerror', None) in (112, 39)):
@@ -1655,8 +1653,6 @@ class _SavedIdsIndex:
             try:
                 f = path.open('rb')
                 mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-            except InterruptedError:
-                raise
             except (OSError, MemoryError, OverflowError) as error:
                 _LOG.warning('Cannot map saved IDs: %s', error)
                 return False
@@ -1879,15 +1875,11 @@ class UnlistedCandidate:
             self._reference(owner)
             return owner
         token = cancel if cancel is not None else self._cancel
-        try:
-            for owner in range(self.interval):
-                self._poll_saved_cancel(cancel)
-                if self.stores._handle(owner, cancel=token, validate=False).value.contains(table, key):
-                    self._reference(owner)
-                    return owner
-        except (InterruptedError, CancelledError):
-            self._failed = True
-            raise
+        for owner in range(self.interval):
+            self._poll_saved_cancel(cancel)
+            if self.stores._handle(owner, cancel=token, validate=False).value.contains(table, key):
+                self._reference(owner)
+                return owner
         return None
 
     @contextmanager
@@ -2030,7 +2022,7 @@ class UnlistedCandidate:
 
     @_serial
     def seal(self, head, *, cancel=None):
-        self._writing(cancel)
+        self.check_usable(cancel=cancel)
         self._reference(head.root_key.interval)
         if head.array_bindings.root_key.interval != head.root_key.interval:
             self._reference(head.array_bindings.root_key.interval)

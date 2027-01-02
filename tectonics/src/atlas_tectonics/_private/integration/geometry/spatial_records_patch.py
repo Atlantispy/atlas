@@ -574,12 +574,6 @@ def restore_differential(header, arrays, budget, *, store, cancel=None, source_p
         return interval
 
 
-def publication_check(check, store, row, *, budget, cancel=None, source_producer=None):
-    def checked():
-        check()
-    return checked
-
-
 def advance_header(advance):
     if hasattr(advance, 'header'):
         owner = advance.header(fields=EXCHANGE_NAMES)

@@ -3,6 +3,11 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev865 - 2027-01-02
+
+- Interval stores now signal cancellation with `CancelledError` and refuse to seal a failed writer. Fresh intervals that start from saved state omit the unused initial admission worker count, width and decision from launch records. (#138)
+- Pressure calculations reuse the reservoir cells and decode fixed pressure values once per cut calculation. Regional publication, trace restoration and interval setup also do less repeated work. (#138)
+
 ## 0.1.0.dev864 - 2027-01-02
 
 - Interval writers can reuse a sorted index beside the store to find previously saved blocks and records. They rebuild missing portions from sealed intervals and search the files directly when the index cannot fit. (#138)

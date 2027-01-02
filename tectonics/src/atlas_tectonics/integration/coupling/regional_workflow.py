@@ -902,13 +902,13 @@ class CollarWorkflow:
     def _publish(self, parent, result, exterior_advance, *, differential_interval=None,
                  differential_partition=None, differential_solution=None, cancel=None):
         """One immutable successor for every supported paired operator route."""
-        duration_s = result.source_stage.source_audit.descriptor()['duration_s']
+        source_audit = result.source_stage.source_audit.descriptor()
         row = dict(schema=self._schema, workflow_id=self.workflow_id,
             key=self._key('successor', parent['key']), kind='successor', sequence=parent['sequence']+1,
             parent_key=parent['key'], parent_digest=_hash(parent), funding_id=self._funding.funding_id,
             native_state_id=result.state.native_state.result_id,
-            source_audit=result.source_stage.source_audit.descriptor(),
-            state=result.state.record(), advance=dict(duration_s=float(duration_s),
+            source_audit=source_audit,
+            state=result.state.record(), advance=dict(duration_s=float(source_audit['duration_s']),
                 source_audit_id=result.source_stage.source_audit.result_id,
                 flow_id=result.flow.result_id, transport_id=result.transport.result_id, heat_id=result.heat.result_id))
         if exterior_advance is not None:
@@ -957,9 +957,7 @@ class CollarWorkflow:
                     self._budget, store=self._store, source_producer=_COMPACT_SPATIAL.producer(self._collar), cancel=cancel,
                     support_source=support_source))
                 row.update(exterior_state=saved, exterior_advance=exchange)
-                self._store.put(row['key'], dict(payload, **blobs), row, publication_check=
-                                _COMPACT_RECORDS.publication_check(check, self._store, row, budget=self._budget, cancel=cancel,
-                                source_producer=_COMPACT_SPATIAL.producer(self._collar)),
+                self._store.put(row['key'], dict(payload, **blobs), row, publication_check=check,
                                 cancel=cancel, budget=self._budget)
         else:
             self._store.put(row['key'], payload, row, publication_check=check, cancel=cancel, budget=self._budget)

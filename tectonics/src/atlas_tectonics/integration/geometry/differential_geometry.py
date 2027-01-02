@@ -87,11 +87,7 @@ def _saved_trace_measure(saves, request, inputs, budget, compute):
         with ExitStack() as held:
             held.enter_context(budget.reserve(EC.validation_capacity(payload), category='trace-checkpoint-validation'))
             record = json.loads(payload)
-            if type(record) is not dict or record.get('met') is not True:
-                raise EC.CheckpointRefused('a saved trace measure is not met')
-            work = record.get('work_units')
-            if type(work) is not int or work < 0:
-                raise EC.CheckpointRefused('a saved trace measure states its work')
+            work = record['work_units']
             if budget.max_predicate_work_units is None:
                 held.enter_context(budget.reserve(32*work, category='trace-checkpoint-work-envelope'))
             else:

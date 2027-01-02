@@ -684,8 +684,10 @@ class PressureAndTransportSaves(unittest.TestCase):
                         tuple(min(c.lower_m[j] for c in cells) for j in range(3)),
                         tuple(max(c.upper_m[j] for c in cells) for j in range(3)),
                         cells[0].origin_m, cells[0].basis, budget=budget)
+                    pressure = reservoir.descriptor()
+                    reservoirs = tuple(V.CartesianCell.from_record(r, budget=budget) for r in pressure['excluded_cells'])
                     base_ext, base_cut_rec = P._cut_torque(
-                        interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
+                        interval, 'end', pressure, reservoirs, native_box, Q(10), Q(1),
                         sphere.network.plate_ids, Q(1), 64, budget, record=interval.record())
 
                     orig_dfa = G.enclose_differential_face_at
@@ -706,7 +708,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                         ) as csaves1:
                             with mock.patch.object(G, 'enclose_differential_face_at', side_effect=stop_dfa):
                                 P._cut_torque(
-                                    interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
+                                    interval, 'end', pressure, reservoirs, native_box, Q(10), Q(1),
                                     sphere.network.plate_ids, Q(1), 64, budget, record=interval.record(), endpoint_checkpoints=csaves1)
                     self.assertEqual(len(dfa_done), 2)
                     cstats1 = csaves1.family_stats('trace')
@@ -719,7 +721,7 @@ class PressureAndTransportSaves(unittest.TestCase):
                         budget=budget,
                     ) as csaves2:
                         resumed_ext, resumed_cut_rec = P._cut_torque(
-                            interval, 'end', reservoir.descriptor(), native_box, Q(10), Q(1),
+                            interval, 'end', pressure, reservoirs, native_box, Q(10), Q(1),
                             sphere.network.plate_ids, Q(1), 64, budget, record=interval.record(), endpoint_checkpoints=csaves2)
                         cstats2 = csaves2.family_stats('trace')
                     self.assertEqual((resumed_ext, resumed_cut_rec), (base_ext, base_cut_rec))

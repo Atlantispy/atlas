@@ -99,8 +99,8 @@ def _width(stage, allowance, load):
     return width
 
 
-# stage: the reading and booking its launch width was chosen from. One record per launch: the admission width opens
-# a launch and so a new record, which that launch's later pools (heat) join; an earlier launch's record is not touched.
+# Each launch opens its own decision record: initial_admission_workers for the root,
+# pool_widths for fresh intervals and heat_workers(opens_launch=True) for migrated restarts.
 LAUNCH_DECISIONS = {}
 
 
@@ -119,7 +119,7 @@ HEAT_START_SECONDS = 0.25    # the stretch the heat stage's own width choice mea
 def heat_workers(load=None, *, opens_launch=False, at_start=False):
     """The heat pool by the resources gate's launch rule; its per-call bound still applies.
 
-    ``opens_launch``: a restart sizes no admission pool, so its heat width opens the launch's record.
+    ``opens_launch``: a migrated restart opens the record here because it does not call pool_widths.
     ``at_start``: the choice made again as the heat stage begins, from a sample taken then. The launch's own
     decision stays in the record as 'heat-launch'; 'heat' is the one the stage ran at."""
     from atlas_shared.execution.process_meter import CHILD_START
@@ -151,16 +151,18 @@ def note_heat_width(record, configured):
     return again
 
 
-def pool_widths(load, admission):
+def pool_widths(load):
     """This launch's record of widths: the setting as given, its mode, the cores counted and their source, and each
     stage's width (heat, pressure and ale are added from their configured pools)."""
     from atlas_shared.machine import resources_monitor as MON
     from atlas_shared.machine import resources_gate as RG
+    global LAUNCH_DECISIONS
+    LAUNCH_DECISIONS = {}
     machine = MON.reading(load)
-    widths = RG.widths_record(machine, RG.setting(machine), {'admission': admission})
+    widths = RG.widths_record(machine, RG.setting(machine), {})
     widths['launch_load'] = load
-    # Measurement only. The series is taken once per launch, after the widths that use ``load`` were chosen from
-    # it; ``decisions`` is this launch's own record, which its heat pool joins when it is sized during admission.
+    # Measurement only. The series is taken once per launch. The heat pool joins this
+    # launch's decision record when it is sized during admission.
     widths['launch_load_series'] = None if load is None else MON.load_series(load)
     widths['decisions'] = LAUNCH_DECISIONS
     return widths
@@ -368,8 +370,7 @@ def advance_first_interval(m, *, store, expected_root, budget, artifacts, phase,
     record['heat_workers_strict'] = m.J.I.F.FUNCTIONS.PARALLEL.strict()     # a value other than unset, '' or 1 refuses
     from atlas_shared.machine import resources_monitor as MON
     load = MON.launch_load()    # this launch's one CPU sample, shared by its pools
-    record['initial_admission_workers'] = width = initial_admission_workers(load)    # this launch's own width (Q-1)
-    record['pool_widths'] = pool_widths(load, width)    # effective width per stage and its source
+    record['pool_widths'] = pool_widths(load)    # effective width per stage and its source
 
     def observe_heat_width(configured):
         again = note_heat_width(record, configured)
@@ -475,8 +476,7 @@ def advance_successor_interval(m, *, store, expected_root, lineage, budget, arti
     record['heat_workers_strict'] = m.J.I.F.FUNCTIONS.PARALLEL.strict()     # a value other than unset, '' or 1 refuses
     from atlas_shared.machine import resources_monitor as MON
     load = MON.launch_load()    # this launch's one CPU sample, shared by its pools
-    record['initial_admission_workers'] = width = initial_admission_workers(load)    # this launch's own width (Q-1)
-    record['pool_widths'] = pool_widths(load, width)    # effective width per stage and its source
+    record['pool_widths'] = pool_widths(load)    # effective width per stage and its source
     with samples_saved(), guard.check3.forward(budget, [name for _, name in _stages(m)
                                       if name != 'actual-differential-geometry']), \
             admission(m, budget=budget, artifacts=artifacts, phase=phase, launch_load=load, start_state=False,

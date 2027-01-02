@@ -111,10 +111,6 @@ def continuation_pressure_force(case, workflow, prepared_control, *, force_contr
     The actual current state arguments must replace the initial case['state']
     and owner.initial_state in the caller's next PreparedDifferentialIteration.
     """
-    for name, value in (('pressure_max_leaves', pressure_max_leaves),
-                        ('current_trace_max_leaves', current_trace_max_leaves)):
-        if type(value) is not int or value < 1:
-            raise ValueError(name+' must be an explicit positive integer work ceiling')
     budget, native, collar, funding = (case[k] for k in ('budget', 'native', 'collar', 'funding'))
     before = workflow.inspect()
     state, spatial_state = workflow.state, workflow.exterior_state

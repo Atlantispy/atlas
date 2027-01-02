@@ -161,12 +161,9 @@ def _cut_faces(boxes, native_box, budget):
                         yield V.CartesianCell(tuple(lo), tuple(hi), box.origin_m, box.basis, budget=budget), axis, end
 
 
-def _pressure_torque_polynomials(face, pressure):
+def _pressure_torque_polynomials(face, p0, gradient, anchor):
     """Torque of +p*n_reservoir on the adjacent active material, exactly."""
     origin, eu, ev, normal, _ = face
-    p0 = W._decode(pressure['pressure_at_origin_pa'])
-    gradient = tuple(map(W._decode, pressure['gradient_pa_m']))
-    anchor = tuple(map(W._decode, pressure['origin_world_m']))
     affine = {(0, 0): p0+O._dot(gradient, tuple(a-b for a, b in zip(origin, anchor))),
               (1, 0): O._dot(gradient, eu), (0, 1): O._dot(gradient, ev)}
     crosses = {power: O._cross(vector, normal) for power, vector in
@@ -182,10 +179,9 @@ def _pressure_torque_polynomials(face, pressure):
     return tuple(result)
 
 
-def _cut_torque(geometry, endpoint, pressure, native_box, radius, support_radius,
+def _cut_torque(geometry, endpoint, pressure, reservoirs, native_box, radius, support_radius,
                 plates, width, max_leaves, budget, *, record, endpoint_checkpoints=None):
-    boxes = tuple(V.CartesianCell.from_record(r, budget=budget) for r in pressure['excluded_cells'])
-    faces = tuple(_cut_faces(boxes, native_box, budget))
+    faces = tuple(_cut_faces(reservoirs, native_box, budget))
     layer = V.RadialLayer(radius, 0, radius-support_radius, budget=budget)
     limit = width/max(1, len(faces)*len(plates))
     result = [[(Q(0), Q(0)) for _ in range(3)] for _ in plates]
@@ -196,8 +192,11 @@ def _cut_torque(geometry, endpoint, pressure, native_box, radius, support_radius
     limit_text = G._qtext(limit) if endpoint_checkpoints is not None else None
     read = G.FaceRead(geometry, budget, record)
     try:
+        p0 = W._decode(pressure['pressure_at_origin_pa'])
+        gradient = tuple(map(W._decode, pressure['gradient_pa_m']))
+        anchor = tuple(map(W._decode, pressure['origin_world_m']))
         for cell, axis, end in faces:
-            polynomials = _pressure_torque_polynomials(W._face(cell, axis, end), pressure)
+            polynomials = _pressure_torque_polynomials(W._face(cell, axis, end), p0, gradient, anchor)
             cell_rec = cell.record() if endpoint_checkpoints is not None else None
             poly_key = G._canonical_polys(polynomials) if endpoint_checkpoints is not None else None
             for j, plate in enumerate(plates):
@@ -453,7 +452,7 @@ def differential_pressure_forcing(sphere, network, geometry, funding, collar, st
                     for target, values in ((full, force), (owned, removed), (reservoir_removed, reservoir_wall)):
                         target[order[plate]] = [C._add(a, C._scale(b, sign)) for a, b in zip(target[order[plate]], values)]
                 certificates.append(certificate)
-            external, cut_records = _cut_torque(geometry, endpoint, pressure, native_box, radius, rc,
+            external, cut_records = _cut_torque(geometry, endpoint, pressure, reservoirs, native_box, radius, rc,
                 network.plate_ids, width/8, max_leaves, budget, record=geometry_record, endpoint_checkpoints=endpoint_checkpoints)
             geometry_record = None
             release_geometry()
