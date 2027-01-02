@@ -143,7 +143,7 @@ class DebugRun(unittest.TestCase):
             record['science'] = {'heat': sum(range(10))}
             save()
 
-        def write(path, record):
+        def write(path, record, *, durable):
             path.write_text(json.dumps(record), encoding='utf8')
         guard = SimpleNamespace(budget=None, check=lambda force: None, close=lambda: None)
         sources = SimpleNamespace(module=lambda name: SimpleNamespace(ContinuationGuard=lambda *a, **k: guard,
