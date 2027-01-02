@@ -5,8 +5,8 @@ A package change continuation, which resumes no producer part way, still takes n
 Fast-loop r39 = r38 (e67f5afe) + design diffgeom-phase-optimisation-r1 section MA (G3, G6, G7, G13): the
   package's machine monitor and resources gate, loaded by path from the package root the chain runs, replace
   the driver's own copies. A start waits for the gate's start_need (was gate_bytes, the same bytes); free memory
-  is the monitor's; the launch's core reading is one monitor reading over cores_sample_seconds, its free cores the
-  physical cores less the busy logical CPUs (the halved idle count and the GetSystemTimes branch go); CHECK3
+  is the monitor's. Launches no longer sample cores. The optional legacy cores_sample_seconds is ignored.
+  The halved idle count and GetSystemTimes branch are gone. CHECK3
   holds the guard to the limits its own receipt records and the floor to the gate's (the 12 GiB and 1 GiB go).
 Fast-loop r38 = r37 (18c7cfa7) + design driver-r38-heat-width-r1 (0edbd2d9; decisions 1548-1550): the heat pool's
   width is the launch's own. check_pool takes the width the run recorded and requires every kept call to have run under it. The
@@ -425,7 +425,7 @@ MAPPED = ('cand-r1 pool 6402bfca3fa7a4ff8d71187fbf91db4cf997d84ba42233f3570768b0
           're-verified against pool r4 144c6386012b2e4aec9c5d5cb8658df06925cb216265a77573343fa3f886aeb3 (cand-r5)')
 FIELDS = {'schema', 'python', 'interpreter', 'package', 'pth', 'delivery', 'entries', 'routes', 'layout_check',
           'environment', 'profile', 'journal_directory', 'bookings', 'heat_workers', 'heat_pool', 'ram_wait_seconds',
-          'ram_poll_seconds', 'cores_sample_seconds', 'check3', 'resume_from',
+          'ram_poll_seconds', 'check3', 'resume_from',
           'issue_record', 'continuation', 'resume_release', 'capture', 'record_failed_steps'}
 CAPTURE_FAILURE = 'thermal-mesh-failure-01.json.gz'      # JC:406: the joined control's END failure record (run-interval)
 CAPTURE_ERROR = 'issued closure or partition identity differs'          # PRV:151: the provider's own id refusal
@@ -1681,13 +1681,6 @@ def machine_modules(config):
         _machine[key] = shared_modules(root, ('atlas_shared.machine.resources_monitor',
                                               'atlas_shared.machine.resources_gate'))
     return _machine[key]
-
-
-def machine_at_launch(config):
-    """One monitor reading over the configured sample and its free cores by the one rule; journaled, read by none."""
-    MM, RG = machine_modules(config)
-    machine = MM.reading(seconds=config['cores_sample_seconds'])
-    return {**machine, 'free_cores': RG.free_cores(machine, machine['physical_cores'])}
 
 
 def wait_for_ram(MM, need, limit, poll):
@@ -3790,7 +3783,6 @@ class Chain:
             entry['ram_wait_seconds'], entry['free_ram_at_launch'] = wait_for_ram(
                 MM, RG.start_need(launch_peak), self.config['ram_wait_seconds'], self.config['ram_poll_seconds'])
             entry['start_gate_bytes'] = RG.start_need(launch_peak)
-        entry['free_cores_at_launch'] = machine_at_launch(self.config)
         entry['start_utc'] = utc()
         self.journal['unfinished_step'] = name
         self.journal['steps'].append(entry)
@@ -4209,7 +4201,6 @@ class Chain:
             record['ram_wait_seconds'], record['free_ram_at_launch'] = wait_for_ram(
                 MM, RG.start_need(pair), self.config['ram_wait_seconds'], self.config['ram_poll_seconds'])
             record['start_gate_bytes'] = RG.start_need(pair)
-            record['free_cores_at_launch'] = machine_at_launch(self.config)
             record['start_utc'] = utc()
             producer = start('producer', producer_argv, run, producer_name,
                              [*self.earlier_save_words(mode), *measurements,
@@ -4643,7 +4634,7 @@ def load_config(path, pin):
     """Closed configuration: every member and nested member named, typed and pinned before any step runs."""
     config, digest = read_json(path, pin)
     shape(config, FIELDS | ({'overlap', 'keep_query_leftovers', 'stop_after', 'intervals', 'open_proofs',
-                             'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root',
+                             'takes_resumed_measurements', 'adopted_interval_one_sha256', 'save_root', 'cores_sample_seconds',
                             'pth_substitution', 'diagnostic_captures', 'full_core', 'data_only'} & set(config)),
           'the configuration')                                       # o4, MSS, r20, r21: optional
     require(config['schema'] == CONFIG_SCHEMA, f'configuration schema is not {CONFIG_SCHEMA}')
@@ -4735,7 +4726,7 @@ def load_config(path, pin):
     # r38: decision 1044's standard count, compared with nothing; the launch's
     # own width is in the pool record (check_pool).
     require(type(config['heat_workers']) is int and config['heat_workers'] >= 2, 'heat_workers must be an integer >= 2')
-    for name in ('ram_wait_seconds', 'ram_poll_seconds', 'cores_sample_seconds'):
+    for name in ('ram_wait_seconds', 'ram_poll_seconds'):
         require(type(config[name]) in (int, float) and 0 < config[name] <= sys.float_info.max,
                 f'{name} must be a positive finite number')
     if config['resume_from'] is not None:

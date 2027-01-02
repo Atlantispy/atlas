@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev880 - 2027-01-02
+
+### Optimisations
+
+- The chain driver skips the CPU sample before launching a step or overlapping pair. Existing configurations can keep `cores_sample_seconds`. New journal entries omit `free_cores_at_launch`. Memory gates and worker selection rules are unchanged. (#138)
+
 ## 0.1.0.dev879 - 2027-01-02
 
 ### Heat restart

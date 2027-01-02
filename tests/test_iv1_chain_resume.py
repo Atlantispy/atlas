@@ -826,7 +826,6 @@ def _build_home(tmp_root: Path, *, version='0.1.0', runtime_tag='rt-v1', interva
         'heat_pool': {'member': 'atlas_tectonics/_private/pool.py', 'sha256': _sha_file(pkg['pool'])},
         'ram_wait_seconds': 2,
         'ram_poll_seconds': 0.05,
-        'cores_sample_seconds': 0.01,
         'check3': {'reader': {'path': str(check3_reader), 'sha256': check3_sha},
                    'heat_phases': list(iv1_chain.CHECK3_PHASES), 'clock': iv1_chain.CHECK3_CLOCK},
         'resume_from': None,
