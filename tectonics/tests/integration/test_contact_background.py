@@ -220,8 +220,8 @@ class Axis(unittest.TestCase):
     def terms(self, age, ridge=0, trench=0, *, ln_k=-801., returned=RETURNED):
         def row(kind, contrast, fastest):
             slow = Q(1) if age == 2 else fastest                # the most is what counts for the way, the sum for the heat
-            return dict(top_history=[_enc(v) for v in (fastest, slow)[:age]],
-                        layer=dict(kind=kind, T_low=_enc(Q(1000)), T_high=_enc(Q(1000+contrast)), fastest_m=_enc(fastest), age=age,
+            return dict(layer=dict(kind=kind, T_low=_enc(Q(1000)), T_high=_enc(Q(1000+contrast)), fastest_m=_enc(fastest), age=age,
+                                   travel_m=_enc(sum((fastest, slow)[:age])),
                                    ring=[_enc(Q(5711000)), _enc(Q(6371000))]))
         contacts = dict(ridge=row('ridge', ridge, Q(34)), trench=row('trench', trench, Q(68)))
         found = bg.axis_terms(contacts, 'trench', ln_k, returned)

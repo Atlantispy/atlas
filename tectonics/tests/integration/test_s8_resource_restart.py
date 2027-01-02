@@ -404,7 +404,13 @@ class Block13CollarResourceCover(unittest.TestCase):
         with _ResizableLease(budget, category='s8-moving-contacts') as prod_lease, ExitStack() as stage_inputs:
             options = dict(walls={'g': {'field': trial}})
             if scored:
-                stage_inputs.enter_context(mock.patch.object(contact_tiles, 'from_stage', return_value=trial))
+                from atlas_tectonics.integration.coupling.regional_inventory import _width
+
+                def from_stage(*args, **kwargs):
+                    observed['held'] = prod_lease.count
+                    return trial
+
+                stage_inputs.enter_context(mock.patch.object(contact_tiles, 'from_stage', side_effect=from_stage))
                 stage_inputs.enter_context(mock.patch.object(contact_build, 'background_gate', return_value=(None, {})))
                 shares = stage_inputs.enter_context(mock.patch.object(contact_shares, 'shares', wraps=contact_shares.shares))
                 options = dict(walls={'g': dict(donor_contrast_k=Q(100), cell_contrast_k=Q(100))},
@@ -435,7 +441,9 @@ class Block13CollarResourceCover(unittest.TestCase):
                     term = judge.call_args.args[0][None, 'cell', key]['terms']['shares']
                     self.assertGreater(term.interval_j, 0)
                     self.assertFalse(term.bound)  # only one contact
-                self.assertLess(prod_lease.count, observed['prod_count'])
+                state = proved['g']['post_record']['layers']['trench']['score_ref']
+                self.assertLess(observed['held'], observed['prod_count'])
+                self.assertEqual(prod_lease.count, observed['held'] + _width(state))
             else:
                 self.assertEqual(prod_lease.count, observed['prod_count'])
         del trial.solved

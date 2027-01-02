@@ -403,10 +403,8 @@ def axis_terms(contacts, opening, ln_k, returned):
         own = area*turned*mean+ends
     area, wedge, ends, own = (Q(float(value)) for value in (area, wedge, ends, own))
     found, least = {}, Q(sys.float_info.min)
-    for name, other in zip(contacts, reversed(contacts), strict=True):
-        (here, fed, kind), (there, given, giver) = (
-            (_q(row['layer']['T_high'])-_q(row['layer']['T_low']), sum(map(_q, row['top_history'])), row['layer']['kind'])
-            for row in (contacts[name], contacts[other]))
+    rows = [(_q(layer['T_high'])-_q(layer['T_low']), _q(layer['travel_m']), layer['kind']) for layer in layers]
+    for name, (here, fed, kind), (there, given, giver) in zip(contacts, rows, rows[::-1], strict=True):
         rest = 4*HEAT_CAPACITY*returned+(2 if name == opening else 3)*least
         crossing = there*(wedge+(given*area if giver == 'ridge' else 0))+here*own
         found[name, 'crossing', None] = Term(*[HEAT_CAPACITY*crossing+rest]*2)

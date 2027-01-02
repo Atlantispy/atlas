@@ -3,6 +3,12 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev848 - 2027-01-01
+
+### Optimisations
+
+- Scoring a moving contact continues from the accurate solution saved in the interval before, instead of repeating it from the contact's birth. Saved contact records gain that solution. (#138)
+
 ## 0.1.0.dev847 - 2027-01-01
 
 ### Optimisations

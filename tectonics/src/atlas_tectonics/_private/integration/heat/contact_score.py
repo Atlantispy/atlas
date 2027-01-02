@@ -26,6 +26,7 @@ from threadpoolctl import threadpool_limits
 from atlas_tectonics.integration.heat.mimetic_heat import _enc, _q
 from atlas_tectonics.mechanics.pressure_midpoint_values import _add, _scale
 from .contact_layer import DIFFUSED, HEAT_CAPACITY, Refused, moments
+from .contact_profile import _pack, _unpack
 
 SPACE, TIME, SHARE = 16, 8, 15                      # degrees
 ROUND = 2.**-45                                     # more than 250 roundings, no sum here has half as many
@@ -301,11 +302,20 @@ def _spread(y):
         return float(Decimal('.5')+total/Decimal('3.14159265358979323846264338327950288').sqrt())
 
 
-def reference(record, tops, watch=None):
+def saved(layer, top):
+    """JSON from which `reference` goes on, bit for bit. ``top`` is the last interval's travel, as encoded already."""
+    axes = np.argsort(layer.w[0].strides)[::-1]     # later sums follow the order in memory, to the last bit
+    return dict(top=top, half=layer.mesh.edges[layer.mesh.mid+1:].tolist(), axes=axes.tolist(),
+                w=[_pack(v.transpose(axes)) for v in layer.w], area=float(layer.area).hex(),
+                sunk=[list(map(_enc, layer.sunk[0])), [float(v).hex() for v in layer.sunk[1]]])
+
+
+def reference(record, tops, watch=None, prior=None):
     """Bounds of a whole contact's true heat, J, in each interval and since birth, for a record as it was at birth and
     the plates' relative motion in each interval, m at the outer radius.
 
-    ``watch`` gets the solved layer as it is at the end, for `contact_shares.shares`."""
+    ``watch`` gets the solved layer as it is at the end, for `contact_shares.shares`. With ``prior``, from `saved`,
+    ``tops`` are only the intervals since, and ``record`` is as it is after them."""
     ridge, moment = record['kind'] == 'ridge', moments(record)
     left, right = _q(record['T_L']), _q(record['T_R'])
     new = _q(record['T_new']) if ridge else left
@@ -327,9 +337,24 @@ def reference(record, tops, watch=None):
         spare = moment(0)[1]*Q((off+ROUND*float(modes[1].sum()))*(1+1e-11))     # and for adding up the area
         return _scale(_add(total, (-spare, spare)), HEAT_CAPACITY*unit)
 
-    rows, travel, last = [], Q(0), {}
+    rows, travel, done, last, previous = [], Q(0), 0, {}, None
+    if prior:
+        done, travel, previous = record['age']-len(tops), _q(record['travel_m'])-sum(tops), _q(prior['top'])
+        back = np.argsort(prior['axes'])
+        layer.mesh, layer.area = _Mesh(*prior['half']), float.fromhex(prior['area'])
+        layer.w = tuple(_unpack(v).transpose(back) for v in prior['w'])
+        layer.sunk = np.array([list(map(_q, prior['sunk'][0])), list(map(float.fromhex, prior['sunk'][1]))])
+
+    def since_birth():
+        now = dict(transfer=(layer.crossed(), -travel*(new-right)/unit/2 if ridge else Q(0)))
+        if not ridge:
+            now['sink'] = layer.sunk.copy(), Q(0)
+        return now
+
     with threadpool_limits(1):                      # more threads change the last bits
-        for age, top in enumerate(tops, 1):
+        if prior:
+            last = since_birth()
+        for age, top in enumerate(tops, done+1):
             speed, before = float(top), layer.area
             late = _Mesh(*next(half for most, half in _LATE if age <= most))
             if age == 1:
@@ -339,22 +364,19 @@ def reference(record, tops, watch=None):
                     layer.conduct(speed, _Mesh(*half), _growing(start, end))
                     start = end
                 layer.conduct(speed, late, _growing(start, 1.))
-            elif top == tops[age-2]:
+            elif top == previous:
                 layer.conduct(speed, late, _KEPT)
             else:
                 layer.conduct(speed, late, _CHANGED)
             travel += Q(top)
-            now = dict(transfer=(layer.crossed(), -travel*(new-right)/unit/2 if ridge else Q(0)))
-            if not ridge:
-                now['sink'] = layer.sunk.copy(), Q(0)
-            row = {}
+            now, row = since_birth(), {}
             for name, (modes, more) in now.items():
                 row[name+'_since_birth_j'] = joules(modes, layer.area, more)
-                old, less = last.get(name, (np.zeros_like(modes), Q(0)))
+                old, less = last.get(name) or (np.zeros_like(modes), Q(0))
                 off = layer.area+(before if name == 'transfer' and age > 1 else 0.)
                 row[name+'_reference_j'] = joules(np.array([modes[0]-old[0], modes[1]+old[1]]), off, more-less)
             rows.append(row)
-            last = now
+            last, previous = now, top
     if watch:
         watch(layer)
     return rows

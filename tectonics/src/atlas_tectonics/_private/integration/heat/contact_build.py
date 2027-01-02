@@ -682,12 +682,14 @@ def build(group, graph, index, home, faces, names, coldest, walls=None, *, cuts=
         layers[name] = dict(row, layer=layer, axis=[_enc(v) for v in axis], turned=_enc(turned))
         for key in contact_background.KEPT:                     # it was for an earlier interval
             layers[name].pop(key, None)
-        tops = [*layers[name].pop('top_history', ()), _enc(top)]
-        if len(tops) == layer['age'] <= 2:      # `contact_shares` covers no more
-            layers[name]['top_history'] = tops
+        travel = _enc(top)
+        # What `contact_score.reference` has still to solve. A save from before this list can't start one.
+        tops = layers[name].pop('top_history', None if old['age'] else ())
+        if tops is not None and ('score_ref' in row or len(tops) < 2):      # without a state, `contact_shares` covers no more
+            layers[name]['top_history'] = [*tops, travel]
         charged[name] = {key: _enc(value) for key, value in heat.items()
                          if key in ('transfer_j', 'sink_j') or key.endswith(('_error_j', '_estimate_j'))}
-        charged[name]['top_m'] = tops[-1]
+        charged[name]['top_m'] = travel
         if explicit:
             charged[name]['collar_y_half'] = collar_y_half
         if old['kind'] == 'ridge':
@@ -891,8 +893,7 @@ def shares_certification(layers, group, contacts, rates):
     rows = list(contacts.values())
     age, axes = rows[0]['layer']['age'], [row['axis'] and list(map(_q, row['axis'])) for row in rows]
     if (age not in (1, 2) or not all(axes)
-            or any(row['layer']['age'] != age or len(row.get('top_history', ())) != age
-                   or tuple(map(_q, row['layer']['ring'])) != (5711000, 6371000) for row in rows)
+            or any('top_history' not in row or tuple(map(_q, row['layer']['ring'])) != (5711000, 6371000) for row in rows)
             or any(a*d != b*c for other in axes[1:] for (a, b), (c, d) in combinations(zip(axes[0], other, strict=True), 2))):
         return False, False
     if (len(rows) != 2 or layers['retired'] or len(layers['active']) != 1 or 'equal_joins' not in group
@@ -1222,18 +1223,23 @@ def produce(layers, graph, *, mesh, cell_map, transfer_index, triggers_by_pair, 
                 births = {cell: plate_births[home[cell]] for cell in proof['group_fields']['capacity_j_k']
                           if home.get(cell) in plate_births}
                 profiling.checkpoint('s8-contact-setup')
+                scored_at = None if lease is None else lease.count
                 proof['pending_score'] = contact_prefix.prepare(
                     proof, trial, transfer_index[4], cell_map, terms={}, previous=previous,
                     cell_contrast_k=wall['cell_contrast_k'],
                     origin_rounding_k=origins.cell_err_k if explicit else inherited,
                     share_inputs=share_inputs, certification=certification, plate_births=births,
-                    budget=trial_budget, graph=graph, background_ln_k=background_ln_k)
+                    budget=trial_budget, graph=graph, background_ln_k=background_ln_k, lease=lease)
                 profiling.checkpoint('s8-contact-prepare-rest')
+                for name, state in proof['pending_score'].pop('score_refs').items():
+                    post['layers'][name].update(score_ref=state, top_history=[])
                 # One opening owns the score. Keep exact inputs only through the heat step.
                 proof['pending_score'].update(
                     prior_unscored_mesh_k=None if prior_mesh is None else _q(prior_mesh),
                     donor_births=origins.birth_temperature_k, end_volume_m3=origins.end_volume_m3,
                     reservoirs=tuple(c for c in origins.retained_origins if c not in origins.birth_temperature_k))
+                if lease is not None:
+                    held += lease.count-scored_at       # the states stay in the proof. The workflow prices that next
             proved[key] = proof
         except Refused as error:
             refused[key] = [str(error)]

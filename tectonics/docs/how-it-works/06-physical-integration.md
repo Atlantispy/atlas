@@ -1740,7 +1740,8 @@ preparation overlap does not establish full-interval performance or physical acc
 ### Solve the composed heat step
 
 The opening's `wall_restart` carries the preceding field, limits and stock
-into the next solve. The group keeps its score prefix and `unscored_mesh_k`
+into the next solve. Each scored contact's `score_ref` carries its reference
+solution, and `top_history` lists only the travels since. The group keeps its score prefix and `unscored_mesh_k`
 for cells outside that prefix. The next interval consumes both before
 recording its own scores.
 

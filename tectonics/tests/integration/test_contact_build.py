@@ -1079,7 +1079,7 @@ class Build(unittest.TestCase):
                     self.assertLess(off, 1e-3*abs(exact))
                     self.assertLess(abs(float(_q(plate.get(cell, _enc(Q(0))))/HEAT_CAPACITY)-exact), 1e-3*abs(exact)+2*off)
             scored = lambda proof, certified=True, cells=home, budget=budget: contact_prefix._shares(
-                dict(proof, group_fields=dict(capacity_j_k=cells)), proof['share_inputs'], (True, certified), (), budget, {})
+                dict(proof, group_fields=dict(capacity_j_k=cells)), proof['share_inputs'], (True, certified), (), budget, {}, {})
             terms = scored(done)
             self.assertEqual({term['shares'].bound for term in terms.values()}, {True})
             if kind == 'ridge':
@@ -1602,7 +1602,7 @@ class Produce(unittest.TestCase):
                      headroom=(Q(1), Q(0)), share_inputs='faces')
         with (patch.object(contact_tiles, 'from_stage', return_value=SimpleNamespace(limits={}, opening='ridge')) as stage,
               patch.object(contact_build, 'build', return_value=proof) as built,
-              patch.object(contact_prefix, 'prepare', return_value={}) as prepare,
+              patch.object(contact_prefix, 'prepare', side_effect=lambda *_, **__: dict(score_refs={})) as prepare,
               patch.object(contact_build, 'background_gate', return_value=(-1500., dict(kept=1))),
               patch.object(contact_build, 'shares_certification', side_effect=[(True, True), (True, False)]) as certify,
               patch.object(_ResizableLease, 'resize', autospec=True, side_effect=_ResizableLease.resize) as resize):

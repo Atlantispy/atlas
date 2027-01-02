@@ -114,10 +114,12 @@ def _carry(name, kind, parts, booked, rows, match):
     return total if complete else None
 
 
-def _shares(built, inputs, certification, collar, budget, refs, *, boxes=None):
+def _shares(built, inputs, certification, collar, budget, refs, states, *, lease=None, boxes=None):
     """`contact_shares` for the scored plate cells, as `contact_build.shares_certification` allows: nothing, an estimate
-    or a bound. ``refs`` gets each contact's true heat in this interval, as `contact_score.reference` bounds it.
+    or a bound. ``refs`` gets each contact's true heat in this interval, as `contact_score.reference` bounds it,
+    and ``states`` what the next one goes on from. ``lease`` grows by what ``states`` takes, and the caller settles that.
     Keep only the padded bounds and displaced volume for `plate_terms` after the shell scratch lease ends."""
+    from atlas_tectonics.integration.coupling.regional_inventory import _width
     from . import contact_cells, contact_score, contact_shares
 
     contacts = built['post_record']['layers']
@@ -135,10 +137,17 @@ def _shares(built, inputs, certification, collar, budget, refs, *, boxes=None):
         solved = {}
         with hold(5*4*16*20*15**2*16):
             for name, row in contacts.items():
-                def keep(layer, name=name):
+                history = row['top_history']
+
+                def keep(layer, name=name, top=history[-1]):
                     solved[name] = (SimpleNamespace(mesh=layer.mesh, w=(layer.w[0],), right=layer.right, area=layer.area,
                                                     unit=layer.unit), *inputs[name][:2])
-                refs[name] = contact_score.reference(row['layer'], [_q(v) for v in row['top_history']], watch=keep)[-1]
+                    with hold(4*layer.w[0].nbytes + 65536):     # one array's text, the next one's Base64 and text, and the sums
+                        states[name] = contact_score.saved(layer, top)
+                        if lease is not None:
+                            lease.resize(lease.count + _width(states[name]))
+                refs[name] = contact_score.reference(row['layer'], list(map(_q, history)), watch=keep,
+                                                     prior=row.get('score_ref'))[-1]
         # Keep the bodies covered from their construction through the final rim sums.
         bodies = {}
         if rounds:
@@ -230,13 +239,14 @@ def _cell_background(built, collar, ln_k, returned, plate_births, *, opening=Non
 
 
 def prepare(built, trial, rocks, cell_map, *, terms, cell_contrast_k, origin_rounding_k, share_inputs,
-            certification, plate_births, budget, graph, previous=(), background_ln_k=None):
+            certification, plate_births, budget, graph, previous=(), background_ln_k=None, lease=None):
     """Collect one opening's terms while its live face and port views are available.
 
     Keep unmatched rows alongside the result. Only an accepted interval's
     encoded records can be the next interval's previous input.
     ``background_ln_k`` is what `contact_build.background_gate` found. ``plate_births`` has the temperature at birth, K,
     of the plate of each scored cell outside the collar. ``graph`` is the interval's, for `contact_left_out`.
+    ``score_refs`` of the result go into the contacts' records, and ``lease`` already holds them.
     """
     from . import contact_background, contact_left_out, contact_motion, contact_reach, contact_remap, contact_score
     from .contact_later_tile_bound import later_tile_terms
@@ -258,8 +268,8 @@ def prepare(built, trial, rocks, cell_map, *, terms, cell_contrast_k, origin_rou
     by_name[None] = contact_reach.cell_terms(layer, flows, fields, collar, some=some)
     for causes in by_name[None].values():
         causes.update(outside=covered, streams=covered)
-    refs, boxes = {}, {}
-    shares = _shares(built, share_inputs, certification, collar, budget, refs, boxes=boxes)
+    refs, states, boxes = {}, {}, {}
+    shares = _shares(built, share_inputs, certification, collar, budget, refs, states, lease=lease, boxes=boxes)
     plates = contact_reach.plate_terms(layer, flows, fields, rock.faces, collar, some=some, boxes=boxes)
     # A bound share and the full field residual cover what remains in an enclosed plate cell.
     # Flat retries and missing shells keep both collar-wide charges.
@@ -352,7 +362,8 @@ def prepare(built, trial, rocks, cell_map, *, terms, cell_contrast_k, origin_rou
             wall_in[second] = wall_in.get(second, 0) + heat
     return dict(rock_bounds_k=trial.limits.rock, wall_in_j={c: w for c, w in wall_in.items() if w},
                 rows=rows, supports=current, before=match.before, lost=len(match.lost),
-                missing=len(match.missing), faces=owners, background=after, plate_births=plate_births)
+                missing=len(match.missing), faces=owners, background=after, plate_births=plate_births,
+                score_refs=states)
 
 
 def background(pending, record):
