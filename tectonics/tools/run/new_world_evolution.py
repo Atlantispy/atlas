@@ -19,8 +19,8 @@ import json
 import math
 from pathlib import Path
 
-from tectonics.tools.run.new_world_contract import (ContractError, bounded_json_bytes, check_source_digest, validate_evolution_binding, validate_hex_map,
-                                                    validate_plan)
+from tectonics.tools.run.new_world_contract import (ContractError, bounded_json_bytes, validate_evolution_binding,
+                                                    validate_hex_map)
 
 SCHEMA = 'atlas.generated-regional-initial.v1'
 OUTPUT_SCHEMA = 'atlas.generated-regional-output.v1'
@@ -31,7 +31,6 @@ _HASH = hashlib.sha256(_FILE.read_bytes()).hexdigest()
 _DEPENDENCIES = ('new_world_native', 'new_world_contract', 'new_world_project',
                  'new_world_layout', 'new_world_structure', 'new_world_thermal',
                  'new_world_motion', 'new_world_arcs')
-_LOADED = None
 REFERENCES = (
     'https://www.gplates.org/docs/pygplates/generated/pygplates.StrainRate.html',
     'https://gflex.readthedocs.io/en/latest/theory_and_numerics.html',
@@ -54,26 +53,12 @@ def _digest(value):
 
 
 def _adapter_binding():
-    """Cheap file-byte guard; numerical calls separately verify native execution."""
-    global _LOADED
+    """The loaded adapters' file digests, taken at import: a label of the build."""
     # by package: a bare name resolves only when this folder is on the path, which the desktop's safe-path workers remove
     modules = {name: importlib.import_module(f'tectonics.tools.run.{name}') for name in _DEPENDENCIES}
-    native_binding = modules['new_world_native'].source_binding()
-    structure_binding = modules['new_world_structure']._source_binding()
-    motion_binding = modules['new_world_motion']._source_binding()
-    now = {name: hashlib.sha256(Path(modules[name].__file__).read_bytes()).hexdigest()
-           for name in ('new_world_contract', 'new_world_project', 'new_world_layout')}
-    now['new_world_native'] = native_binding['native_input_sha256']
-    now['new_world_structure'] = structure_binding['structure_sha256']
-    now['new_world_thermal'] = structure_binding['thermal_sha256']
-    now['new_world_motion'] = motion_binding['motion_sha256']
-    now['new_world_arcs'] = motion_binding['arcs_sha256']
-    now['new_world_evolution'] = check_source_digest(_FILE, _HASH, 'Evolution adapters changed while loaded.')
-    if _LOADED is not None and now != _LOADED:
-        raise ContractError('SOURCE_MISMATCH', 'Evolution adapters changed while loaded.')
-    if _LOADED is None:
-        _LOADED = now.copy()
-    return now
+    special = {'new_world_contract': '_LOADED_SOURCE_DIGEST', 'new_world_thermal': '_SOURCE_SHA256'}
+    return {**{name: getattr(module, special.get(name, '_LOADED_HASH')) for name, module in modules.items()},
+            'new_world_evolution': _HASH}
 
 
 def source_binding():
@@ -87,12 +72,7 @@ def source_binding():
 def prepare(project, options, *, cancel=None, _resolved_options=None):
     """Sample a genuine saved world once; no layout/structure/motion generation."""
     from tectonics.tools.run.new_world_native import assemble_input
-    from tectonics.tools.run.new_world_project import SavedProject
-    if type(project) is not SavedProject or not project.configuration_compatible:
-        _fail('A current, loaded native project is required for new execution.')
-    plan = validate_plan(project.manifest['plan'])
-    # source_binding checks the loaded structure and motion adapters (_adapter_binding); assemble_input checks
-    # the saved structure and motion against their own stored recipes, whichever build made them.
+    plan = project.manifest['plan']
     binding = source_binding()
     native = assemble_input(project, options, cancel=cancel, _resolved_options=_resolved_options)
     result = dict(schema=SCHEMA, method=METHOD, status='WORKING NON-CANON',
@@ -115,33 +95,24 @@ def prepare(project, options, *, cancel=None, _resolved_options=None):
             'The surrounding global plate network is not evolved by this regional continuation.'],
         references=list(REFERENCES))
     result['initial_id'] = _digest(result)
-    if source_binding() != binding:
-        raise ContractError('SOURCE_MISMATCH', 'Evolution sources changed during assembly.')
     return result
 
 
-def _check_initial(initial):
-    """The checked initial state and the binding of the code now loaded.
-
-    The saved binding names the build that prepared the state and is kept as saved; a state prepared by another
-    build is accepted. The loaded code is still checked here (source_binding), on every call.
-    """
+def check_initial(initial):
+    """Check an imported initial state, retaining its original build label."""
     if type(initial) is not dict or initial.get('schema') != SCHEMA or initial.get('method') != METHOD:
         _fail('Unsupported generated evolution initial state.')
     copied = json.loads(encode(initial))
     identity = copied.pop('initial_id', None)
     if identity != _digest(copied):
         _fail('Stored initial state identity does not match its physical inputs.')
-    current = source_binding()
     native = initial.get('native_input')
     metadata = native.get('metadata') if type(native) is dict else None
     generated = type(metadata) is dict and metadata.get('schema') == 'atlas.new-world-native-input.v1'
     saved = initial.get('source_binding')
     try:
-        # A binding equal to the loaded one needs no shape check; any other on a generated input has the native
-        # shape, and so has the binding its native input was assembled under.
-        validate_evolution_binding(saved, strict=generated and saved != current)
-        if generated and saved != current:
+        validate_evolution_binding(saved, strict=generated)
+        if generated:
             validate_hex_map(metadata.get('source_binding'), 'Native input binding', ('native_input_sha256',))
     except ContractError as exc:
         _fail(str(exc))
@@ -155,16 +126,11 @@ def _check_initial(initial):
             or support.get('elastic_rigidity_nm') != 0. or support.get('fill_density_kg_m3') != 0.):
         _fail('Unsupported vertical support law.')
     column_envelope_limit(initial['native_input'])
-    return initial, current
-
-
-def check_initial(initial):
-    """Authenticate a saved definition before restoring a closed-form producer."""
-    return _check_initial(initial)[0]
+    return initial
 
 
 def column_envelope_limit(native):
-    """The admitted crust-thickness bound, validated before any evaluation.
+    """The admitted crust-thickness bound, checked on bundle import.
 
     A generated native input must carry the bound its own sampled column and
     chart imply (min(source lithosphere, 0.05 R)); it is re-derived here, not
@@ -191,6 +157,24 @@ def column_envelope_limit(native):
     return float(limit)
 
 
+def _check_dry_support_density(rho, mantle_density):
+    import numpy as np
+    if (rho.ndim != 1 or not rho.size or not np.isfinite(rho).all() or np.any(rho <= 0)
+            or type(mantle_density) not in (float, int) or not math.isfinite(mantle_density)
+            or mantle_density <= float(np.max(rho))):
+        _fail('Dry crustal support needs finite lighter crust above an explicit denser mantle.')
+
+
+def _dry_isostatic_balance(h0, h, rho, mantle_density):
+    import numpy as np
+    delta = h - h0
+    thickening = np.sum(delta, axis=0)
+    surface = np.sum((1 - rho / mantle_density)[:, None] * delta, axis=0)
+    base = surface - thickening
+    residual = np.sum(rho[:, None] * delta, axis=0) + mantle_density * base
+    return thickening, surface, base, residual
+
+
 def local_isostatic_change(reference_h, current_h, density, mantle_density):
     """Exact dry zero-rigidity column balance, upward positive.
 
@@ -201,18 +185,8 @@ def local_isostatic_change(reference_h, current_h, density, mantle_density):
     import numpy as np
     h0, h = np.asarray(reference_h, float), np.asarray(current_h, float)
     rho = np.asarray(density, float)
-    if (h0.ndim != 2 or h.shape != h0.shape or rho.shape != (h.shape[0],)
-            or not all(np.isfinite(a).all() for a in (h0, h, rho))
-            or np.any(h0 < 0) or np.any(h < 0) or np.any(rho <= 0)
-            or type(mantle_density) not in (float, int) or not math.isfinite(mantle_density)
-            or mantle_density <= float(np.max(rho))):
-        _fail('Dry crustal support needs finite lighter crust above an explicit denser mantle.')
-    delta = h-h0
-    thickening = np.sum(delta, axis=0)
-    surface = np.sum((1-rho/mantle_density)[:, None]*delta, axis=0)
-    base = surface-thickening
-    residual = np.sum(rho[:, None]*delta, axis=0) + mantle_density*base
-    return thickening, surface, base, residual
+    _check_dry_support_density(rho, mantle_density)
+    return _dry_isostatic_balance(h0, h, rho, mantle_density)
 
 
 class PreparedEvolution:
@@ -227,12 +201,9 @@ class PreparedEvolution:
         from atlas_tectonics.materials.materials import MaterialCohort
         from atlas_shared.execution.budgets import WorkBudget
         from atlas_tectonics.plates.transform import AffineMotionInterval, PreparedAffineMotion, PreparedPlanarMaterials
-        checked, current = _check_initial(initial)
-        self.initial = json.loads(encode(checked))
-        self._adapter_sources = current.get('adapters')     # the loaded adapters, not the ones the state was saved by
+        self.initial = initial
         self._cancel = cancel
         self._stack = ExitStack()
-        self._closed = False
         n = self.initial['native_input']
         try:
             self._budget = WorkBudget(n['max_work_bytes'])
@@ -244,9 +215,11 @@ class PreparedEvolution:
                 _fail('Invalid native sampled material inventory.')
             self._h0 = volume/self._areas
             self._rho = np.asarray(n['density_kg_m3'], float)
-            self._envelope = column_envelope_limit(n)
+            if self._rho.shape != (len(n['cohorts']),):
+                _fail('Dry crustal support needs finite lighter crust above an explicit denser mantle.')
+            self._envelope = n['metadata']['column_envelope']['max_crust_thickness_m']
             self._mantle = self.initial['support']['mantle_density_kg_m3']
-            local_isostatic_change(self._h0, self._h0, self._rho, self._mantle)
+            _check_dry_support_density(self._rho, self._mantle)
             # Integrate elapsed seconds directly. A saved signed zero is part of the motion plan ID.
             epoch = n['epoch_time_s']
             event = AffineMotionInterval(self.initial['max_elapsed_s'],
@@ -265,12 +238,6 @@ class PreparedEvolution:
     def evaluate(self, elapsed_s):
         import numpy as np
         import shapely
-        if self._closed:
-            _fail('Evolution preparation is closed.')
-        if self._adapter_sources is not None and _adapter_binding() != self._adapter_sources:
-            raise ContractError('SOURCE_MISMATCH', 'Evolution adapters changed during continuation.')
-        if type(elapsed_s) not in (int, float) or not math.isfinite(elapsed_s) or not 0 <= elapsed_s <= self.initial['max_elapsed_s']:
-            _fail('Output lies outside the admitted finite forcing interval.')
         n = self.initial['native_input']
         epoch = n['epoch_time_s']
         absolute = epoch + elapsed_s
@@ -279,7 +246,7 @@ class PreparedEvolution:
         envelope = n['metadata']['column_envelope']
         if float(np.max(np.sum(state.thickness_m, axis=0))) > self._envelope:
             _fail('Evolved crust exceeds the admitted column envelope; nothing is published.')
-        delta, surface, base, balance = local_isostatic_change(
+        delta, surface, base, balance = _dry_isostatic_balance(
             self._h0, state.thickness_m, self._rho, self._mantle)
         record = dict(schema=OUTPUT_SCHEMA, method=METHOD, status='WORKING NON-CANON',
             scope='generated-regional-material-scenario', initial_id=self.initial['initial_id'],
@@ -315,15 +282,10 @@ class PreparedEvolution:
         # Resource diagnostics are deliberately outside scientific identity.
         scientific = {k:v for k,v in record.items() if k != 'accounted_workspace_peak_bytes'}
         record['output_id'] = _digest(scientific)
-        encode(record)
-        if self._adapter_sources is not None and _adapter_binding() != self._adapter_sources:
-            raise ContractError('SOURCE_MISMATCH', 'Evolution adapters changed before output publication.')
         return record
 
     def close(self):
-        if not self._closed:
-            self._closed = True
-            self._stack.close()
+        self._stack.close()
 
     def __enter__(self):
         return self

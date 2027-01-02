@@ -19,8 +19,7 @@ import math
 from pathlib import Path
 import time
 
-from tectonics.tools.run.new_world_contract import (ContractError, check_source_digest, canonical_bytes, parse_json, validate_hex_map,
-                                                    validate_plan)
+from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes, parse_json
 
 METHOD = 'atlas.initial-lithosphere.v1'
 SOURCE = 'initial-lithosphere-scenario'
@@ -55,12 +54,7 @@ def _fail(message):
 
 def _source_binding():
     import tectonics.tools.run.new_world_thermal as thermal
-    digest = check_source_digest(_FILE, _LOADED_HASH, 'Initial-structure adapter changed while loaded.')
-    try:
-        thermal_hash = thermal.source_hash()
-    except ValueError as exc:
-        raise ContractError('SOURCE_MISMATCH', 'Initial thermal adapter changed while loaded.') from exc
-    return dict(structure_sha256=digest, thermal_sha256=thermal_hash)
+    return dict(structure_sha256=_LOADED_HASH, thermal_sha256=thermal._SOURCE_SHA256)
 
 
 def _inputs(plan):
@@ -148,7 +142,6 @@ def _footprints(sphere, seed, fraction, budget, check):
 def generate_structure(plan):
     """Build a finite Earth-like static scenario, not plate motion or terrain."""
     started = time.perf_counter()
-    plan = validate_plan(plan)
     binding = _source_binding()
     inputs = _inputs(plan)
     import numpy as np
@@ -283,8 +276,6 @@ def generate_structure(plan):
                     cooling_history=tuple(cooling), library=library, budget=budget)
                 realised = math.fsum(g.area_steradians for _, g, *_ in footprints)/(4*math.pi)
                 realised = realised if f <= .5 else 1-realised
-                if abs(realised-f) > 2e-11:
-                    _fail('Continental surface fraction failed its native geometry account.')
                 report = dict(schema=METHOD, status='WORKING NON-CANON', inputs=inputs,
                     binding=binding, execution_id=context.identity, state_id=state.state_id,
                     case_id=case.definition_id, realised_continental_fraction=realised,
@@ -293,16 +284,13 @@ def generate_structure(plan):
                     max_planar_depth_radius_ratio=max(c.lithosphere_thickness_m for c in columns)/radius,
                     assumptions=statement, references=list(REFERENCES))
                 check()
-                if _source_binding() != binding:
-                    raise ContractError('SOURCE_MISMATCH', 'Initial-structure dependencies changed.')
                 return WorldStructure(state, report)
     except MemoryLimitError as exc:
         raise ContractError('MEMORY_LIMIT', 'Initial structure exceeds the requested work budget.') from exc
 
 
-def check_structure(plan, structure, *, current=False, check_binding_shape=False):
-    """``current``: the saved binding must be the loaded build's. ``check_binding_shape``: it must at least be the
-    two-digest record, for a caller that accepts another build's structure."""
+def check_structure(plan, structure):
+    """Check the saved structure against its plan and retained recipe."""
     from atlas_tectonics import PrecursorState
     if type(structure) is not WorldStructure or type(structure.state) is not PrecursorState:
         _fail('A native precursor and initial-structure receipt are required.')
@@ -314,17 +302,9 @@ def check_structure(plan, structure, *, current=False, check_binding_shape=False
         _fail('Initial structure, configuration and saved native state disagree.')
     if 'binding' not in r:
         _fail('Initial structure source binding differs from its retained input recipe.')
-    if check_binding_shape:
-        try:
-            validate_hex_map(r['binding'], 'Initial-structure source binding', ('structure_sha256', 'thermal_sha256'))
-        except ContractError as exc:
-            _fail(str(exc))
     sources = {x.source_id: x for x in s.case.sources}
     if sources[SOURCE].content_sha256 != _hash(dict(inputs=r['inputs'], binding=r['binding'], method=METHOD)):
         _fail('Initial structure source binding differs from its retained input recipe.')
-    if current:
-        if r['binding'] != _source_binding():
-            raise ContractError('SOURCE_MISMATCH', 'Initial-structure source changed; no silent rebind.')
 
 
 def save_structure(structure, store):

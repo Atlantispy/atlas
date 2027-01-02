@@ -172,7 +172,7 @@ class NewWorldContractTests(unittest.TestCase):
         count = dict(mode='auto', minimum=7, maximum=7)
         self.assertEqual(contract._sample(request['seed'], 'plate_count', count, True), 7)
 
-    def test_plan_tampering_and_live_drift_refuse_and_a_plan_saved_by_another_build_is_kept(self):
+    def test_plan_tampering_refuses_and_a_plan_saved_by_another_build_is_kept(self):
         plan = contract.resolve_request(self.request())
         for key, value in [('plan_id', '0' * 64), ('status', 'GENERATED'),
                            ('resolved_settings', {}), ('scientific_id', '0' * 64),
@@ -200,8 +200,6 @@ class NewWorldContractTests(unittest.TestCase):
         self.assertEqual(code(sealed(float_format='decimal64')), 'UNSUPPORTED_RUNTIME')
         self.assertEqual(code(sealed(python_version=' ')), 'INVALID_CONTRACT')
         self.assertEqual(code(sealed(contract_sha256='0' * 63)), 'INVALID_CONTRACT')
-        with patch.object(contract, '_LOADED_SOURCE_DIGEST', '0' * 64):
-            self.assertRefuses(contract.resolve_request, self.request())
 
     def test_strict_json_bounds_and_types(self):
         for data in ('{"x":1,"x":2}', '{"x":NaN}', '{"x":1e999}', b'\xff',

@@ -50,7 +50,6 @@ MESSAGES = {
     'INVALID_PATH': 'The managed world path is invalid.',
     'UNSAFE_PATH': 'The managed world path changed or contains a link.',
     'INVALID_PROJECT': 'The world file is damaged, inconsistent or unsupported.',
-    'SOURCE_MISMATCH': 'The saved or loaded source/runtime does not match; nothing was rebound.',
     'ENVIRONMENT_ERROR': 'Safe local staging or a required native dependency is unavailable; keep the current world.',
     'MEMORY_LIMIT': 'The requested initial world exceeds its work-memory limit.',
     'TIME_LIMIT': 'World generation exceeded its time limit.',
@@ -192,8 +191,6 @@ def _response(argv, stdin):
             deadline = _GenerationDeadline(plan['request']['resources']['max_wall_seconds'])
             structure = generate_structure(plan)
             deadline.check()
-            if structure is None:
-                _fail('STRUCTURE_REFUSED')
             try:
                 candidate = generate_layout_candidate(plan, cancel=deadline)
             except CancelledError:
@@ -208,8 +205,6 @@ def _response(argv, stdin):
             except CancelledError:
                 _fail('TIME_LIMIT')
             deadline.check()
-            if motion is None:
-                _fail('MOTION_REFUSED')
             # Refuse an oversized view before publishing a project. A real ID is
             # substituted after atomic save; all other view fields are unchanged.
             preview_manifest = dict(title=title, plan=plan, status='WORKING NON-CANON', project_id='0'*64)

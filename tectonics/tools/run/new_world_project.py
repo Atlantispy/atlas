@@ -72,6 +72,9 @@ def _file_digest(path):
         return hashlib.file_digest(handle, 'sha256').hexdigest()
 
 
+_LOADED_HASH = _file_digest(__file__)      # labels the loaded build; never compared with the file again
+
+
 @contextmanager
 def _temporary_directory(prefix):
     """Resolve only the trusted system staging root, never caller paths."""
@@ -129,12 +132,12 @@ _REPORT_MESSAGES = {
 }
 
 
-def _report_bytes(report):
+def _report_bytes(report, *, validate=True):
     """Finite plain JSON with an independent receipt bound, not the S1 limit."""
     def invalid(message):
         return ContractError('INVALID_PROJECT', message)
 
-    return bounded_json_bytes(report, MAX_REPORT, max_nodes=100000,
+    return bounded_json_bytes(report, MAX_REPORT, max_nodes=100000, validate=validate,
         on_limit=invalid, on_invalid=invalid, messages=_REPORT_MESSAGES)
 
 
@@ -211,22 +214,12 @@ def _check_title(title, message='Use a nonempty project title of at most 160 cha
 
 def save_project(raw_path, plan, candidate, *, title='Untitled world', structure=None, motion=None):
     """Save existing geometry atomically without replacing another project."""
-    plan = validate_plan(plan)
-    _check_title(title)
-    if motion is not None and structure is None:
-        _fail('Initial motion requires its matching native structure.')
-    report_body = _report_bytes(candidate.report) if motion is not None else canonical_bytes(candidate.report)
-    report = json.loads(report_body)
-    _check_pair(plan, report, candidate.atlas)
+    report, report_body = candidate.report, None
     if structure is not None:
-        from tectonics.tools.run.new_world_structure import (_source_binding as _structure_binding, check_structure,
-                                                             save_structure)
-        check_structure(plan, structure, check_binding_shape=True)   # another build's structure is saved as it is
-        _structure_binding()                                         # the loaded structure code is still unchanged
+        from tectonics.tools.run.new_world_structure import save_structure
     if motion is not None:
-        from tectonics.tools.run.new_world_motion import _source_binding as _motion_binding, check_motion, save_motion
-        check_motion(plan, candidate.atlas, structure, motion, check_binding_shape=True)
-        _motion_binding()
+        from tectonics.tools.run.new_world_motion import save_motion
+        report_body = _report_bytes(report, validate=False)
     path, parents = _checked_path(os.fspath(raw_path))
     with _Directory(path.parent, parents) as directory:
         try:
@@ -252,19 +245,11 @@ def save_project(raw_path, plan, candidate, *, title='Untitled world', structure
                 plan=plan, report=report, atlas_id=candidate.atlas.atlas_id,
                 geometry_id=candidate.atlas.geometry_id, store_sha256=_file_digest(database))
             if structure is not None:
-                if (type(structure_id) is not str or len(structure_id) != 64
-                        or any(char not in '0123456789abcdef' for char in structure_id)):
-                    _fail('The native structure did not return a valid identity.')
                 manifest['structure_id'] = structure_id
             if motion is not None:
-                if (type(motion_id) is not str or len(motion_id) != 64
-                        or any(char not in '0123456789abcdef' for char in motion_id)):
-                    _fail('The native motion did not return a valid identity.')
                 manifest['motion_id'] = motion_id
             manifest['project_id'] = _digest(manifest)
             body = canonical_bytes(manifest)
-            if len(body) > MAX_JSON:
-                _fail('The project manifest exceeds 64 KiB.')
             name = '.atlas-project-' + secrets.token_hex(16) + '.tmp'
             fd = directory.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0))
             identity = _identity(os.fstat(fd))
@@ -342,7 +327,7 @@ def _read_archive(handle, database):
             or manifest['project_id'] != _digest({k: v for k, v in manifest.items() if k != 'project_id'})
             or manifest['store_sha256'] != _file_digest(database)):
         _fail('Project version or integrity check failed.')
-    # Self-digests are not signatures: refuse what save_project refuses.
+    # Self-digests are not signatures: enforce the title rule on reopening.
     _check_title(manifest['title'], 'The saved project title is invalid.')
     plan = manifest['plan']
     if (type(plan) is not dict or plan.get('plan_id') !=

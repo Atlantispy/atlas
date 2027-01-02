@@ -817,7 +817,7 @@ Atlas desktop process ran, but Codex desktop processes were present.
 - **Original integrated delivery (with I05a and I04b):** `check_current_evidence.py` (retired in #111) failed both `i01-finite-admission-r8` and
   `i02-workflow-timing-r10`, through I05a's edits to `integration_clock.py`, `integration_ledger.py` and
   `integration_transfer.py` (I04b changes none of them).
-- New World `current=True` regeneration of older saves reports `SOURCE_MISMATCH`. Plain loading is unaffected.
+- New World records the loaded build's label on new work. Plain loading preserves older labels.
 - Original receipt bytes have not been rewritten.
 
 ## 8. Sources

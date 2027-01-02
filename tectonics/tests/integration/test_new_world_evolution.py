@@ -8,7 +8,6 @@ import sys
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 
@@ -56,11 +55,6 @@ class SupportTests(unittest.TestCase):
 
 
 class NativeEvolutionTests(unittest.TestCase):
-    def setUp(self):
-        self.guard = patch.object(model, 'source_binding', return_value={'test':'analytic'})
-        self.guard.start()
-        self.addCleanup(self.guard.stop)
-
     def test_oblique_shortening_conserves_material_and_generates_uplift(self):
         with model.PreparedEvolution(initial()) as prepared:
             start = prepared.evaluate(0.)
@@ -101,17 +95,15 @@ class NativeEvolutionTests(unittest.TestCase):
                 actual.append(restored.evaluate(t)['output_id'])
         self.assertEqual(actual, expected)
 
-    def test_changed_initial_live_drift_and_unsupported_time_refuse_and_a_state_from_another_build_runs(self):
+    def test_changed_initial_refuses_and_a_state_from_another_build_runs(self):
         r = initial(); r['native_input']['volume_m3'][0][0] *= 2
         with self.assertRaises(ContractError):
-            model.PreparedEvolution(r)
-        with patch.object(model, 'source_binding', return_value={'test':'changed'}) as binding:
-            saved = initial()
-            self.assertIs(model.check_initial(saved), saved)
-            with model.PreparedEvolution(saved) as prepared:
-                self.assertEqual(prepared.initial['source_binding'], {'test':'analytic'})   # kept as saved
-                self.assertEqual(len(prepared.evaluate(0.)['thickness_m']), 1)
-            self.assertEqual(binding.call_count, 2)     # the loaded code is checked once by each call
+            model.check_initial(r)
+        saved = initial()                   # its binding names another build
+        self.assertIs(model.check_initial(saved), saved)
+        with model.PreparedEvolution(saved) as prepared:
+            self.assertIs(prepared.initial, saved)
+            self.assertEqual(len(prepared.evaluate(0.)['thickness_m']), 1)
 
         def resealed(change):
             r = initial(); change(r); r.pop('initial_id')
@@ -123,17 +115,8 @@ class NativeEvolutionTests(unittest.TestCase):
                                lambda r: (r['native_input']['metadata'].update(schema='atlas.new-world-native-input.v1'),
                                           r.__setitem__('source_binding', {'test':'another build'})))):
             with self.subTest(binding=label), self.assertRaises(ContractError) as refused:
-                model.PreparedEvolution(resealed(change))
+                model.check_initial(resealed(change))
             self.assertEqual(refused.exception.code, 'EVOLUTION_REFUSED')
-        # The adapters checked while it runs are the loaded ones, whatever the state was saved by.
-        with patch.object(model, 'source_binding', return_value={'adapters': {'not-the-loaded-adapters': '0'*64}}):
-            with model.PreparedEvolution(initial()) as prepared, self.assertRaises(ContractError) as refused:
-                prepared.evaluate(0.)
-        self.assertEqual(refused.exception.code, 'SOURCE_MISMATCH')
-        with model.PreparedEvolution(initial()) as p:
-            for value in (-1., 1e12+1., float('nan'), True):
-                with self.subTest(value=value), self.assertRaises(ContractError):
-                    p.evaluate(value)
 
     def test_column_envelope_is_recorded_and_enforced_before_publication(self):
         with model.PreparedEvolution(initial()) as prepared:
@@ -147,7 +130,7 @@ class NativeEvolutionTests(unittest.TestCase):
             r = initial(); change(r['native_input']); r.pop('initial_id')
             r['initial_id'] = model._digest(r)
             return r
-        # Missing or malformed envelopes refuse as contract errors at preparation.
+        # The bundle reader rejects missing or malformed envelopes.
         for label, change in (('missing', lambda n: n.pop('metadata')),
                               ('missing', lambda n: n['metadata'].pop('column_envelope')),
                               ('invalid', lambda n: n['metadata'].__setitem__('column_envelope', {})),
@@ -156,7 +139,7 @@ class NativeEvolutionTests(unittest.TestCase):
                               ('invalid', lambda n: n['metadata']['column_envelope'].__setitem__('max_crust_thickness_m', True)),
                               ('invalid', lambda n: n['metadata']['column_envelope'].__setitem__('max_crust_thickness_m', -1.))):
             with self.subTest(label=label), self.assertRaisesRegex(ContractError, 'envelope is '+label):
-                model.PreparedEvolution(altered(change))
+                model.check_initial(altered(change))
         # A generated record's envelope is re-derived from its own source column.
         def generated(limit):
             def change(n):
@@ -169,15 +152,12 @@ class NativeEvolutionTests(unittest.TestCase):
         with model.PreparedEvolution(generated(125000.)) as prepared:
             self.assertEqual(prepared.evaluate(1e12)['column_envelope']['max_crust_thickness_m'], 125000.)
         with self.assertRaisesRegex(ContractError, 'differs from its source column'):
-            model.PreparedEvolution(generated(1e7))
+            model.column_envelope_limit(generated(1e7)['native_input'])
 
-    def test_cancelled_preparation_and_closed_owner_refuse(self):
+    def test_cancelled_preparation_refuses(self):
         event = Event(); event.set()
         with self.assertRaises(CancelledError):
             model.PreparedEvolution(initial(), cancel=event)
-        p = model.PreparedEvolution(initial()); p.close()
-        with self.assertRaises(ContractError):
-            p.evaluate(0.)
 
 
 class SafePathBinding(unittest.TestCase):

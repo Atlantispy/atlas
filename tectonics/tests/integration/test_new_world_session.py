@@ -282,11 +282,11 @@ class WorldSessionTests(unittest.TestCase):
         self.assertEqual((code, answer['error']['code']), (2, 'INVALID_TITLE'))
         self.assertIn('C0 control characters (U+0000-U+001F)', answer['error']['message'])
         # DEL, C1 and zero-width characters remain accepted by the title rule: no policy expansion.
-        with mock.patch.object(session, 'resolve_request', side_effect=session.ContractError('SOURCE_MISMATCH', 'stop')):
+        with mock.patch.object(session, 'resolve_request', side_effect=session.ContractError('MEMORY_LIMIT', 'stop')):
             for title in ('\x7f', '\x85x', '\u200b'):
                 with self.subTest(title=repr(title)):
                     self.assert_error(self.call('generate', '--file', str(self.target), body=self.body(title=title)),
-                                      'SOURCE_MISMATCH')
+                                      'MEMORY_LIMIT')
 
     def test_existing_and_unsafe_destinations_refuse_before_native_work(self):
         self.target.write_bytes(b'preserve existing project bytes')
@@ -318,17 +318,16 @@ class WorldSessionTests(unittest.TestCase):
             generate.assert_called_once(); save.assert_not_called()
             self.assertFalse(self.target.exists())
 
-    def test_structure_and_source_refusals_do_not_run_layout_or_save(self):
-        for code in ('STRUCTURE_REFUSED', 'SOURCE_MISMATCH'):
-            failure = contract.ContractError(code, 'Private source path: ' + str(self.root))
-            with self.subTest(code=code), \
-                 mock.patch.object(session, 'generate_structure', side_effect=failure), \
-                 mock.patch.object(session, 'generate_layout_candidate') as generate, \
-                 mock.patch.object(session, 'save_project') as save:
-                self.assert_error(self.call('generate', '--file', str(self.target), body=self.body()),
-                                  code, self.root)
-            generate.assert_not_called(); save.assert_not_called()
-            self.assertFalse(self.target.exists())
+    def test_structure_refusal_does_not_run_layout_or_save(self):
+        code = 'STRUCTURE_REFUSED'
+        failure = contract.ContractError(code, 'Private source path: ' + str(self.root))
+        with mock.patch.object(session, 'generate_structure', side_effect=failure), \
+             mock.patch.object(session, 'generate_layout_candidate') as generate, \
+             mock.patch.object(session, 'save_project') as save:
+            self.assert_error(self.call('generate', '--file', str(self.target), body=self.body()),
+                              code, self.root)
+        generate.assert_not_called(); save.assert_not_called()
+        self.assertFalse(self.target.exists())
 
     def test_all_generation_stages_share_one_unchanged_deadline(self):
         for expire_in in ('structure', 'layout', 'motion'):
@@ -367,18 +366,17 @@ class WorldSessionTests(unittest.TestCase):
             save.assert_not_called()
             self.assertFalse(self.target.exists())
 
-    def test_motion_refusal_and_source_error_never_publish(self):
-        for code in ('MOTION_REFUSED', 'SOURCE_MISMATCH'):
-            failure = contract.ContractError(code, 'Private source path: ' + str(self.root))
-            with self.subTest(code=code), \
-                 mock.patch.object(session, 'generate_structure', return_value=self.structure), \
-                 mock.patch.object(session, 'generate_layout_candidate', return_value=self.candidate), \
-                 mock.patch.object(session, 'generate_motion', side_effect=failure) as generate, \
-                 mock.patch.object(session, 'save_project') as save:
-                self.assert_error(self.call('generate', '--file', str(self.target), body=self.body()),
-                                  code, self.root)
-            generate.assert_called_once(); save.assert_not_called()
-            self.assertFalse(self.target.exists())
+    def test_motion_refusal_never_publishes(self):
+        code = 'MOTION_REFUSED'
+        failure = contract.ContractError(code, 'Private source path: ' + str(self.root))
+        with mock.patch.object(session, 'generate_structure', return_value=self.structure), \
+             mock.patch.object(session, 'generate_layout_candidate', return_value=self.candidate), \
+             mock.patch.object(session, 'generate_motion', side_effect=failure) as generate, \
+             mock.patch.object(session, 'save_project') as save:
+            self.assert_error(self.call('generate', '--file', str(self.target), body=self.body()),
+                              code, self.root)
+        generate.assert_called_once(); save.assert_not_called()
+        self.assertFalse(self.target.exists())
 
     def test_native_motion_deadline_cancellation_returns_time_limit_without_save(self):
         before = self.saved_path.read_bytes()
@@ -409,11 +407,11 @@ class WorldSessionTests(unittest.TestCase):
             self.assert_error(self.call('read', '--file', str(self.saved_path)), private=self.saved_path)
         self.assertEqual(self.saved_path.read_bytes(), self.saved_bytes)
 
-    def test_staging_and_runtime_refusals_are_distinct_from_a_damaged_world(self):
-        for code in ('ENVIRONMENT_ERROR', 'SOURCE_MISMATCH'):
-            with self.subTest(code=code), mock.patch.object(session, 'load_project',
-                    side_effect=contract.ContractError(code, 'private path: ' + str(self.saved_path))):
-                self.assert_error(self.call('read', '--file', str(self.saved_path)), code, self.saved_path)
+    def test_runtime_refusal_is_distinct_from_a_damaged_world(self):
+        code = 'ENVIRONMENT_ERROR'
+        with mock.patch.object(session, 'load_project',
+                side_effect=contract.ContractError(code, 'private path: ' + str(self.saved_path))):
+            self.assert_error(self.call('read', '--file', str(self.saved_path)), code, self.saved_path)
         self.assertEqual(self.saved_path.read_bytes(), self.saved_bytes)
 
 

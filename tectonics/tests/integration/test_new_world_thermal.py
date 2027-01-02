@@ -5,7 +5,6 @@ import math
 from pathlib import Path
 import sys
 import unittest
-from unittest import mock
 
 import numpy as np
 
@@ -104,13 +103,6 @@ class NewWorldThermalTests(unittest.TestCase):
         descriptor = result.descriptor()
         descriptor['sources'].clear()
         self.assertTrue(result.descriptor()['sources'])
-        self.assertEqual(len(thermal.source_hash()), 64)
-        with mock.patch.object(thermal, '_SOURCE_SHA256', 'changed'), self.assertRaisesRegex(ValueError, 'SOURCE_MISMATCH'):
-            thermal.source_hash()
-        with mock.patch.object(thermal, '_SOURCE_PATH') as path:
-            path.read_bytes.side_effect = OSError('unavailable')
-            with self.assertRaisesRegex(ValueError, 'SOURCE_MISMATCH'):
-                thermal.source_hash()
 
     def test_invalid_inputs_and_node_limit_refuse_without_relaxing_bound(self):
         for age in (True, '10', float('nan'), float('inf'), 0.0,

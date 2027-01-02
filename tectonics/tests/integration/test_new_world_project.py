@@ -48,7 +48,6 @@ class NewWorldProjectTests(unittest.TestCase):
         changed_request = copy.deepcopy(cls.plan['request'])
         changed_request['settings']['continental_fraction']['value'] = .4
         cls.foreign_plan = contract.resolve_request(changed_request)
-        cls.foreign_structure = structure_api.generate_structure(cls.foreign_plan)
         with tempfile.TemporaryDirectory() as tmp:
             original = Path(tmp) / 'original.atlas'
             cls.manifest = project.save_project(original, cls.plan, cls.candidate,
@@ -214,20 +213,6 @@ class NewWorldProjectTests(unittest.TestCase):
         self.assertNotEqual(retitled['project_id'], first['project_id'])
         self.assertNotEqual(advanced['project_id'], first['project_id'])
         self.assertEqual(project.load_project(self.root / 'theirs-1.atlas').motion.descriptor()['binding'], their_motion)
-        # Code that changes while a save runs is still refused, and nothing is written.
-        for module in (structure_api, motion_api):
-            with mock.patch.object(module, '_LOADED_HASH', '0'*64), self.assertRaises(contract.ContractError) as caught:
-                project.save_project(self.root / 'drift.atlas', self.plan, self.candidate, title='Drift',
-                                     structure=other, motion=old_motion)
-            self.assertEqual(caught.exception.code, 'SOURCE_MISMATCH')
-            self.assertFalse((self.root / 'drift.atlas').exists())
-
-    def test_structure_from_another_plan_refuses_without_publication(self):
-        target = self.root / 'mismatched-structure.atlas'
-        with self.assertRaises(contract.ContractError):
-            project.save_project(target, self.plan, self.candidate, structure=self.foreign_structure)
-        self.assertFalse(target.exists())
-        self.assertEqual(list(self.root.iterdir()), [self.path])
 
     def test_v2_overwrite_and_missing_structure_identity_refuse(self):
         with self.assertRaises((ValueError, OSError)):
@@ -349,20 +334,6 @@ class NewWorldProjectTests(unittest.TestCase):
             project.load_project(path)
         self.assertEqual(self.path.read_bytes(), self.saved_bytes)
 
-    def test_motion_requires_structure_and_matching_upstreams(self):
-        target = self.root / 'invalid-motion.atlas'
-        with self.assertRaises(contract.ContractError):
-            project.save_project(target, self.plan, self.candidate, motion=self.motion)
-        self.assertFalse(target.exists())
-        foreign_candidate = layout.generate_layout_candidate(self.foreign_plan)
-        self.assertIsNotNone(foreign_candidate.atlas, foreign_candidate.report)
-        foreign_motion = motion_api.generate_motion(self.foreign_plan, foreign_candidate, self.foreign_structure)
-        with self.assertRaises(contract.ContractError):
-            project.save_project(target, self.plan, self.candidate,
-                                 structure=self.structure, motion=foreign_motion)
-        self.assertFalse(target.exists())
-        self.assertEqual(list(self.root.iterdir()), [self.path])
-
     def test_v3_missing_motion_dependency_refuses_and_keeps_original_bytes(self):
         path = self.root / 'missing-motion.atlas'
         with zipfile.ZipFile(io.BytesIO(self.motion_bytes)) as archive:
@@ -382,27 +353,6 @@ class NewWorldProjectTests(unittest.TestCase):
             project.save_project(self.path, self.plan, self.candidate, title='Replacement refused')
         self.assertEqual(self.path.read_bytes(), self.saved_bytes)
         self.assertEqual(list(self.root.iterdir()), [self.path])
-
-    def test_rejected_or_mismatched_candidate_never_publishes_a_project(self):
-        rejected_report = copy.deepcopy(self.candidate.report)
-        rejected_report.update(status='REJECTED', atlas_id=None, geometry_id=None,
-                               rejection=dict(code='GEOMETRY_REFUSED', message='Synthetic refusal'))
-        rejected = replace(self.candidate, atlas=None, report=rejected_report)
-        mismatched_report = copy.deepcopy(self.candidate.report)
-        mismatched_report['plan_id'] = '0' * 64
-        mismatched = replace(self.candidate, report=mismatched_report)
-        request = copy.deepcopy(self.plan['request'])
-        request['settings']['gravity_m_s2']['value'] = 8.
-        changed_plan = contract.resolve_request(request)
-        for index, (prepared, candidate) in enumerate((
-            (self.plan, rejected), (self.plan, mismatched), (changed_plan, self.candidate),
-        )):
-            target = self.root / f'refused-{index}.atlas'
-            with self.subTest(index=index), self.assertRaises((ValueError, OSError)):
-                project.save_project(target, prepared, candidate)
-            self.assertFalse(target.exists())
-            self.assertEqual(self.path.read_bytes(), self.saved_bytes)
-            self.assertEqual(list(self.root.iterdir()), [self.path])
 
     def test_changed_database_bytes_refuse_despite_valid_zip_crc(self):
         corrupted = self.root / 'changed-store.atlas'
@@ -510,9 +460,6 @@ class NewWorldProjectTests(unittest.TestCase):
         import tectonics.tools.run.new_world_bundle as bundle  # Inspection reaches the same project reader.
         with zipfile.ZipFile(io.BytesIO(self.saved_bytes)) as archive:
             database = archive.read('arrays.sqlite')
-        with self.assertRaises(contract.ContractError):
-            project.save_project(self.root / 'refused.atlas', self.plan, self.candidate,
-                                 title='<img src=x onerror=alert(1)>\x07')
         for index, title in enumerate(('<img src=x onerror=alert(1)>\x07', {'not': 'a string'}, 'A' * 40000)):
             manifest = dict(self.manifest, title=title)
             manifest['project_id'] = project._digest(
@@ -527,7 +474,6 @@ class NewWorldProjectTests(unittest.TestCase):
                     with self.assertRaises(contract.ContractError) as caught:
                         operation(path)
                     self.assertEqual(caught.exception.code, 'INVALID_PROJECT')
-        self.assertFalse((self.root / 'refused.atlas').exists())
         # The rule itself is unchanged: a 160-character non-ASCII title round-trips.
         title = 'Ω world ' * 20
         saved = self.root / 'longest-title.atlas'

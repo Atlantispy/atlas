@@ -744,9 +744,9 @@ class NewWorldBundleTests(unittest.TestCase):
                 self.assertEqual((failure['status'], exit_code), ('error', 2))
                 self.assertNotIn(str(self.root), json.dumps(failure))
         with mock.patch.object(bundle.projects, 'load_project',
-                side_effect=bundle.ContractError('SOURCE_MISMATCH', 'PRIVATE_PATH')):
+                side_effect=bundle.ContractError('ENVIRONMENT_ERROR', 'PRIVATE_PATH')):
             failure, code = bundle.response(['inspect', '--file', str(self.archive)], io.BytesIO())
-        self.assertEqual((failure['error']['code'], code), ('SOURCE_MISMATCH', 2))
+        self.assertEqual((failure['error']['code'], code), ('ENVIRONMENT_ERROR', 2))
         self.assertNotIn('PRIVATE_PATH', json.dumps(failure))
 
 

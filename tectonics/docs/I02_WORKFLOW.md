@@ -746,9 +746,9 @@ World jobs did until `0.1.0.dev423` (nothing is rebound in either case):
   unchanged, and each new output records the build that wrote it
   ([continuing under another build](NEW_WORLD_EVOLUTION.md)). Bundles report
   `continuation_compatible: true`. An evolution job can be started from a saved
-  world whose structure and motion carry an older execution identity; generating
-  motion from such a structure and saving such a world again still refuse with
-  `SOURCE_MISMATCH`. A plan saved
+  world whose structure and motion carry an older execution identity. Generating
+  motion from that structure or saving the world again keeps existing bindings
+  and labels new motion with the loaded build. A plan saved
   by another build of the contract is accepted with its binding kept, provided the
   loaded contract resolves its request the same way. Nothing is rebound.
 - Any other saved state that records the package execution identity (for example

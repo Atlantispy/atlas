@@ -1,11 +1,11 @@
 """Bounded native S5 bridge checks; no physical evolution or world campaign."""
 from concurrent.futures import CancelledError
+import json
 import math
 from pathlib import Path
 import sys
 import threading
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 
@@ -63,7 +63,7 @@ class NativeInputTests(unittest.TestCase):
 
     def test_deterministic_capture_and_partition_additivity(self):
         replay = bridge.assemble_input(self.project, {})
-        self.assertEqual(bridge._payload_bytes(replay), bridge._payload_bytes(self.result))
+        self.assertEqual(json.dumps(replay, sort_keys=True), json.dumps(self.result, sort_keys=True))
         refined = bridge.assemble_input(self.project, dict(edge_index=self.result['metadata']['edge_index'], cells_across=8))
         for coarse, fine in zip(self.result['volume_m3'], refined['volume_m3'], strict=True):
             self.assertLess(abs(math.fsum(coarse)-math.fsum(fine))/math.fsum(coarse), 2e-11)
@@ -107,13 +107,11 @@ class NativeInputTests(unittest.TestCase):
         with self.assertRaises(ContractError):
             bridge._arc_distances(p, starts[:1], -starts[:1])
 
-    def test_options_source_cancellation_and_horizon_guards(self):
+    def test_options_cancellation_and_horizon_guards(self):
         for options in ({'fraction':0.}, {'fraction':1.}, {'width_m':float('nan')},
                         {'cells_across':True}, {'edge_index':True}, {'unexpected':1}):
             with self.subTest(options=options), self.assertRaises(ContractError):
                 bridge._options(options)
-        with patch.object(bridge, '_LOADED_HASH', '0'*64), self.assertRaisesRegex(ContractError, 'changed'):
-            bridge.source_binding()
         cancelled = threading.Event(); cancelled.set()
         with self.assertRaises(CancelledError):
             bridge.assemble_input(self.project, {}, cancel=cancelled)
@@ -152,14 +150,13 @@ class ColumnEnvelopeTests(unittest.TestCase):
         self.assertEqual(envelope['max_crust_thickness_m'], min(column.lithosphere_thickness_m, .05*6371000.))
         self.assertEqual(envelope['source_lithosphere_thickness_m'], column.lithosphere_thickness_m)
         self.assertLessEqual(envelope['admitted_max_crust_thickness_m'], envelope['max_crust_thickness_m'])
-        with patch.object(evolution, 'source_binding', return_value={'test': 'generated'}):
-            initial = dict(schema=evolution.SCHEMA, method=evolution.METHOD, source_binding={'test': 'generated'},
-                project_id='r1-envelope', max_elapsed_s=result['max_elapsed_s'], native_input=result,
-                support=dict(method='dry-local-Airy-change-v1', elastic_rigidity_nm=0., fill_density_kg_m3=0.,
-                             mantle_density_kg_m3=result['mantle_density_kg_m3']))
-            initial['initial_id'] = evolution._digest(initial)
-            with evolution.PreparedEvolution(initial) as prepared:
-                output = prepared.evaluate(result['max_elapsed_s'])
+        initial = dict(schema=evolution.SCHEMA, method=evolution.METHOD, source_binding={'test': 'generated'},
+            project_id='r1-envelope', max_elapsed_s=result['max_elapsed_s'], native_input=result,
+            support=dict(method='dry-local-Airy-change-v1', elastic_rigidity_nm=0., fill_density_kg_m3=0.,
+                         mantle_density_kg_m3=result['mantle_density_kg_m3']))
+        initial['initial_id'] = evolution._digest(initial)
+        with evolution.PreparedEvolution(initial) as prepared:
+            output = prepared.evaluate(result['max_elapsed_s'])
         self.assertEqual(output['column_envelope'], envelope)
         thickest = float(np.max(np.sum(output['thickness_m'], axis=0)))
         self.assertLessEqual(thickest, envelope['max_crust_thickness_m'])
@@ -179,15 +176,14 @@ class ColumnEnvelopeTests(unittest.TestCase):
         horizon = math.log(probe['initial_max_crust_thickness_m']/threshold)/trace*(1-1e-12)
         with self.assertRaisesRegex(ContractError, 'column envelope'):
             bridge.assemble_input(self.project, dict(base, max_elapsed_s=horizon*(1+1e-9)))
-        with patch.object(evolution, 'source_binding', return_value={'test': 'generated'}):
-            native = bridge.assemble_input(self.project, dict(base, max_elapsed_s=horizon))
-            initial = dict(schema=evolution.SCHEMA, method=evolution.METHOD, source_binding={'test': 'generated'},
-                project_id='r1-bound', max_elapsed_s=horizon, native_input=native,
-                support=dict(method='dry-local-Airy-change-v1', elastic_rigidity_nm=0., fill_density_kg_m3=0.,
-                             mantle_density_kg_m3=native['mantle_density_kg_m3']))
-            initial['initial_id'] = evolution._digest(initial)
-            with evolution.PreparedEvolution(initial) as prepared:
-                output = prepared.evaluate(horizon)
+        native = bridge.assemble_input(self.project, dict(base, max_elapsed_s=horizon))
+        initial = dict(schema=evolution.SCHEMA, method=evolution.METHOD, source_binding={'test': 'generated'},
+            project_id='r1-bound', max_elapsed_s=horizon, native_input=native,
+            support=dict(method='dry-local-Airy-change-v1', elastic_rigidity_nm=0., fill_density_kg_m3=0.,
+                         mantle_density_kg_m3=native['mantle_density_kg_m3']))
+        initial['initial_id'] = evolution._digest(initial)
+        with evolution.PreparedEvolution(initial) as prepared:
+            output = prepared.evaluate(horizon)
         self.assertLessEqual(float(np.max(np.sum(output['thickness_m'], axis=0))),
                              native['metadata']['column_envelope']['max_crust_thickness_m'])
 

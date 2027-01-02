@@ -5,7 +5,6 @@ from pathlib import Path
 import sys
 import threading
 import unittest
-from unittest.mock import patch
 from concurrent.futures import CancelledError
 
 import numpy as np
@@ -14,9 +13,8 @@ TECTONICS = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(TECTONICS/'src'), str(TECTONICS/'tools')]
 import tectonics.tools.run.new_world_arcs as arcs
 from tectonics.tools.run.new_world_contract import ContractError
-from atlas_tectonics import SphericalFrame
 from atlas_shared.execution.budgets import WorkBudget, MemoryLimitError
-from tests.fixtures.new_world_fixtures import SPHERE, point, world
+from tests.fixtures.new_world_fixtures import point, world
 
 def edge_rows(atlas, rows, pair=('px', 'py')):
     ident = next(i for i, (a, b) in enumerate(atlas.edge_vertices)
@@ -152,7 +150,7 @@ class ArcCrustTests(unittest.TestCase):
             self.assertAlmostEqual(totals[0][key], totals[1][key], places=13)
         self.assertAlmostEqual(totals[0]['ocean'], math.pi/6, places=13)
 
-    def test_source_frame_degeneracy_budget_cancellation_and_immutability_guards(self):
+    def test_degeneracy_budget_cancellation_and_immutability_guards(self):
         atlas, structure = world(RECTANGLE)
         budget = WorkBudget(1 << 20)
         rows = arcs.crust_intervals(atlas, structure, budget=budget)
@@ -162,8 +160,6 @@ class ArcCrustTests(unittest.TestCase):
         with self.assertRaises(MemoryLimitError): arcs.crust_intervals(atlas, structure, budget=WorkBudget(1))
         event = threading.Event(); event.set()
         with self.assertRaises(CancelledError): arcs.crust_intervals(atlas, structure, cancel=event)
-        other, _ = world(RECTANGLE, sphere=SphericalFrame(SPHERE.radius_m,'foreign'))
-        with self.assertRaisesRegex(ContractError, 'frame'): arcs.crust_intervals(other, structure)
         for b in ((1.,0.,0.), (-1.,1e-15,0.), (-1.,1e-10,0.)):
             with self.assertRaisesRegex(ContractError, 'Degenerate|antipodal'): arcs._arc_frame((1.,0.,0.), b)
         # An extremely small plane angle is not a coincident arc. The adaptive
@@ -177,8 +173,6 @@ class ArcCrustTests(unittest.TestCase):
         contacts = [lo/angle for lo,hi,_ in intervals if lo == hi]
         np.testing.assert_allclose(contacts,[.5],atol=2e-14,rtol=0)
         self.assertTrue(all(not keys for lo,hi,keys in intervals if lo < hi))
-        with patch.object(arcs, '_LOADED_HASH', '0'*64):
-            with self.assertRaisesRegex(ContractError, 'changed'): arcs.crust_intervals(atlas, structure)
 
 
 if __name__ == '__main__': unittest.main()

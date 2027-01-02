@@ -32,7 +32,6 @@ import sys
 
 import numpy as np
 
-from tectonics.tools.run.new_world_contract import check_source_digest
 
 ROOT = Path(__file__).resolve().parents[2]
 _FILE = Path(__file__).resolve()
@@ -65,11 +64,6 @@ class BoundaryAssessmentError(ValueError):
 
 def _fail(message):
     raise BoundaryAssessmentError(message)
-
-
-def _source_hash():
-    return check_source_digest(_FILE, _LOADED_HASH,
-        'Assessment tool changed while loaded; restart explicitly.', error=BoundaryAssessmentError)
 
 
 def _canonical(value):
@@ -557,13 +551,11 @@ def pb2002_lines(directory):
     plate is withheld in its entirety.
     """
     from atlas_tectonics.plates.reference_acceptance import record_role
-    from atlas_tectonics.plates.reference_dataset import load_pb2002, lonlat_vectors
+    from atlas_tectonics.plates.reference_dataset import lonlat_vectors
     from atlas_tectonics.plates.reference_use import prepare_reference_use
     plan = prepare_reference_use(directory)
     plan.require_use('source_boundary_kinematics')
-    dataset = load_pb2002(directory)
-    if dataset.dataset_id != plan.dataset_id:
-        _fail('PB2002 inventory changed between policy and measurement.')
+    dataset = plan._dataset
     per_ma = 1e6*YEAR_S
     angular = {p.plate_id: (p.vector_rad_ma/per_ma).tolist() for p in dataset.poles}
     pieces, roles, step = [], {}, 1
@@ -670,7 +662,7 @@ def assess(*, projects=(), inputs=(), reference='development', run_id=None,
         _fail('Supply at least one project, input or PB2002 reference.')
     report = dict(schema=SCHEMA, status='WORKING NON-CANON',
         scientific_status='DESCRIPTIVE_DIAGNOSTICS_NOT_ACCEPTANCE', protocol=proto,
-        tool_sha256=_source_hash(),
+        tool_sha256=_LOADED_HASH,
         runtime=dict(python_version=sys.version.split()[0], python_implementation=sys.implementation.name,
                      numpy_version=np.__version__, identity_scope='Version metadata; not a native-binary or transitive-source seal.'),
         sources=sources, reference=reference_source,
@@ -686,7 +678,6 @@ def assess(*, projects=(), inputs=(), reference='development', run_id=None,
             'Sign changes use the actual normal component outside a declared roundoff guard; source uncertainty is not propagated.',
             'Native-resolution values depend on each source\'s own vertex spacing and are not matched.',
             'Spacings finer than a source\'s median native edge mostly measure its vertex placement; see the flag.'])
-    json.dumps(report, allow_nan=False)   # Refuse non-finite output rather than emit it.
     return report
 
 

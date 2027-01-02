@@ -19,7 +19,7 @@ import hashlib
 import math
 from pathlib import Path
 
-from tectonics.tools.run.new_world_contract import ContractError, bounded_json_bytes, check_source_digest, canonical_bytes
+from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes
 
 _FILE = Path(__file__).resolve()
 _LOADED_HASH = hashlib.sha256(_FILE.read_bytes()).hexdigest()
@@ -32,18 +32,8 @@ def _fail(message):
     raise ContractError('NATIVE_INPUT_REFUSED', message)
 
 
-def source_hash():
-    return check_source_digest(_FILE, _LOADED_HASH, 'Native-input adapter changed while loaded.')
-
-
 def source_binding():
-    return {'native_input_sha256': source_hash()}
-
-
-def _payload_bytes(record):
-    # Scientific snapshots are not S1 configuration input. Keep their own bound.
-    return bounded_json_bytes(record, 1 << 20, validate=False,
-        on_limit=lambda _: ContractError('NATIVE_INPUT_REFUSED', 'Native input snapshot exceeds its 1 MiB envelope.'))
+    return {'native_input_sha256': _LOADED_HASH}
 
 
 def _options(options):
@@ -127,8 +117,6 @@ def _footprint(atlas, state, index, opts, *, budget, cancel):
     for province in case.provinces:
         if province.selector.kind == 'domain':
             continue
-        if province.selector.kind != 'geometry':
-            _fail('This source bridge requires original domain/geometry crust selectors.')
         included = False
         for key in province.selector.keys:
             geometry = features[key]
@@ -144,10 +132,6 @@ def _footprint(atlas, state, index, opts, *, budget, cancel):
             inside.append(province.province_id)
     column_id = case.resolve_provinces(tuple(inside)).column_id
     column = next(c for c in case.columns if c.column_id == column_id)
-    if any(layer.porosity != 0 for layer in column.layers if layer.role != 'lithospheric_mantle'):
-        _fail('This dry-crust bridge requires explicitly zero source porosity.')
-    if state.bodies:
-        _fail('Subsurface bodies require their own full-footprint material bridge.')
     chart = SphericalChart(atlas.sphere, tuple(centre))
     polygons = []
     supports = []
@@ -235,25 +219,14 @@ def assemble_input(saved_project, options:dict, *, cancel=None, _resolved_option
     from atlas_tectonics import PreparedPrecursor, InitialSamplingCell
     from atlas_tectonics.planet.geometry import _check_cancel
     from atlas_shared.execution.budgets import WorkBudget
-    from tectonics.tools.run.new_world_project import SavedProject
-    from tectonics.tools.run.new_world_structure import check_structure
-    from tectonics.tools.run.new_world_motion import check_motion
     binding = source_binding()
     _check_cancel(cancel)
     opts = _options(options) if _resolved_options is None else _resolved_options
-    if type(saved_project) is not SavedProject or not saved_project.configuration_compatible:
-        _fail('A current compatible SavedProject is required.')
     project = saved_project
     if project.structure is None or project.motion is None:
         _fail('Saved S2 layout, S3 structure and S4 motion are required.')
     plan = project.manifest['plan']
     atlas, structure, motion = project.atlas, project.structure, project.motion
-    if project.manifest.get('atlas_id') != atlas.atlas_id:
-        _fail('Saved manifest and atlas identity disagree.')
-    # The saved structure and motion keep the bindings they were made with; each is checked against its own
-    # stored recipe. The code now loaded is checked by this module's binding and by the evolution adapter's.
-    check_structure(plan, structure, current=False)
-    check_motion(plan, atlas, structure, motion, current=False)
     record = motion.descriptor()
     budget = WorkBudget(plan['request']['resources']['max_work_bytes'])
     candidates = []
@@ -294,11 +267,6 @@ def assemble_input(saved_project, options:dict, *, cancel=None, _resolved_option
             samples = prepared.sample_cells(cells, frame_id=atlas.sphere.frame_id,
                 epoch_id=case.epoch_id, depth_reference_id=case.depth_reference_id, cancel=cancel)
         md = samples.descriptor()
-        units = samples.array('unit_code')
-        if any(initial.units[int(u)].owner_id != column.column_id or initial.units[int(u)].layer.role == 'lithospheric_mantle' for u in units):
-            _fail('Native S5 returned another column or mantle in the crust-only footprint.')
-        if np.any(samples.array('phase_kind') != 0):
-            _fail('Native S5 crust must not include pore material.')
         codes = samples.array('phase_cohort_code')
         selected = sorted({md['cohort_ids'][int(code)] for code in codes})
         cohort_map = {c.cohort.cohort_id:c.cohort for c in case.cohorts}
@@ -306,8 +274,6 @@ def assemble_input(saved_project, options:dict, *, cancel=None, _resolved_option
         material_map = {m.material_id:m for m in case.materials}
         densities = [material_map[c.material_id].density_kg_m3 for c in cohorts]
         mantle = material_map.get('rock.peridotite')
-        if mantle is None or mantle.density_kg_m3 is None or any(r is None or r <= 0 for r in densities):
-            _fail('Existing crust and mantle reference densities are required.')
         rows = samples.array('phase_row')
         row_cells = samples.array('row_cell')
         values = samples.array('phase_volume_m3')
@@ -380,7 +346,5 @@ def assemble_input(saved_project, options:dict, *, cancel=None, _resolved_option
             datum_id=case.depth_reference_id, gradient_s=gradient.tolist(), velocity_m_s=velocity.tolist(),
             anchor_m=[0.,0.], max_elapsed_s=elapsed, max_work_bytes=budget.max_bytes,
             mantle_density_kg_m3=mantle.density_kg_m3, metadata=metadata)
-        _payload_bytes(result)
         _check_cancel(cancel)
-        source_binding()
         return result

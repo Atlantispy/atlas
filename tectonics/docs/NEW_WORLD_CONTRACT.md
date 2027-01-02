@@ -65,10 +65,10 @@ Pure standard-library API:
   `CONFIGURED_NOT_GENERATED`; includes request/request_id, scientific_id,
   resolved_settings, setting_origins, named streams, output_contract,
   capabilities, binding and plan_id. No arrays, result or simulation is produced.
-- `validate_plan(record)` checks exact keys, IDs, current binding and recomputes
-  all sampled settings/streams; returns the canonical plan. Changed source/runtime
-  bindings fail rather than repinning a saved plan. This is accidental-corruption
-  and reproducibility checking, not authentication against a hostile editor.
+- `validate_plan(record)` checks the keys, IDs and saved binding. It keeps that
+  binding if the loaded contract resolves the request to the same settings,
+  streams and declarations. This detects accidental changes but cannot
+  authenticate a plan against a hostile editor.
 - `stream_seed(seed, name)` gives 32 lowercase hex characters from a versioned
   SHA-256 domain-separated stream; names are lowercase ASCII [a-z0-9_.-], 1..64.
 - `output_contract()` returns the immutable-by-copy future output requirements;

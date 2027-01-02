@@ -8,7 +8,7 @@ A job saved by another build continues under the build now loaded: its request,
 prepared input and committed outputs keep the bindings they were written with,
 and work written by a build other than the request's carries that build's sources
 (``prepared_sources`` in the prefix, ``continued_sources`` on an output). Those are
-labels, checked for shape only. A change to the loaded code during a call refuses.
+labels.
 Cancellation is cooperative, without a hard latency guarantee. Trusted local
 paths only; callers retain ownership of the single attached worker process.
 """
@@ -79,8 +79,11 @@ MESSAGES = {
     'NATIVE_INPUT_REFUSED': 'The saved world cannot supply the requested bounded native material inputs.',
 }
 
-_SOURCE_PATHS = (Path(__file__).resolve(), *(Path(module.__file__).resolve()
-                 for module in (jobs, jobs.reader, paths, projects, contracts)))
+# Labels of the loaded build, written into requests and outputs. Taken at import, never compared with the files again.
+_ADAPTERS = {**{Path(path).name: projects._file_digest(path)
+                for path in (__file__, jobs.__file__, jobs.reader.__file__, paths.__file__)},
+             'new_world_project.py': projects._LOADED_HASH,
+             'new_world_contract.py': contracts._LOADED_SOURCE_DIGEST}
 
 
 def _fail(code):
@@ -101,12 +104,11 @@ def _load_project(path):
 
 
 def _sources(backend):
-    return dict(adapters={path.name: _sha(path.read_bytes()) for path in _SOURCE_PATHS},
-                evolution=backend.source_binding())
+    return dict(adapters=dict(_ADAPTERS), evolution=backend.source_binding())
 
 
 def _encoded(value, maximum=MAX_RECORD):
-    return contracts.bounded_json_bytes(value, maximum, max_depth=32, max_nodes=150000,
+    return contracts.bounded_json_bytes(value, maximum, validate=False,
         on_limit=lambda _: jobs.JobError('OUTPUT_LIMIT', MESSAGES['OUTPUT_LIMIT']),
         on_invalid=lambda _: jobs.JobError('INVALID_STATE', MESSAGES['INVALID_STATE']))
 
@@ -281,9 +283,6 @@ def _publish(path, body):
 
 
 def _control(path, value):
-    # Reuse the existing atomic, fsynced mutable-control publication mechanism. It writes these canonical bytes
-    # plus one newline, so 65,535 keeps the file within the 65,536-byte read limit below.
-    _encoded(value, 65535)
     jobs._atomic(path, value)
 
 
@@ -510,8 +509,7 @@ def _new_state(job_id, attempt, total):
 
 def _execute(directory, request, request_sha, backend, *, fresh, sources, max_new_outputs=None,
              resolved_options=None):
-    """``sources`` is the build now loaded, as the caller has just read it. It need not be the request's; every
-    check during the attempt is that it has not changed."""
+    """``sources`` is the loaded build's label. It need not be the request's."""
     previous = None if fresh else _state(directory)
     # A job whose worker stopped before preparation began (phase SUBMITTED, no initial/prefix) sampled nothing, so
     # resume starts its first preparation from the frozen input; that is not a resample. Any other resume restores.
@@ -654,7 +652,6 @@ def submit(root, job_id, source, *, options, schedule_s, max_wall_seconds=MAX_SE
         _fail('INVALID_REQUEST')
     state = _new_state(job_id, 1, len(schedule_s))
     staged = dict(state, phase=jobs.SUBMITTED)      # retained until preparation is durably marked as started
-    _encoded(staged, 65535)
 
     with jobs._lock(root / 'active.lock'):
         if directory.exists():

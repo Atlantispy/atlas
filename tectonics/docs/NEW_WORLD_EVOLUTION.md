@@ -91,8 +91,8 @@ constant reference-density scenario, not an inferred hot-state equation of state
 
 ### Elapsed time and the calendar
 
-The [column envelope](../tools/run/new_world_native.py#L174) and
-[motion calculation](../tools/run/new_world_evolution.py#L250) use the same
+The [column envelope](../tools/run/new_world_native.py#L158) and
+[motion calculation](../tools/run/new_world_evolution.py#L223) use the same
 elapsed clock. At a nonzero epoch the motion plan starts at zero and evaluates
 at `elapsed_s`. The saved calendar value is still `time_s = epoch_time_s + elapsed_s`,
 rounded to binary64. At an epoch of 2^56 seconds the next representable later
@@ -366,7 +366,7 @@ The response schema is `atlas.new-world-evolution-job.v1`. Job states distinguis
 `requested_elapsed_s` describes the requested schedule; `completed_outputs`
 describes the committed prefix. A result response contains the separately typed
 `atlas.generated-regional-output.v1` scientific object. Errors are safe bounded
-codes, including source/input mismatch and native-input/evolution refusal.
+codes, including input mismatch and native-input/evolution refusal.
 
 The UI owner owns the **regional** evolve action, managed process,
 progress/cancel/resume, saved-time selection and rendering actual calculated
@@ -487,21 +487,14 @@ storage contract.
   evolution binding. A job's status, result response and bundle summary carry
   `continued_sources` when the latest writer is not the request's build: the
   per-output records are the full account. Each source record is limited to
-  16 KiB. What stays refused: code that changes on disk while a call is
-  running (`SOURCE_MISMATCH`), a changed input, a damaged or altered record,
+  16 KiB. The tools still refuse a changed input, a damaged or altered record,
   an unsupported schema, and a plan whose request the loaded contract resolves
   differently (`INVALID_PLAN`). A job that an earlier version stopped with
   `SOURCE_MISMATCH` keeps that recorded error until it is resumed.
-- Saved worlds with initial structure and motion keep the bindings they were
-  made with: starting an evolution job from them no longer requires those to
-  be the loaded build's. Since `0.1.0.dev426` the same holds for fitting
-  motion to a saved structure (`generate_motion`) and for saving a world
-  again with its structure and motion (`save_project`): the saved bindings
-  are kept, and a new motion carries the loaded build's. `SOURCE_MISMATCH`
-  now means only that adapter code changed while loaded, checked on entry to
-  each call and once more before `generate_motion` returns; a save is not
-  watched while it writes. Results are those of the loaded build's code; no
-  equality of figures with the saving build is claimed
+- Fitting motion to a saved structure and saving a world again preserve the
+  existing bindings. New motion carries the loaded build's label. Each adapter
+  takes its digest at import. Changes on disk during a call no longer trigger
+  a refusal. Results come from the loaded code and may differ between builds
   ([I02 workflow](I02_WORKFLOW.md#8-evidence-effects)).
 - Strict member allowlists, record/total limits, duplicate/linked/encrypted/
   compressed-member refusal, bounded central-directory parsing and manual member
@@ -596,7 +589,7 @@ that its number of files could need, before it is decoded.
 
 If the system doesn't report free memory when the operation starts, that whole
 operation uses fixed limits instead: 8,322 files, 256 MiB of data including the
-world, a manifest of 2 MiB and 150,000 values, an archive of 260 MiB and a request
+world, a manifest of 2 MiB, an archive of 260 MiB and a request
 of 64 KiB. A job past those limits still runs, resumes and reads normally there,
 but can't be bundled.
 

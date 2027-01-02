@@ -59,19 +59,6 @@ def _fail(code, message):
     raise ContractError(code, message)
 
 
-def check_source_digest(path, expected, message, *, code='SOURCE_MISMATCH', error=None, missing_message=None):
-    """Return current SHA-256 hex digest of ``path``; preserve OSError unless ``missing_message`` is given."""
-    try:
-        current = hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError as exc:
-        if missing_message is None:
-            raise
-        raise (ContractError(code, missing_message) if error is None else error(missing_message)) from exc
-    if current != expected:
-        raise (ContractError(code, message) if error is None else error(message))
-    return current
-
-
 _JSON_MESSAGES = {
     'structure': 'JSON structure exceeds the contract limit.',
     'text': 'JSON text exceeds the contract limit.',
@@ -347,10 +334,9 @@ def _sample(seed, name, setting, integer):
 
 
 def _binding():
-    current = check_source_digest(_SOURCE, _LOADED_SOURCE_DIGEST, 'The contract source changed while loaded; restart before preparing a new plan.')
     if sys.float_info.radix != 2 or sys.float_info.mant_dig != 53:
         _fail('UNSUPPORTED_RUNTIME', 'The contract requires binary64 floating-point arithmetic.')
-    return dict(contract_sha256=current, python_implementation=platform.python_implementation(),
+    return dict(contract_sha256=_LOADED_SOURCE_DIGEST, python_implementation=platform.python_implementation(),
                 python_version=platform.python_version(), float_format='ieee754-binary64')
 
 
@@ -381,8 +367,6 @@ def resolve_request(record):
         recipe_status='uncalibrated-engineering-configuration', output_contract=output_contract(),
         capabilities=_capabilities(), binding=binding)
     plan['plan_id'] = _hash(plan)
-    if binding != _binding():
-        _fail('SOURCE_MISMATCH', 'The contract source/runtime changed during configuration.')
     return plan
 
 

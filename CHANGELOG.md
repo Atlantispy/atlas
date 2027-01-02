@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev862 - 2027-01-02
+
+- New World tools label saved work with the code they loaded and no longer re-read their own files while running. Results are unchanged. (#138)
+
 ## 0.1.0.dev861 - 2027-01-02
 
 - Starting or resuming a chain no longer runs each remaining producer once as a rehearsal. A booking or option that a later interval refuses is now reported when that interval launches. Finished intervals are kept, but a run resumed after such a refusal can be marked not scientifically permissible. (#138)

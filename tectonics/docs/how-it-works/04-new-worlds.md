@@ -336,7 +336,7 @@ to equivalent planar thickness rather than treating spherical area × radial dep
 as the same quantity without correction.
 
 **Checks and connection.** The [native-input tests](../../tests/integration/test_new_world_native.py)
-cover admission, sampled inventories, unknown-value masks and source changes.
+cover admission, sampled inventories, unknown-value masks and the column thickness limit.
 [W01 sampling](01-foundations.md) supplies the scientific method; this adapter adds
 the rules for its use on a generated world. Code:
 [native input assembly](../../tools/run/new_world_native.py).
@@ -400,7 +400,7 @@ describe them must fit in free memory, or the bundle is refused with `MEMORY_LIM
 Fixed limits still apply where the system doesn't report free memory.
 Strict member and size checks, hashes and exclusive publication protect integrity.
 A project's ZIP directory is size-checked from its end record before it is parsed,
-and reopening a project applies the same title rule as saving it, because the
+and reopening a project applies the same title rule as the generation session, because the
 stored hashes are self-digests rather than signatures.
 Unsupported ZIP versions, flags and invalid UTF-8 member names return structured
 project/bundle refusals before destination publication. The title rule remains
@@ -408,11 +408,11 @@ nonblank, at most 160 characters and no C0 controls; its message now states that
 range explicitly rather than implying a broader Unicode rule.
 Hashes identify bytes; they are not a digital signature or scientific approval.
 
-Read-only access and continuation have different admission rules. An otherwise
-supported historical job can be inspected with its original identity retained,
-while continuation is refused if the current execution binding differs. Native
-world decoding still has to work; this is not a promise of arbitrary cross-platform
-restart or permission to replace stored hashes.
+A supported historical job keeps the identity of its original build. When a
+different build continues it, the new outputs name that build. New World
+adapters take their labels at import and do not monitor the installation.
+Native world decoding must still work. This gives no guarantee of arbitrary
+cross-platform restart.
 
 **Basis and checks.** This reuses Atlas's lossless storage and transaction methods
 in [the reliability chapter](03-coupling-and-reliability.md), not a new geology

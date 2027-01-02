@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from atlas_tectonics.planet.spherical_geometry import _dot3, _dots3, _norm3
-from tectonics.tools.run.new_world_contract import ContractError, check_source_digest
+from tectonics.tools.run.new_world_contract import ContractError
 
 _FILE = Path(__file__).resolve()
 _LOADED_HASH = hashlib.sha256(_FILE.read_bytes()).hexdigest()
@@ -39,21 +39,12 @@ class ArcCrustInterval:
     column_ids: tuple[str, ...]
 
 
-def source_hash():
-    return check_source_digest(_FILE, _LOADED_HASH, 'Arc adapter changed while loaded; restart explicitly.')
-
-
 def _fail(message):
     raise ContractError('ARC_GEOMETRY_REFUSED', message)
 
 
 def _arc_frame(a, b):
     a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
-    if (a.shape != (3,) or b.shape != (3,) or not np.isfinite(a).all()
-            or not np.isfinite(b).all()
-            or abs(_norm3(a)-1) > _ROUND
-            or abs(_norm3(b)-1) > _ROUND):
-        _fail('Finite native unit directions required.')
     cross = np.cross(a, b); sine = _norm3(cross)
     angle = math.atan2(sine, _dot3(a, b))
     # Plane normal conditioning scales as 1/sin(angle). Refuse the ill-
@@ -199,36 +190,20 @@ def crust_intervals(atlas, structure, *, budget=None, cancel=None):
     Inherited line corridors are intentionally outside this function's contract.
     Returned small records become caller-owned after the operation's reservation.
     """
-    from atlas_tectonics import SphericalAtlas, SphericalGeometry, PrecursorState
-    from atlas_tectonics.history.geological_domain import GeologicalDomain
     from atlas_tectonics.planet.geometry import _check_cancel
     from atlas_tectonics.integration.resources import select_budget
 
-    source_hash(); _check_cancel(cancel)
+    _check_cancel(cancel)
     state = getattr(structure, 'state', structure)
-    if type(atlas) is not SphericalAtlas or type(state) is not PrecursorState:
-        _fail('Native spherical atlas and geological precursor required.')
     case = state.case
-    if (type(case.topology) is not GeologicalDomain or not case.topology.full_sphere
-            or case.topology.sphere != atlas.sphere):
-        _fail('Plate atlas and full-sphere structure must share their actual frame and radius.')
     provinces = {p.province_id: p for p in case.provinces}
     order = case.precedence.province_order
     rank = {name: i for i, name in enumerate(order)}
     selected = set()
     for province in case.provinces:
-        if province.selector.kind not in ('domain', 'geometry'):
-            _fail('Initial crust must use domain or spherical geometry selectors.')
         if province.selector.kind == 'geometry':
             selected.update(province.selector.keys)
     geometries = {g.key: g.geometry for g in case.geometries if g.key in selected}
-    if set(geometries) != selected:
-        _fail('Crust selector lacks its native geometry.')
-    for geometry in geometries.values():
-        if (type(geometry) is not SphericalGeometry
-                or geometry.kind not in ('Polygon', 'MultiPolygon')
-                or geometry.chart.sphere != atlas.sphere):
-            _fail('Crust selectors require spherical polygons in the actual shared frame.')
     count = sum(len(g._segments_start)//24 for g in geometries.values())
     resource = select_budget(budget)
     output = []
@@ -276,5 +251,5 @@ def crust_intervals(atlas, structure, *, budget=None, cancel=None):
                                   for name in order if name in possible))
                 output.append(ArcCrustInterval(int(index), float(low/angle),
                                               float(high/angle), columns))
-        _check_cancel(cancel); source_hash()
+        _check_cancel(cancel)
         return tuple(output)

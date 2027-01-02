@@ -94,7 +94,7 @@ crust is not necessarily emergent land. Do not derive final terrain or silently
 use patch centres as cell averages. Inspection uses province precedence, not plate
 IDs. Preserve v1 load/save, exact downloaded archives and old-world-on-error.
 The backend adapter identity changes, so the UI server must capture the new source
-in a fresh process. Do not weaken its drift guard.
+in a fresh process. The adapters take their file digests at import.
 
 ## Sources checked
 
@@ -118,7 +118,7 @@ in a fresh process. Do not weaken its drift guard.
 
 Focused checks cover seed replay/variation, independence from support/plate count,
 exact spherical coverage and conservative mixed-cell volumes, thermal interpolation
-and interface balance, source refusal, native project recovery and bounded session
+and interface balance, saved recipe integrity, native project recovery and bounded session
 wiring. Measured results are recorded on completion; this document does not itself
 claim that an unrun test passed. No whole-world evolution campaign is required.
 

@@ -20,7 +20,7 @@ import math
 from pathlib import Path
 import time
 
-from tectonics.tools.run.new_world_contract import ContractError, check_source_digest, canonical_bytes, validate_plan
+from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes
 
 METHOD = 'atlas.variable-plate-layout.v1'
 SIZE_PRIOR = 'pb2002-ranked-log-uniform-perturbation-v1'
@@ -56,10 +56,6 @@ class LayoutPolicy:
 class LayoutCandidate:
     atlas: object | None
     report: dict
-
-
-def _source_hash():
-    return check_source_digest(_SOURCE, _LOADED_HASH, 'Layout adapter changed while loaded; restart explicitly.')
 
 
 def sample_area_spectrum(count, sizes_seed, *, spread=.35):
@@ -114,17 +110,16 @@ def generate_layout_candidate(plan, *, policy=None, cancel=None):
     of independent physics or a complete downstream cache key. Steps 3-4 must
     reconcile the geometry with generated crust/thermal structure and motion.
 
-    Invalid plans/source drift raise. Expected geometry, memory and cooperative
+    Expected geometry, memory and cooperative
     time/cancellation refusals return atlas=None and their complete attempt record.
     Wall time is cooperative, not a hard OS/native-call interruption guarantee.
     """
     started = time.perf_counter()
-    plan = validate_plan(plan)
     if policy is None:
         policy = LayoutPolicy()
     if type(policy) is not LayoutPolicy:
         raise ContractError('INVALID_LAYOUT_POLICY', 'Explicit LayoutPolicy required.')
-    adapter_hash = _source_hash()
+    adapter_hash = _LOADED_HASH
     cancellation = _Cancellation(plan['request']['resources']['max_wall_seconds'], cancel)
     # Native imports are lazy: seed/settings preparation needs only stdlib.
     import numpy as np
@@ -202,8 +197,6 @@ def generate_layout_candidate(plan, *, policy=None, cancel=None):
                             source_bindings={'new_world_layout': spec},
                             reuse_faces_from=support)
                         _check_cancel(cancellation)
-                        _source_hash()
-                        validate_plan(plan)
                         atlas = candidate
                 finally:
                     pass
@@ -222,7 +215,6 @@ def generate_layout_candidate(plan, *, policy=None, cancel=None):
             report['rejection']['support_attempts'] = exc.attempts
             report['rejection']['support_rejections'] = dict(exc.rejections)
         spec['acceptance']['geometry'] = 'NOT_PUBLISHED'
-    _source_hash()
     report['candidate_request_id'] = hashlib.sha256(canonical_bytes(dict(
         scientific_id=plan['scientific_id'], policy=asdict(policy), method=METHOD,
         adapter_sha256=adapter_hash))).hexdigest()

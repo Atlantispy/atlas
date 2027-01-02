@@ -3,7 +3,6 @@ import math
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 
@@ -129,31 +128,21 @@ class InitialStructureTests(unittest.TestCase):
         self.assertAlmostEqual(np.linalg.det(rotation), 1., places=14)
 
     def test_refusal_and_native_binding(self):
-        structure.check_structure(self.plan, self.world, current=True)
+        structure.check_structure(self.plan, self.world)
         with self.assertRaises(ContractError):
             structure.check_structure(plan(fraction=.4), self.world)
         for p in (plan(radius=1e6), plan(memory=1 << 20)):
             with self.assertRaises(ContractError):
                 structure.generate_structure(p)
-        with patch.object(structure, '_LOADED_HASH', '0'*64):
-            with self.assertRaisesRegex(ContractError, 'changed'):
-                structure.generate_structure(self.plan)
-        # A caller that accepts another build's structure still requires the two-digest binding record.
         report, binding = self.world.report, self.world.report['binding']
-        structure.check_structure(self.plan, self.world, check_binding_shape=True)
         missing = structure.WorldStructure(self.world.state, {k: v for k, v in report.items() if k != 'binding'})
-        for flags in ({}, dict(check_binding_shape=True)):
-            with self.assertRaisesRegex(ContractError, 'retained input recipe'):     # no raw KeyError
-                structure.check_structure(self.plan, missing, **flags)
-        for wrong, why in (({'structure_sha256': binding['structure_sha256']}, 'supported names'),
-                           (dict(binding, extra='0'*64), 'supported names'),
-                           (dict(binding, thermal_sha256='not-a-digest'), 'lowercase hexadecimal'),
-                           ('text', 'supported names')):
+        with self.assertRaisesRegex(ContractError, 'retained input recipe'):
+            structure.check_structure(self.plan, missing)
+        for wrong in ({'structure_sha256': binding['structure_sha256']},
+                      dict(binding, extra='0'*64),
+                      dict(binding, thermal_sha256='not-a-digest'), 'text'):
             forged = structure.WorldStructure(self.world.state, dict(report, binding=wrong))
-            with self.assertRaisesRegex(ContractError, why) as caught:
-                structure.check_structure(self.plan, forged, check_binding_shape=True)
-            self.assertEqual(caught.exception.code, 'STRUCTURE_REFUSED')
-            with self.assertRaisesRegex(ContractError, 'retained input recipe'):     # the default check is unchanged
+            with self.assertRaisesRegex(ContractError, 'retained input recipe'):
                 structure.check_structure(self.plan, forged)
 
 

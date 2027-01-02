@@ -319,7 +319,7 @@ silently increases resolution, loosens tolerance or retries a failed layout.
 The support builder's own bounded geometric-degeneracy attempts retain their
 existing provenance. Expected geometry/resource/cancel refusals return
 `atlas=None`, `REJECTED`, seed/policy/targets, reason, elapsed time and accounting.
-Invalid plans/source changes raise instead of producing a misleading candidate.
+The generator uses the admitted plan and labels its work with the adapter digest taken at import.
 
 Success is `CANDIDATE_NOT_GEOLOGICALLY_ACCEPTED`. The native atlas binds the
 scientific plan identity, frame/epoch, exact targets, streams, policy, adapter
@@ -533,7 +533,7 @@ to the same safe timeout response without publishing a partial project.
 
 ```text
 generate_motion(plan, candidate, structure, *, cancel=None) -> WorldMotion
-check_motion(plan, atlas, structure, motion, *, current=False)
+check_motion(plan, atlas, structure, motion)
 save_motion(motion, store) -> motion_id
 load_motion(store, motion_id) -> WorldMotion
 motion_view(motion) -> JSON object
@@ -542,11 +542,9 @@ motion_view(motion) -> JSON object
 `WorldMotion` owns immutable canonical bytes; `descriptor()` returns a detached
 object. Full source hashes, native execution identity and every upstream ID are
 part of its content identity. Fitting motion to a saved structure and saving a
-world check that each saved binding is the two-digest record and agrees with the
-records beside it; they do not require it to be the loaded build's, and they
-keep it as saved. Each still reads the loaded adapter code once on entry and
-refuses with `SOURCE_MISMATCH` if it changed while loaded. Restoration
-preserves recorded bindings and does not repin them.
+world use the existing records directly. Restoration checks their dependencies
+and keeps their original bindings. New motion names the loaded adapters,
+whose file digests are taken at import.
 
 Project v3 extends v2 with `motion_id` and requires its matching structure.
 New v3 saves place the **complete** layout report in a content-addressed native
@@ -623,10 +621,9 @@ support the numerical method, not empirical calibration of the motion prior.
 ### Frame-neutral correction and diagnostic scope
 
 The correction changes new generated motions; it never rewrites an existing
-world or job. Historical initial worlds remain readable. Running or transferring
-source-incompatible regional results continues to refuse under the existing
-source guards; it requires its original compatible implementation, not a silent
-rebind. The initial-motion record/view shapes remain compatible.
+world or job. Historical initial worlds remain readable. A continuation keeps
+committed results and records the build writing new outputs. The initial-motion
+record and view shapes remain compatible.
 
 Assessment uses actual boundary arc lengths, not the number of subdivisions.
 Normal and sideways relative velocities are evaluated at the same boundary

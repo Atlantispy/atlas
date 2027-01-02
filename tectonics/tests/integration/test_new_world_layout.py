@@ -129,13 +129,10 @@ class BoundedRefusalTests(unittest.TestCase):
         self.assertGreaterEqual(report['elapsed_seconds'], 0.)
         return report
 
-    def test_invalid_plan_policy_and_cancel_refuse_before_native_work(self):
-        invalid = copy.deepcopy(self.plan)
-        invalid['resolved_settings']['plate_count'] = 7
+    def test_invalid_policy_and_cancel_refuse_before_native_work(self):
         with mock.patch.object(planetary, 'generate_planetary_partition',
                                side_effect=AssertionError('no native work')):
-            for kwargs, expected in (({'plan': invalid}, 'INVALID_PLAN'),
-                                     ({'plan': self.plan, 'policy': {}}, 'INVALID_LAYOUT_POLICY'),
+            for kwargs, expected in (({'plan': self.plan, 'policy': {}}, 'INVALID_LAYOUT_POLICY'),
                                      ({'plan': self.plan, 'cancel': object()}, 'INVALID_CANCEL')):
                 with self.subTest(expected=expected), self.assertRaises(contract.ContractError) as raised:
                     layout.generate_layout_candidate(**kwargs)
@@ -217,26 +214,6 @@ class BoundedRefusalTests(unittest.TestCase):
         result = layout.generate_layout_candidate(resource_plan, cancel=event).report
         self.assertNotEqual(result['plan_id'], first['plan_id'])
         self.assertEqual(result['candidate_request_id'], first['candidate_request_id'])
-
-    def test_adapter_drift_before_and_during_attempt_refuses_without_repinning(self):
-        with mock.patch.object(layout, '_LOADED_HASH', '0' * 64), \
-             self.assertRaises(contract.ContractError) as raised:
-            layout.generate_layout_candidate(self.plan)
-        self.assertEqual(raised.exception.code, 'SOURCE_MISMATCH')
-        event = threading.Event(); event.set()
-        with mock.patch.object(layout, '_source_hash', side_effect=(
-            layout._LOADED_HASH, contract.ContractError('SOURCE_MISMATCH', 'changed'))), \
-             self.assertRaises(contract.ContractError) as raised:
-            layout.generate_layout_candidate(self.plan, cancel=event)
-        self.assertEqual(raised.exception.code, 'SOURCE_MISMATCH')
-        stale = copy.deepcopy(self.plan)
-        stale['binding']['contract_sha256'] = '0' * 64          # edited in place: its identity no longer matches
-        with self.assertRaises(contract.ContractError) as raised:
-            layout.generate_layout_candidate(stale)
-        self.assertEqual(raised.exception.code, 'INVALID_PLAN')
-        stale.pop('plan_id')
-        stale['plan_id'] = contract._hash(stale)                # as another build of the contract saved it
-        self.assertEqual(layout.generate_layout_candidate(stale).report['plan_id'], stale['plan_id'])
 
 
 class NativeFixtureTests(unittest.TestCase):

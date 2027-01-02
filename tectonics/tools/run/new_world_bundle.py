@@ -18,14 +18,13 @@ import hashlib
 from itertools import chain
 import json
 import os
-from pathlib import Path
 import secrets
 import stat
 import sys
 import zipfile
 
 import tectonics.tools.run.new_world as paths
-from tectonics.tools.run.new_world_contract import ContractError, check_source_digest, parse_json, zip_end_record
+from tectonics.tools.run.new_world_contract import ContractError, parse_json, zip_end_record
 import tectonics.tools.run.new_world_project as projects
 import tectonics.tools.run.new_world_job as job
 
@@ -39,8 +38,6 @@ MAX_MEMBERS = 2 + 32 * (4 + 256)
 MAX_DIRECTORY = 4 << 20
 ENTRY_BYTES = 712           # an estimate of one file's manifest entry while saving
 FIXED = ('request.json', 'initial.json', 'prefix.json', 'status.json')
-_SELF = Path(__file__).resolve()
-_SELF_HASH = hashlib.sha256(_SELF.read_bytes()).hexdigest()
 MESSAGES = {
     'INPUT_TOO_LARGE': 'JSON input exceeds size or structure limits.',
     'INVALID_BUNDLE': 'The combined project is damaged, inconsistent or unsupported.',
@@ -49,7 +46,6 @@ MESSAGES = {
     'UNSTABLE_JOB': 'Finish, pause or recover the active run before saving its checkpoint.',
     'INITIAL_INCOMPLETE': 'The run has no complete prepared checkpoint to save.',
     'FILE_EXISTS': 'The destination already exists; nothing was replaced.',
-    'SOURCE_MISMATCH': 'The saved code or runtime does not match; no sources were rebound.',
     'RUN_BUSY': 'A selected run is busy; no run was cancelled or changed.',
     'INVALID_REQUEST': 'Use a supported bundle command and distinct saved run IDs.',
     'INVALID_PATH': 'Use an existing safe local parent and a new destination.',
@@ -63,10 +59,6 @@ MESSAGES = {
 
 def _fail(code='INVALID_BUNDLE'):
     raise ContractError(code, MESSAGES[code])
-
-
-def _guard():
-    check_source_digest(_SELF, _SELF_HASH, MESSAGES['SOURCE_MISMATCH'])
 
 
 def _entry(name, body):
@@ -142,7 +134,6 @@ def _publish_copy(source, destination, maximum):
                 output.flush(); os.fsync(output.fileno())
             if paths._identity(directory.inspect(name)) != identity:
                 _fail('UNSAFE_PATH')
-            _guard()
             directory.publish(name, path.name)
         finally:
             directory.remove_owned(name, identity)
@@ -328,7 +319,6 @@ def _new_archive(raw_path, staged, manifest, fallback):
                 if fallback and size > MAX_ARCHIVE:
                     _fail('BUNDLE_LIMIT')
                 handle.flush(); os.fsync(handle.fileno())
-            _guard()
             if paths._identity(directory.inspect(name)) != identity:
                 _fail('UNSAFE_PATH')
             try:
@@ -341,7 +331,6 @@ def _new_archive(raw_path, staged, manifest, fallback):
 
 
 def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
-    _guard()
     destination, _ = paths._checked_path(os.fspath(raw_path))
     if destination.exists() or destination.is_symlink():
         _fail('FILE_EXISTS')
@@ -379,8 +368,6 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
                     entries.append(dict(file=f'jobs/{ident}/{name}', **info))
                 states.append(_validate_job(target, world, world_entry, count, fallback))
             records.append(dict(job_id=ident, files=entries))
-        if ids and job._sources(job._backend()) != sources:
-            _fail('SOURCE_MISMATCH')
         manifest = dict(schema=SCHEMA, status='WORKING NON-CANON', project_id=world.manifest['project_id'],
                         world=world_entry, jobs=records)
         # bundle.json as text and as bytes, once for its own ID and once in the archive, which also lists its members.
@@ -455,7 +442,6 @@ def _read_into(raw_path, staged, fallback, *, unpack=False, select=None, selecte
             _fail()
         return body, digest
 
-    _guard()
     with ExitStack() as opened:
         handle = opened.enter_context(_open(raw_path, MAX_ARCHIVE if fallback else None))
         with _archive_errors():
@@ -521,9 +507,6 @@ def _read_into(raw_path, staged, fallback, *, unpack=False, select=None, selecte
                           if select is not None and item['job_id'] == select[0] else {})
                 states.append(_validate_job(directory, world, world_entry, len(item['files']) - 4, fallback,
                     output_bytes=None if unpack else partial(output_bytes, item['files']), **wanted))
-            if job._sources(job._backend()) != sources:
-                _fail('SOURCE_MISMATCH')
-        _guard()
         return manifest, world, states, sources
 
 
@@ -588,7 +571,6 @@ def load_bundle(raw_path, new_directory):
                     for entry in item['files']:
                         publish(staged/entry['file'], target/entry['file'], entry['size_bytes'])
                     publish(staged/'world.atlas', destination/'input.atlas', projects.MAX_PROJECT)
-            _guard()
             job._publish(target/'ready.json', ready)
         except BaseException:
             for path, expected in reversed(owned_files):
