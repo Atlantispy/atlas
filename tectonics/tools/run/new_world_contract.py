@@ -205,29 +205,6 @@ def _hex(value, count, label):
     return value
 
 
-def validate_hex_map(value, label, keys=None):
-    """A saved binding map: non-empty names to 64-digit lowercase digests, with exactly ``keys`` when given."""
-    if type(value) is not dict or not value or (keys is not None and set(value) != set(keys)):
-        _fail('INVALID_CONTRACT', label + ' must be a digest map with the supported names.')
-    for key, digest in value.items():
-        if type(key) is not str or not key:
-            _fail('INVALID_CONTRACT', label + ' names must be non-empty text.')
-        _hex(digest, 64, label + ' digest')
-    return value
-
-
-def validate_evolution_binding(binding, *, strict=True):
-    """A saved evolution binding. It is a label of the code that wrote a record and gates nothing: ``strict`` asks
-    for the native shape, otherwise any non-empty record is taken unless it claims that shape."""
-    if type(binding) is not dict or not binding:
-        _fail('INVALID_CONTRACT', 'An evolution source binding is required.')
-    if strict or 'adapters' in binding or 'native_execution_id' in binding:
-        _keys(binding, ('adapters', 'native_execution_id'), 'Evolution source binding')
-        _hex(binding['native_execution_id'], 64, 'Native execution identity')
-        validate_hex_map(binding['adapters'], 'Evolution adapter bindings')
-    return binding
-
-
 def _hash(record):
     return hashlib.sha256(canonical_bytes(record)).hexdigest()
 

@@ -1,6 +1,6 @@
 """Synthetic portable lifecycle fixtures; no native physics or world generation.
 
-The native loader/source/backend seams below are deliberately fake. Real native
+The source and evolution backend seams below are deliberately fake. Real native
 completed/partial import and resume are covered by the owner's separate run.
 """
 from contextlib import contextmanager
@@ -38,22 +38,19 @@ class NewWorldBundleTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.world_path = self.root / 'original.atlas'
-        self.write_zip(self.world_path, [('project.json', b'{"synthetic":true}'),
-                                        ('arrays.sqlite', b'synthetic database, not native')])
-        self.world_bytes = self.world_path.read_bytes()
-        self.world = SimpleNamespace(manifest=dict(project_id='1' * 64,
+        self.world = SimpleNamespace(manifest=dict(schema=bundle.projects.MOTION_SCHEMA,
+            status='WORKING NON-CANON', project_id='1' * 64, geometry_id='8' * 64,
             atlas_id='2' * 64, structure_id='3' * 64, motion_id='4' * 64,
             plan={'plan_id': '5' * 64}, title='Synthetic portable fixture'))
+        self.write_world(self.world_path, self.world.manifest)
+        self.world_bytes = self.world_path.read_bytes()
         self.sources = {'adapters': {'synthetic': '6' * 64},
                         'evolution': {'adapters': {'synthetic': '6' * 64},
                                       'native_execution_id': '7' * 64}}
         self.backend = SimpleNamespace(SCHEMA='synthetic-initial.v1', OUTPUT_SCHEMA='synthetic-evolution-output.v1',
-            METHOD='synthetic-no-physics', _digest=digest,
-            check_initial=mock.Mock(side_effect=self.check_initial),
+            METHOD='synthetic-no-physics',
             prepare=mock.Mock(side_effect=AssertionError('must not sample or generate')),
             PreparedEvolution=mock.Mock(side_effect=AssertionError('must not restore physics owner')))
-        self.loader = self.enterContext(mock.patch.object(bundle.projects, 'load_project',
-                                                          side_effect=self.load_synthetic))
         self.enterContext(mock.patch.object(job, '_backend', return_value=self.backend))
         self.source_check = self.enterContext(mock.patch.object(job, '_sources',
                                              side_effect=lambda _: copy.deepcopy(self.sources)))
@@ -71,16 +68,9 @@ class NewWorldBundleTests(unittest.TestCase):
                 for name, body in entries:
                     archive.writestr(name, body)
 
-    def load_synthetic(self, path):
-        self.assertEqual(Path(path).read_bytes(), self.world_bytes)
-        return self.world
-
-    def check_initial(self, initial):
-        body = {k: v for k, v in initial.items() if k != 'initial_id'}
-        if initial['initial_id'] != digest(body):       # as the evolution adapter refuses an altered definition
-            raise bundle.ContractError('EVOLUTION_REFUSED', 'Stored initial state identity does not match.')
-        # the build that prepared it, which need not be the one reading
-        self.assertEqual(set(initial['source_binding']), {'adapters', 'native_execution_id'})
+    def write_world(self, path, manifest):
+        self.write_zip(path, [('project.json', job._encoded(manifest)),
+                              ('arrays.sqlite', b'synthetic database, not native')])
 
     def owner(self):
         """A stand-in physics owner."""
@@ -115,7 +105,7 @@ class NewWorldBundleTests(unittest.TestCase):
             source_binding=copy.deepcopy(self.sources['evolution']),
             **{k: self.world.manifest[k] for k in ('project_id', 'atlas_id', 'structure_id', 'motion_id')},
             plan_id=self.world.manifest['plan']['plan_id'],
-            native_input=dict(epoch_time_s=10., max_elapsed_s=2., frame_id='synthetic-frame',
+            native_input=dict(epoch_time_s=10., max_elapsed_s=2., max_work_bytes=128 << 20, frame_id='synthetic-frame',
                               epoch_id='synthetic-epoch', datum_id='synthetic-datum'),
             support=dict(method='dry-local-Airy-change-v1', elastic_rigidity_nm=0., fill_density_kg_m3=0.))
         return dict(initial, initial_id=digest(initial))
@@ -226,7 +216,6 @@ class NewWorldBundleTests(unittest.TestCase):
         self.assertEqual(loaded['jobs'][1]['error']['code'], 'TIME_LIMIT')
         self.backend.prepare.assert_not_called()
         self.backend.PreparedEvolution.assert_not_called()
-        self.assertGreater(self.backend.check_initial.call_count, 0)
 
     def test_prepared_partial_and_empty_prefix_restore_without_status_normalisation(self):
         empty = self.make_job('d' * 32, count=0, state='cancelled',
@@ -240,6 +229,35 @@ class NewWorldBundleTests(unittest.TestCase):
             for name in bundle.FIXED:
                 self.assertEqual((target / 'jobs' / source.name / name).read_bytes(),
                                  (source / name).read_bytes())
+
+    def test_foreign_record_admission(self):
+        self.save()
+        base = f'jobs/{self.ident}/'
+        cases = [
+            ('initial', 'support.elastic_rigidity_nm', 1e24),
+            ('status', 'completed_outputs', 2),
+            ('status', 'continued_sources', {'x': '\u00e9' * 4000}),
+            ('output-0000', 'result.output_id', '0' * 65),
+        ]
+        for number, (name, key, value) in enumerate(cases):
+            def change(entries):
+                path = base + name + '.json'
+                record = json.loads(entries[path])
+                target = record
+                for part in key.split('.')[:-1]:
+                    target = target[part]
+                target[key.split('.')[-1]] = value
+                if key == 'completed_outputs':
+                    record['computed_outputs'] = value
+                entries[path] = json.dumps(record, ensure_ascii=False).encode()
+                if name == 'initial':
+                    for linked in ('prefix.json', 'output-0000.json'):
+                        item = json.loads(entries[base + linked])
+                        item[name + '_sha256'] = job._sha(entries[path])
+                        entries[base + linked] = job._encoded(item)
+            with self.subTest(record=name, field=key):
+                path = self.rewrite(f'foreign-{number}.atlas', change, recalculate=True)
+                self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, path)
 
     def test_legacy_and_initial_only_bundle_loading_do_not_need_evolution_sources(self):
         with mock.patch.object(job, '_backend', side_effect=AssertionError('no evolution for initial-only')):
@@ -307,7 +325,6 @@ class NewWorldBundleTests(unittest.TestCase):
                         damaged[central + 46] = damaged[local + 30] = 0xff
                 source, destination = self.root / f'{kind}.atlas', self.root / f'{kind}-loaded'
                 source.write_bytes(damaged)
-                self.loader.reset_mock()
                 self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, source)
                 self.assert_refused('INVALID_BUNDLE', bundle.load_bundle, source, destination)
                 answer, code = bundle.response(['inspect', '--file', str(source)], io.BytesIO())
@@ -315,20 +332,13 @@ class NewWorldBundleTests(unittest.TestCase):
                 self.assertNotIn(str(self.root), answer['error']['message'])
                 self.assertFalse(destination.exists())
                 self.assertEqual(source.read_bytes(), bytes(damaged))
-                self.loader.assert_not_called()
 
     def test_oversized_control_member_is_refused_before_native_load(self):
         self.save()
         name = f'jobs/{self.ident}/status.json'
         path = self.rewrite('oversized.atlas', lambda entries: entries.__setitem__(name, b'x' * 65537),
                             recalculate=True)
-        self.loader.reset_mock()
         self.assert_refused('BUNDLE_LIMIT', bundle.inspect_bundle, path)
-        self.loader.assert_not_called()
-
-    def test_archive_integrity_and_scientific_output_identity_are_both_checked(self):
-        self.save()
-        self.assert_saved_output_integrity_checks()
 
     def test_inspect_and_result_check_outputs_without_unpacking_them(self):
         ident, staged = 'b' * 32, []
@@ -353,31 +363,10 @@ class NewWorldBundleTests(unittest.TestCase):
         body = dict(self.entries())[name]
         changed = body.replace(b'"accounted_workspace_peak_bytes":0', b'"accounted_workspace_peak_bytes":1')
         self.assertNotEqual(changed, body)
-        bad_digest = self.rewrite('bad-digest.atlas', lambda entries: entries.update({name: changed}))
         bad_crc = self.root / 'bad-crc.atlas'
         bad_crc.write_bytes(self.archive.read_bytes().replace(body, changed))
-        for damaged in (bad_digest, bad_crc):
-            self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, damaged)
-            self.assert_refused('INVALID_BUNDLE', bundle.read_bundle_output, damaged, ident, 0)
-
-    def assert_saved_output_integrity_checks(self):
-        name = f'jobs/{self.ident}/output-0000.json'
-        def corrupt(entries):
-            output = json.loads(entries[name])
-            output['result']['values'][0] = 99
-            entries[name] = job._encoded(output)
-        bad_digest = self.rewrite('bad-digest.atlas', corrupt)
-        self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, bad_digest)
-        def forged_transport(entries):
-            corrupt(entries)
-            prefix_name = f'jobs/{self.ident}/prefix.json'
-            prefix = json.loads(entries[prefix_name])
-            prefix['outputs'][0].update(size_bytes=len(entries[name]),
-                                       sha256=hashlib.sha256(entries[name]).hexdigest())
-            entries[prefix_name] = job._encoded(prefix) + b'\n'
-        # Transport hashes alone cannot bless an altered scientific result.
-        forged = self.rewrite('forged-output.atlas', forged_transport, recalculate=True)
-        self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, forged)
+        self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, bad_crc)
+        self.assert_refused('INVALID_BUNDLE', bundle.read_bundle_output, bad_crc, ident, 0)
 
     def test_busy_checkpoint_refuses_without_cancellation_or_output(self):
         before = (self.directory / 'status.json').read_bytes()
@@ -391,22 +380,20 @@ class NewWorldBundleTests(unittest.TestCase):
         self.save()
         original = self.archive.read_bytes()
         refused_path = self.root / 'refused.atlas'
-        frozen = self.directory / 'input.atlas'
-        frozen.write_bytes(b'a different frozen world')
-        self.assert_refused('BUNDLE_WORLD_MISMATCH', self.save, refused_path)
-        frozen.write_bytes(self.world_bytes)
+        other = self.root / 'other.atlas'
+        self.write_world(other, dict(self.world.manifest, project_id='9' * 64))
+        self.assert_refused('BUNDLE_WORLD_MISMATCH', bundle.save_bundle, refused_path, other,
+                            jobs_root=self.jobs_root, job_ids=[self.ident])
         self.assertFalse(refused_path.exists())
         self.assertEqual(self.archive.read_bytes(), original)
         # A friend on another version passes the world on: same job bytes, and it can be continued there.
         self.sources['adapters']['synthetic'] = 'f' * 64
-        self.backend.check_initial.reset_mock()
         passed_on = self.root / 'passed-on.atlas'
         answer = self.save(passed_on)
         saved_job = answer['jobs'][0]
         self.assertEqual((saved_job['continuation_compatible'], saved_job['continuation_refusal']), (True, None))
         self.assertNotIn('continued_sources', saved_job)        # nothing has been written by this build
         self.assertEqual(answer['current_sources'], self.sources)
-        self.backend.check_initial.assert_called_once()
         with zipfile.ZipFile(passed_on) as resaved, zipfile.ZipFile(self.archive) as first:
             self.assertEqual(resaved.namelist(), first.namelist())
             self.assertEqual([resaved.read(n) for n in resaved.namelist()], [first.read(n) for n in first.namelist()])
@@ -469,7 +456,7 @@ class NewWorldBundleTests(unittest.TestCase):
 
         small, other = self.root / 'small.atlas', self.root / 'other.atlas'
         with mock.patch.object(job, '_available_memory_bytes', return_value=None):
-            self.assert_refused('INVALID_PATH', self.save, other, job_ids=[ident])      # the 64 KiB request
+            self.assert_refused('BUNDLE_LIMIT', self.save, other, job_ids=[ident])      # the 64 KiB request
             self.assert_refused('BUNDLE_LIMIT', bundle.inspect_bundle, self.archive)
             self.save(small)
             for limit, saving, reading in zip(self.LIMITS,
@@ -556,7 +543,8 @@ class NewWorldBundleTests(unittest.TestCase):
             answer = json.loads(output.getvalue())
             self.assertEqual(code, 0, answer.get('error'))
             return answer, len(output.getvalue())
-        with (mock.patch.object(self.backend, 'prepare', side_effect=lambda *_, **__: self.initial()),
+        with (mock.patch.object(job, '_load_project', return_value=None),
+              mock.patch.object(self.backend, 'prepare', side_effect=lambda *_, **__: self.initial()),
               mock.patch.object(self.backend, 'PreparedEvolution', self.owner())):
             answer, size = command('submit', '--file', str(self.world_path), '--max-new-outputs', '2',
                 body=json.dumps(dict(options={}, schedule_s=schedule, max_wall_seconds=300.)).encode())
@@ -582,8 +570,9 @@ class NewWorldBundleTests(unittest.TestCase):
         saved = path.read_bytes()
         path.write_bytes(saved.replace(b'[0.0,1.0]', b'[0,%d]' % (1 << 256)))
         self.assertNotEqual(path.read_bytes(), saved)
-        self.assert_refused('INVALID_STATE', job._request, self.directory, strict=True)
-        self.assert_refused('INVALID_BUNDLE', self.save)
+        self.assert_refused('INVALID_STATE', job._received_request, self.directory, False)
+        self.save()
+        self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, self.archive)
 
     def test_a_bundle_that_does_not_fit_in_memory_is_refused_as_that(self):
         self.save()
@@ -599,14 +588,13 @@ class NewWorldBundleTests(unittest.TestCase):
             self.assertEqual((refused(1), refused(None)), ('MEMORY_LIMIT', 'INVALID_BUNDLE'))
             with mock.patch.object(job, 'MAX_REQUEST_MARKS', 1):
                 self.assertEqual(refused(1 << 40), 'INVALID_BUNDLE')
-        with mock.patch.object(bundle.projects, 'load_project', side_effect=MemoryError):
+        with mock.patch.object(bundle.projects, '_read_archive', side_effect=MemoryError):
             self.assertEqual(refused(1 << 40), 'MEMORY_LIMIT')
 
     def test_historical_jobs_are_viewable_loadable_and_continuable_without_repinning(self):
         self.save()
         original = self.archive.read_bytes()
         self.sources['evolution']['native_execution_id'] = 'f' * 64
-        self.backend.check_initial.reset_mock()
         destination = self.root / 'incompatible'
         inspected = bundle.inspect_bundle(self.archive)
         loaded = bundle.load_bundle(self.archive, destination)
@@ -623,7 +611,6 @@ class NewWorldBundleTests(unittest.TestCase):
         self.assertEqual((answer['data'], code), (result, 0))
         for name in bundle.FIXED:
             self.assertEqual((destination/'jobs'/self.ident/name).read_bytes(), (self.directory/name).read_bytes())
-        self.backend.check_initial.assert_called()
         self.backend.prepare.assert_not_called()
         self.backend.PreparedEvolution.assert_not_called()
         continued = self.continue_job(destination/'jobs')
@@ -636,52 +623,10 @@ class NewWorldBundleTests(unittest.TestCase):
         self.assertEqual(self.archive.read_bytes(), original)
         # A job that an earlier release refused for its sources keeps that recorded error and still loads.
         self.make_job('d' * 32, count=1, state='failed',
-                      error={'code': 'SOURCE_MISMATCH', 'message': job.MESSAGES['SOURCE_MISMATCH']})
+                      error={'code': 'SOURCE_MISMATCH',
+                             'message': 'The original execution sources changed; no automatic rebind is allowed.'})
         self.assertEqual(self.save(self.root / 'refused-before.atlas', job_ids=['d' * 32])['jobs'][0]['error']['code'],
                          'SOURCE_MISMATCH')
-
-    def test_historical_inspection_keeps_initial_and_output_integrity_checks(self):
-        self.save()
-        self.sources['evolution']['native_execution_id'] = 'f' * 64
-        initial_name = f'jobs/{self.ident}/initial.json'
-        prefix_name = f'jobs/{self.ident}/prefix.json'
-        output_name = f'jobs/{self.ident}/output-0000.json'
-        def initial_change(entries):
-            initial = json.loads(entries[initial_name])
-            initial['support']['fill_density_kg_m3'] = 1.
-            entries[initial_name] = job._encoded(initial)
-            prefix = json.loads(entries[prefix_name])
-            prefix['initial_sha256'] = hashlib.sha256(entries[initial_name]).hexdigest()
-            output = json.loads(entries[output_name])
-            output['initial_sha256'] = prefix['initial_sha256']
-            entries[output_name] = job._encoded(output)
-            prefix['outputs'][0].update(size_bytes=len(entries[output_name]), sha256=hashlib.sha256(entries[output_name]).hexdigest())
-            entries[prefix_name] = job._encoded(prefix) + b'\n'
-        forged = self.rewrite('historical-forgery.atlas', initial_change, recalculate=True)
-        self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle, forged)
-        status_name = f'jobs/{self.ident}/status.json'
-        for label, name, change in (
-                ('an empty status label', status_name, lambda r: r.__setitem__('continued_sources', None)),
-                ('a status label that is not a native record', status_name,
-                 lambda r: r.__setitem__('continued_sources', dict(self.sources, evolution={'test': 'other'}))),
-                ('an old list longer than the saved outputs', prefix_name,
-                 lambda r: r['outputs'].append(dict(r['outputs'][0], index=1))),
-                ('an old list with a false index', prefix_name, lambda r: r['outputs'][0].update(index=False)),
-                ('an old list with a fractional size', prefix_name,
-                 lambda r: r['outputs'][0].update(size_bytes=float(r['outputs'][0]['size_bytes']))),
-                ('an old list with another digest', prefix_name, lambda r: r['outputs'][0].update(sha256='0' * 64)),
-                ('a preparation label the initial state does not carry', prefix_name,
-                 lambda r: r.__setitem__('prepared_sources', dict(self.sources, evolution=dict(
-                     self.sources['evolution'], native_execution_id='e' * 64))))):
-            def relabel(entries):
-                record = json.loads(entries[name])
-                change(record)
-                entries[name] = job._encoded(record) + b'\n'
-            with self.subTest(label=label):
-                self.assert_refused('INVALID_BUNDLE', bundle.inspect_bundle,
-                                    self.rewrite('relabelled.atlas', relabel, recalculate=True))
-        # The same archive/scientific-result checks also run on the foreign-runtime path.
-        self.assert_saved_output_integrity_checks()
 
     def test_symlinked_system_temp_root_works_but_caller_links_still_refuse(self):
         actual = self.root/'actual-temp'
@@ -701,9 +646,7 @@ class NewWorldBundleTests(unittest.TestCase):
         status_path = self.directory / 'status.json'
         original = json.loads(status_path.read_bytes())
         changes = [('UNSTABLE_JOB', {'state': 'running'}),
-                   ('INVALID_BUNDLE', {'completed_outputs': 0}),
-                   ('INVALID_BUNDLE', {'state': 'completed'}),
-                   ('UNSTABLE_JOB', {'computed_outputs': 0, 'restored_outputs': 0})]
+                   ('UNSTABLE_JOB', {'completed_outputs': 0})]
         for code, patch in changes:
             with self.subTest(change=patch):
                 job._control(status_path, dict(original, **patch))
@@ -719,10 +662,10 @@ class NewWorldBundleTests(unittest.TestCase):
         self.save()
         original_publish = bundle._publish_copy
         target = self.root / 'failed-restore'
-        def fail_after_world(source, destination, limit):
+        def fail_after_world(source, destination):
             if destination.name == 'request.json':
                 raise OSError('synthetic publication failure')
-            return original_publish(source, destination, limit)
+            return original_publish(source, destination)
         with mock.patch.object(bundle, '_publish_copy', side_effect=fail_after_world):
             with self.assertRaises(OSError):
                 bundle.load_bundle(self.archive, target)
@@ -743,7 +686,7 @@ class NewWorldBundleTests(unittest.TestCase):
                 failure, exit_code = bundle.response(argv, io.BytesIO(body))
                 self.assertEqual((failure['status'], exit_code), ('error', 2))
                 self.assertNotIn(str(self.root), json.dumps(failure))
-        with mock.patch.object(bundle.projects, 'load_project',
+        with mock.patch.object(bundle.projects, '_read_archive',
                 side_effect=bundle.ContractError('ENVIRONMENT_ERROR', 'PRIVATE_PATH')):
             failure, code = bundle.response(['inspect', '--file', str(self.archive)], io.BytesIO())
         self.assertEqual((failure['error']['code'], code), ('ENVIRONMENT_ERROR', 2))

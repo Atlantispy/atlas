@@ -117,8 +117,6 @@ class InitialMotionTests(unittest.TestCase):
         event = threading.Event(); event.set()
         with self.assertRaises(CancelledError):
             motion.generate_motion(self.plan, self.candidate, self.structure, cancel=event)
-        with self.assertRaises(ContractError):
-            motion.check_motion(plan(seed=42), self.atlas, self.structure, self.motion)
         # A structure made by another build (its binding differs, its own records agree) is continued, not refused.
         theirs = dict(structure_api._source_binding(), structure_sha256='1'*64)
         with patch.object(structure_api, '_source_binding', return_value=theirs):
@@ -129,20 +127,11 @@ class InitialMotionTests(unittest.TestCase):
         record = continued.descriptor()
         self.assertEqual(record['structure_id'], other.structure_id)
         self.assertEqual((record['binding'], record['execution_id']), (self.r['binding'], self.r['execution_id']))
-        motion.check_motion(self.plan, self.atlas, other, continued)
         tiny = copy.deepcopy(self.plan)
         tiny['request']['resources']['max_work_bytes'] = 1024
         with self.assertRaises(ContractError) as caught:
             motion.generate_motion(tiny, self.candidate, self.structure)
         self.assertEqual(caught.exception.code, 'MEMORY_LIMIT')
-
-    def test_corrupt_saved_motion_refuses_without_regeneration(self):
-        r = self.motion.descriptor(); r['segments'].pop()
-        with self.assertRaises(ContractError):
-            motion.check_motion(self.plan,self.atlas,self.structure,motion.WorldMotion(motion._encode(r)))
-        r = self.motion.descriptor(); r['event']['column_age_context'] = []
-        with self.assertRaises(ContractError):
-            motion.check_motion(self.plan,self.atlas,self.structure,motion.WorldMotion(motion._encode(r)))
 
 
 class AnalyticalArcTests(unittest.TestCase):

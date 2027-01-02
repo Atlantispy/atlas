@@ -15,12 +15,10 @@ if __name__ == '__main__' and not __package__:
 from contextlib import ExitStack
 import hashlib
 import importlib
-import json
 import math
 from pathlib import Path
 
-from tectonics.tools.run.new_world_contract import (ContractError, bounded_json_bytes, validate_evolution_binding,
-                                                    validate_hex_map)
+from tectonics.tools.run.new_world_contract import ContractError, bounded_json_bytes
 
 SCHEMA = 'atlas.generated-regional-initial.v1'
 OUTPUT_SCHEMA = 'atlas.generated-regional-output.v1'
@@ -96,65 +94,6 @@ def prepare(project, options, *, cancel=None, _resolved_options=None):
         references=list(REFERENCES))
     result['initial_id'] = _digest(result)
     return result
-
-
-def check_initial(initial):
-    """Check an imported initial state, retaining its original build label."""
-    if type(initial) is not dict or initial.get('schema') != SCHEMA or initial.get('method') != METHOD:
-        _fail('Unsupported generated evolution initial state.')
-    copied = json.loads(encode(initial))
-    identity = copied.pop('initial_id', None)
-    if identity != _digest(copied):
-        _fail('Stored initial state identity does not match its physical inputs.')
-    native = initial.get('native_input')
-    metadata = native.get('metadata') if type(native) is dict else None
-    generated = type(metadata) is dict and metadata.get('schema') == 'atlas.new-world-native-input.v1'
-    saved = initial.get('source_binding')
-    try:
-        validate_evolution_binding(saved, strict=generated)
-        if generated:
-            validate_hex_map(metadata.get('source_binding'), 'Native input binding', ('native_input_sha256',))
-    except ContractError as exc:
-        _fail(str(exc))
-    t = initial.get('max_elapsed_s')
-    if type(t) not in (float, int) or not math.isfinite(t) or t <= 0:
-        _fail('A finite positive evolution horizon is required.')
-    if initial['native_input'].get('max_elapsed_s') != t:
-        _fail('Native and job evolution horizons disagree.')
-    support = initial['support']
-    if (support.get('method') != 'dry-local-Airy-change-v1'
-            or support.get('elastic_rigidity_nm') != 0. or support.get('fill_density_kg_m3') != 0.):
-        _fail('Unsupported vertical support law.')
-    column_envelope_limit(initial['native_input'])
-    return initial
-
-
-def column_envelope_limit(native):
-    """The admitted crust-thickness bound, checked on bundle import.
-
-    A generated native input must carry the bound its own sampled column and
-    chart imply (min(source lithosphere, 0.05 R)); it is re-derived here, not
-    trusted. Analytic controls without generated metadata declare their own.
-    """
-    from tectonics.tools.run.new_world_native import PLANAR_DEPTH_RADIUS_RATIO
-    metadata = native.get('metadata') if type(native) is dict else None
-    envelope = metadata.get('column_envelope') if type(metadata) is dict else None
-    if type(envelope) is not dict:
-        _fail('The admitted crustal column envelope is missing.')
-    limit = envelope.get('max_crust_thickness_m')
-    if type(limit) not in (float, int) or not math.isfinite(limit) or limit <= 0:
-        _fail('The admitted crustal column envelope is invalid.')
-    if metadata.get('schema') == 'atlas.new-world-native-input.v1':
-        try:
-            columns = metadata['geological_case_definition']['columns']
-            source = next(c for c in columns if c['column_id'] == metadata['column_id'])
-            expected = min(float(source['lithosphere_thickness_m']),
-                           PLANAR_DEPTH_RADIUS_RATIO*float(metadata['chart']['radius_m']))
-        except (KeyError, TypeError, ValueError, StopIteration):
-            _fail('The column envelope cannot be re-derived from its generated source.')
-        if limit != expected:
-            _fail('The column envelope differs from its source column and planar limit.')
-    return float(limit)
 
 
 def _check_dry_support_density(rho, mantle_density):

@@ -142,9 +142,6 @@ class WorldSessionTests(unittest.TestCase):
         self.assertEqual(session.MAX_OUTPUT_BYTES, 2 << 20)
         self.assertEqual(session.RESPONSE_SCHEMA, 'atlas.world-session-response.v1')
         self.assertEqual(session.VIEW_SCHEMA, 'atlas.world-view.v3')
-        stale = session.world_view(replace(self.saved, configuration_compatible=False))
-        self.assertIs(stale['configuration_compatible'], False)
-        self.assertFalse(stale['capabilities']['native_restart'])
         view['request']['seed'] = '0' * 32
         view['geometry']['vertices'][0][0] = 999.
         fresh = session.world_view(self.saved)

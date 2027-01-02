@@ -198,7 +198,7 @@ class NewWorldJobTests(unittest.TestCase):
         self.assertFalse((self.directory / 'output-0001.json').exists())
 
     def test_backend_refusal_codes_are_meaningful_and_path_free(self):
-        for code in ('EVOLUTION_REFUSED', 'NATIVE_INPUT_REFUSED', 'SOURCE_MISMATCH'):
+        for code in ('EVOLUTION_REFUSED', 'NATIVE_INPUT_REFUSED'):
             with self.subTest(code=code):
                 answer = job._safe(job.ContractError(code, 'PRIVATE_PATH'))
                 self.assertEqual(answer['code'], code)
@@ -500,7 +500,7 @@ class SubmissionLimitTests(unittest.TestCase):
         with mock.patch.object(job.json, 'loads', side_effect=AssertionError('must not decode')):
             with self.memory(1 << 40):
                 self.assertEqual(self.submitted(hollow), 'INVALID_REQUEST')
-                self.assertEqual(self.refusal(job._request, self.directory, strict=True), 'INVALID_STATE')
+                self.assertEqual(self.refusal(job._received_request, self.directory, False), 'INVALID_STATE')
             for available, expected in ((1 << 20, 'MEMORY_LIMIT'), (8 << 20, 'MEMORY_LIMIT'), (None, 'INVALID_REQUEST')):
                 with self.subTest(available=available), self.memory(available):
                     self.assertEqual(self.submitted(large), expected)       # 1 MiB stops the read, 8 the decoding
@@ -524,9 +524,7 @@ class SubmissionLimitTests(unittest.TestCase):
                 yield SimpleNamespace(fileno=stream.fileno, read=lambda size: reads.append(size) or stream.read(size))
         with mock.patch.object(job.os, 'fdopen', opened):
             self.assertEqual(job._read(path, job.MAX_REQUEST_BYTES), b'{}')
-            with self.assertRaises(MemoryError):
-                job._read(path, job.MAX_REQUEST_BYTES, on_size=mock.Mock(side_effect=MemoryError))
-        self.assertEqual(reads, [3])
+        self.assertEqual(reads, [2])
 
     def test_what_a_request_may_hold_is_the_same_from_every_entrance(self):
         def body(**changed):

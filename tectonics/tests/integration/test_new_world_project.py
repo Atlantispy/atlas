@@ -92,18 +92,10 @@ class NewWorldProjectTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(set(self.root.iterdir()), inventory)
 
-    def rewrite_archive(self, destination, *, change_store=False, extra=False):
+    def rewrite_archive(self, destination):
         with zipfile.ZipFile(self.path, 'r') as source:
             members = {item.filename: source.read(item) for item in source.infolist()}
-        if change_store:
-            payload = bytearray(members['arrays.sqlite'])
-            self.assertGreater(len(payload), 128)
-            payload[len(payload) // 2] ^= 1
-            members['arrays.sqlite'] = bytes(payload)
-        if extra:
-            members['unexpected.txt'] = b'not part of an Atlas project'
-        # A fresh ZIP computes valid per-member CRCs, so changed database bytes
-        # must be refused by the project's own integrity binding.
+        members['unexpected.txt'] = b'not part of an Atlas project'
         with zipfile.ZipFile(destination, 'x', compression=zipfile.ZIP_STORED) as output:
             for name, value in members.items():
                 output.writestr(name, value)
@@ -288,7 +280,7 @@ class NewWorldProjectTests(unittest.TestCase):
         self.assertEqual(resaved['store_sha256'], manifest['store_sha256'])
         self.assertNotEqual(resaved['project_id'], manifest['project_id'])
 
-    def test_v3_report_receipt_bound_and_dependency_integrity_refuse(self):
+    def test_v3_report_receipt_bound_on_save(self):
         report = copy.deepcopy(self.candidate.report)
         report['oversized'] = 'x' * project.MAX_REPORT
         target = self.root / 'oversized-report.atlas'
@@ -297,42 +289,19 @@ class NewWorldProjectTests(unittest.TestCase):
                                  structure=self.structure, motion=self.motion)
         native.assert_not_called()
         self.assertFalse(target.exists())
-        with zipfile.ZipFile(io.BytesIO(self.motion_bytes)) as archive:
-            original = json.loads(archive.read('project.json'))
-            database = archive.read('arrays.sqlite')
-        for key, value in (('size_bytes', project.MAX_REPORT + 1), ('report_id', '0' * 64)):
-            manifest = copy.deepcopy(original)
-            manifest['report'][key] = value
-            manifest['project_id'] = project._digest(
-                {name: item for name, item in manifest.items() if name != 'project_id'})
-            path = self.root / (key + '.atlas')
-            with zipfile.ZipFile(path, 'x', compression=zipfile.ZIP_STORED) as archive:
-                archive.writestr('project.json', contract.canonical_bytes(manifest))
-                archive.writestr('arrays.sqlite', database)
-            with self.subTest(key=key):
-                self.assert_load_refuses_unchanged(path)
         self.assertEqual(self.path.read_bytes(), self.saved_bytes)
 
-    def test_v3_materialised_report_must_match_original_plan(self):
-        with zipfile.ZipFile(io.BytesIO(self.motion_bytes)) as archive:
-            manifest = json.loads(archive.read('project.json'))
-            database = self.root / 'changed-report.sqlite'
-            database.write_bytes(archive.read('arrays.sqlite'))
-        report = copy.deepcopy(self.candidate.report)
-        report['plan_id'] = '0' * 64
-        Store, limits, _, _ = project._native()
-        with Store(database, limits) as store:
-            manifest['report'] = project._save_report(project._report_bytes(report), store)
-        manifest['store_sha256'] = project._file_digest(database)
-        manifest['project_id'] = project._digest(
-            {key: value for key, value in manifest.items() if key != 'project_id'})
-        path = self.root / 'mismatched-report.atlas'
+    def test_a_world_with_another_worlds_plan_refuses(self):
+        with zipfile.ZipFile(io.BytesIO(self.saved_bytes)) as archive:
+            manifest, database = json.loads(archive.read('project.json')), archive.read('arrays.sqlite')
+        manifest['plan'] = self.foreign_plan
+        path = self.root / 'another-plan.atlas'
         with zipfile.ZipFile(path, 'x', compression=zipfile.ZIP_STORED) as archive:
             archive.writestr('project.json', contract.canonical_bytes(manifest))
-            archive.write(database, 'arrays.sqlite')
-        with self.assertRaises(contract.ContractError):
+            archive.writestr('arrays.sqlite', database)
+        with self.assertRaises(contract.ContractError) as caught:
             project.load_project(path)
-        self.assertEqual(self.path.read_bytes(), self.saved_bytes)
+        self.assertEqual(caught.exception.code, 'INVALID_PROJECT')
 
     def test_v3_missing_motion_dependency_refuses_and_keeps_original_bytes(self):
         path = self.root / 'missing-motion.atlas'
@@ -354,15 +323,9 @@ class NewWorldProjectTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.saved_bytes)
         self.assertEqual(list(self.root.iterdir()), [self.path])
 
-    def test_changed_database_bytes_refuse_despite_valid_zip_crc(self):
-        corrupted = self.root / 'changed-store.atlas'
-        self.rewrite_archive(corrupted, change_store=True)
-        self.assert_load_refuses_unchanged(corrupted)
-        self.assertEqual(self.path.read_bytes(), self.saved_bytes)
-
     def test_unexpected_zip_member_refuses_without_extraction(self):
         extra = self.root / 'unexpected-member.atlas'
-        self.rewrite_archive(extra, extra=True)
+        self.rewrite_archive(extra)
         self.assert_load_refuses_unchanged(extra)
         self.assertFalse((self.root / 'unexpected.txt').exists())
         self.assertEqual(self.path.read_bytes(), self.saved_bytes)
@@ -375,7 +338,7 @@ class NewWorldProjectTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(self.saved_bytes)) as archive:
             members = {item.filename: archive.read(item) for item in archive.infolist()}
         three = self.root / 'three-members.atlas'
-        self.rewrite_archive(three, extra=True)
+        self.rewrite_archive(three)
         # Two genuine members, but a per-member comment enlarges the directory.
         long_directory = self.root / 'long-directory.atlas'
         with zipfile.ZipFile(long_directory, 'x', compression=zipfile.ZIP_STORED) as archive:
@@ -482,14 +445,6 @@ class NewWorldProjectTests(unittest.TestCase):
         self.assertEqual(project.load_project(saved).manifest, manifest)
         self.assertEqual(manifest['title'], title)
 
-    def test_old_configuration_is_inspectable_without_rebinding(self):
-        changed = contract.ContractError('SOURCE_MISMATCH', 'Synthetic source change')
-        with mock.patch.object(project, 'validate_plan', side_effect=changed):
-            restored = project.load_project(self.path)
-        self.assertFalse(restored.configuration_compatible)
-        self.assertEqual(restored.manifest['plan'], self.plan)
-        self.assert_same_atlas(restored.atlas)
-
     def test_system_temp_alias_is_resolved_without_admitting_caller_aliases(self):
         actual = self.root/'actual-temp'
         actual.mkdir()
@@ -567,10 +522,8 @@ class LargeReportProjectTests(unittest.TestCase):
             failure = AssertionError('Reopening the actual larger receipt must never regenerate.')
             with mock.patch.object(layout, 'generate_layout_candidate', side_effect=failure), \
                  mock.patch.object(structure_api, 'generate_structure', side_effect=failure), \
-                 mock.patch.object(motion_api, 'generate_motion', side_effect=failure), \
-                 mock.patch.object(project, '_check_pair', wraps=project._check_pair) as check:
+                 mock.patch.object(motion_api, 'generate_motion', side_effect=failure):
                 restored = project.load_project(path)
-            self.assertEqual(check.call_args.args[1], candidate.report)
             self.assertEqual(restored.manifest, manifest)
             self.assertEqual(manifest['report']['size_bytes'], len(report_bytes))
             self.assertEqual(manifest['report']['report_id'], hashlib.sha256(report_bytes).hexdigest())

@@ -31,7 +31,7 @@ class NativeInputTests(unittest.TestCase):
         structure = generate_structure(plan)
         motion = generate_motion(plan, candidate, structure)
         cls.project = SavedProject(dict(plan=plan, report=candidate.report,
-            atlas_id=candidate.atlas.atlas_id), candidate.atlas, True, structure, motion)
+            atlas_id=candidate.atlas.atlas_id), candidate.atlas, structure, motion)
         cls.result = bridge.assemble_input(cls.project, {})
 
     def test_real_s5_inventory_history_and_full_vector_connection(self):
@@ -128,7 +128,7 @@ class ColumnEnvelopeTests(unittest.TestCase):
         candidate = generate_layout_candidate(plan)
         structure = generate_structure(plan)
         cls.project = SavedProject(dict(plan=plan, report=candidate.report, atlas_id=candidate.atlas.atlas_id),
-            candidate.atlas, True, structure, generate_motion(plan, candidate, structure))
+            candidate.atlas, structure, generate_motion(plan, candidate, structure))
         cls.columns = {c.column_id: c for c in structure.state.case.columns}
 
     def test_absurd_thickening_is_refused_before_prepare(self):

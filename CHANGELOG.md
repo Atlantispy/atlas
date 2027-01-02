@@ -3,6 +3,10 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev863 - 2027-01-02
+
+- Opening someone else's world or bundle checks that its parts belong together, declare a supported format and support law, and fit real size, resource, horizon, attempt and summary limits. Atlas no longer re-checks files it saved, and saving, inspecting or loading a bundle no longer rebuilds the world inside. (#138)
+
 ## 0.1.0.dev862 - 2027-01-02
 
 - New World tools label saved work with the code they loaded and no longer re-read their own files while running. Results are unchanged. (#138)

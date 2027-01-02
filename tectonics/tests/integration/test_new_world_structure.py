@@ -128,22 +128,9 @@ class InitialStructureTests(unittest.TestCase):
         self.assertAlmostEqual(np.linalg.det(rotation), 1., places=14)
 
     def test_refusal_and_native_binding(self):
-        structure.check_structure(self.plan, self.world)
-        with self.assertRaises(ContractError):
-            structure.check_structure(plan(fraction=.4), self.world)
         for p in (plan(radius=1e6), plan(memory=1 << 20)):
             with self.assertRaises(ContractError):
                 structure.generate_structure(p)
-        report, binding = self.world.report, self.world.report['binding']
-        missing = structure.WorldStructure(self.world.state, {k: v for k, v in report.items() if k != 'binding'})
-        with self.assertRaisesRegex(ContractError, 'retained input recipe'):
-            structure.check_structure(self.plan, missing)
-        for wrong in ({'structure_sha256': binding['structure_sha256']},
-                      dict(binding, extra='0'*64),
-                      dict(binding, thermal_sha256='not-a-digest'), 'text'):
-            forged = structure.WorldStructure(self.world.state, dict(report, binding=wrong))
-            with self.assertRaisesRegex(ContractError, 'retained input recipe'):
-                structure.check_structure(self.plan, forged)
 
 
 if __name__ == '__main__':

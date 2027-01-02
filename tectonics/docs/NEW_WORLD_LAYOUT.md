@@ -29,15 +29,15 @@ python -B tectonics/tools/new_world_project.py inspect --file "My world.atlas"
 The portable single-file `atlas.new-world-project.v1` container keeps the original
 plan, report, native geometry, source/runtime bindings and integrity digests. The
 native SQLite ArrayStore provides lossless Zstandard array storage. The outer ZIP
-is stored without another compression pass. Reopening verifies and restores the
+is stored without another compression pass. Reopening restores the
 saved geometry, without running the layout generator or modifying the project.
 It works after moving/renaming the file. Save publishes atomically and refuses an
 existing destination; save subsequent versions under new names.
 
 Only two fixed archive members are permitted, with a 64 KiB manifest and 64 MiB
-database limit. No archive-supplied path is extracted. Source/runtime mismatch in
-the S1 contract marks `configuration_compatible=False`: the original layout can
-still be inspected with a compatible native reader, but its plan is not rebound.
+database limit. No archive-supplied path is extracted. Reopening uses the saved
+plan without resolving it again or rebinding it. The legacy response field
+`configuration_compatible` is always true.
 This is a saved step-2 layout, not an evolved-world checkpoint. The UI's separate
 **New World / Save World / Load World** controls now connect to these native
 candidate files. `atlas-ui-project-3` JSON remains a presentation/request draft
@@ -470,8 +470,8 @@ W12 demonstration. UI rendering belongs to the separate Generator UI owner.
 6. **Store the actual outcome.** All rotations, boundary spans, contacts, junction
    velocities, original age references and assumptions are saved. Opening a
    project restores these records without drawing another seed or rerunning the
-   optimiser. Source, configuration, atlas and precursor identities are checked;
-   changed bindings are never silently replaced.
+   optimiser. The saved motion must name the plan, atlas and structure in the
+   project. Original bindings stay in place.
 
 ### Numerical method and efficiency
 
@@ -533,7 +533,6 @@ to the same safe timeout response without publishing a partial project.
 
 ```text
 generate_motion(plan, candidate, structure, *, cancel=None) -> WorldMotion
-check_motion(plan, atlas, structure, motion)
 save_motion(motion, store) -> motion_id
 load_motion(store, motion_id) -> WorldMotion
 motion_view(motion) -> JSON object
@@ -541,10 +540,9 @@ motion_view(motion) -> JSON object
 
 `WorldMotion` owns immutable canonical bytes; `descriptor()` returns a detached
 object. Full source hashes, native execution identity and every upstream ID are
-part of its content identity. Fitting motion to a saved structure and saving a
-world use the existing records directly. Restoration checks their dependencies
-and keeps their original bindings. New motion names the loaded adapters,
-whose file digests are taken at import.
+part of its content identity. Fitting motion and saving use the existing records
+directly. Opening checks saved links without recomputing the motion or reading
+the layout receipt. New motion names the adapters loaded at import.
 
 Project v3 extends v2 with `motion_id` and requires its matching structure.
 New v3 saves place the **complete** layout report in a content-addressed native

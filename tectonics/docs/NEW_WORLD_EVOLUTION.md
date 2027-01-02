@@ -92,7 +92,7 @@ constant reference-density scenario, not an inferred hot-state equation of state
 ### Elapsed time and the calendar
 
 The [column envelope](../tools/run/new_world_native.py#L158) and
-[motion calculation](../tools/run/new_world_evolution.py#L223) use the same
+[motion calculation](../tools/run/new_world_evolution.py#L162) use the same
 elapsed clock. At a nonzero epoch the motion plan starts at zero and evaluates
 at `elapsed_s`. The saved calendar value is still `time_s = epoch_time_s + elapsed_s`,
 rounded to binary64. At an epoch of 2^56 seconds the next representable later
@@ -139,9 +139,9 @@ finite requested output schedule. It never modifies the original archive.
 One synchronous worker owns the job under the existing process lock. Cancellation
 and wall limits are cooperative; committed outputs remain usable.
 
-Each completed output is immutable and content-identified. Resume validates the
-original input and source dependencies even on a complete cache hit. It restores
-the saved initial material map and computes only missing output times; it does
+Each completed output is immutable and content-identified. Resume uses the
+committed files directly. If outputs are missing, it restores the saved
+initial material map and computes only the missing output times. It does
 not rerandomise, resample geology or replay earlier output times. Direct finite
 maps make this mathematically possible. This is a closed-form producer restore,
 not an unsupported claim of generic W08 joined-workflow restart.
@@ -210,12 +210,11 @@ jobs root is too long.
 
 A new job is staged like a W12 job. `input.atlas`, `request.json` and an initial
 `status.json` (state `preparing`, phase `submitted`) are written into a dot-named
-`.<job ID>-<16 hex>` folder in the jobs root. The copied input is read back and
-compared with the original bytes, and the folder is renamed to the job ID under
-`active.lock`. Only then does the worker take `worker.lock`, retried for about
+`.<job ID>-<16 hex>` folder in the jobs root. The folder is renamed to the
+job ID under `active.lock`. Only then does the worker take `worker.lock`, retried for about
 two seconds because a poll may hold it at that moment. The claim retains the
-`submitted` phase through frozen-input verification and project loading. A failure
-before the rename, including `INPUT_CHANGED`, removes only the files this call
+`submitted` phase through project loading. A failure
+before the rename removes only the files this call
 created and its empty folder, so the job ID stays usable. A hard crash can leave
 that staging folder. It is never counted, read or deleted automatically (see
 [W12_ASSEMBLY.md](W12_ASSEMBLY.md#managed-local-run-cancel-and-resume)).
@@ -229,7 +228,7 @@ preparation. The job still carries phase `submitted` when any of these happens:
 
 - that cancel is honoured;
 - the wall limit is reached first;
-- a failure or interruption occurs during input verification or project loading;
+- a failure or interruption occurs during project loading;
 - the first claim is refused with `RUN_BUSY`.
 
 The last case is recorded as `interrupted`. In each case, resume starts the
@@ -366,7 +365,7 @@ The response schema is `atlas.new-world-evolution-job.v1`. Job states distinguis
 `requested_elapsed_s` describes the requested schedule; `completed_outputs`
 describes the committed prefix. A result response contains the separately typed
 `atlas.generated-regional-output.v1` scientific object. Errors are safe bounded
-codes, including input mismatch and native-input/evolution refusal.
+codes, including request conflict and native-input/evolution refusal.
 
 The UI owner owns the **regional** evolve action, managed process,
 progress/cancel/resume, saved-time selection and rendering actual calculated
@@ -431,8 +430,8 @@ must name those exact original bytes, not a regenerated equivalent planet.
 
 The manifest schema is `atlas.world-bundle.v1`. It records world/project identity,
 job IDs, exact member names, sizes, SHA-256 digests and a digest of the canonical
-manifest. These establish integrity and consistency, not a digital signature or
-independent scientific approval. Scientific definitions, original job IDs,
+manifest. Readers use ZIP sizes and CRCs for members they read. The sender's
+digests do not authenticate content. Scientific definitions, original job IDs,
 request/source/runtime bindings, attempts, errors and timing records are not
 rewritten. Outputs are saved up to the first missing number. Lock files, cancellation
 requests, temporary files, later stray outputs and machine-specific UI records are
@@ -457,28 +456,19 @@ storage contract.
   preparation began (status phase `submitted`, R4 repair) is started by the job
   tool's resume; until then it has no checkpoint to save and the bundle refuses it
   with `INITIAL_INCOMPLETE` too.
-- Busy jobs return `RUN_BUSY`. A stale active state or unreconciled status counts
-  returns `UNSTABLE_JOB` or an integrity refusal: settle/recover the original job
-  first. Stable completed, partial, cancelled, failed or interrupted checkpoints
-  retain their real state; a failure is not relabelled successful because files
-  exist. The original attempt ceiling is preserved.
-- The native request, every prefix record, original input identity, initial
-  identity, scientific output digest, context/time and world pairing are checked.
-  A v2 prefix holds no digest of each output file. A change made on disk before
-  saving is therefore found only if it alters the scientific result, the request or
-  initial-state digest, the output's number or time, or the form of its build label.
-  A changed diagnostic such as the workspace peak, or another well-formed build
-  label, isn't found. The bundle manifest records every file's digest from then on.
-  Saving, import and inspection all
-  admit integrity-verified jobs from a different code/runtime, retaining every
-  original binding. Since `0.1.0.dev423` such a job is also continued by the
-  build now loaded: `continuation_compatible` is always `true` and
-  `continuation_refusal` always null (both fields are kept for existing
-  readers). No automatic installation, migration or repin is performed, and
-  only supported saved schemas are admitted.
-- Continuing under another build (`0.1.0.dev423`). A saved binding is a record
-  of which build made something, checked for shape and for consistency with
-  the records beside it; it is no longer required to equal the loaded build.
+- A busy job returns `RUN_BUSY`. Active states and extra committed outputs beyond
+  the recorded count return `UNSTABLE_JOB` on save. Save compares each request's
+  frozen input identity with the chosen world and trusts managed records.
+- Import and inspection check the saved world and job IDs, supported schemas,
+  initial-state ID, dry local Airy support law, work and time budgets, schedule
+  and horizon, attempts, status counts and retained summary limits. The prefix
+  and each output must name the request and initial bytes. Each output must
+  match its position, time, starting identity and project. Atlas does not
+  recompute scientific IDs or the column envelope. Edited values that retain
+  matching IDs can go unnoticed.
+- Continuing under another build keeps the original bindings. A supported job
+  reports `continuation_compatible` true and `continuation_refusal` null.
+  This does not reset the attempt ceiling or install a different runtime.
   `resume` starts at the first output not yet committed. The request, the
   initial state and every committed output stay byte-for-byte as saved. Each
   output written by a build other than the request's carries that build as
@@ -486,10 +476,9 @@ storage contract.
   the prefix names it as `prepared_sources` and the initial state carries its
   evolution binding. A job's status, result response and bundle summary carry
   `continued_sources` when the latest writer is not the request's build: the
-  per-output records are the full account. Each source record is limited to
-  16 KiB. The tools still refuse a changed input, a damaged or altered record,
-  an unsupported schema, and a plan whose request the loaded contract resolves
-  differently (`INVALID_PLAN`). A job that an earlier version stopped with
+  per-output records are the full account. Imported status and summary writer
+  labels are limited to 16 KiB each. Reopening uses the saved plan without
+  resolving its request again. A job that an earlier version stopped with
   `SOURCE_MISMATCH` keeps that recorded error until it is resumed.
 - Fitting motion to a saved structure and saving a world again preserve the
   existing bindings. New motion carries the loaded build's label. Each adapter
@@ -507,7 +496,7 @@ storage contract.
   `2 + 32 × (4 + 256)` members in at most 4 MiB. Every project container admits
   exactly two members in at most 4096 directory bytes, on disk 0: a directly opened
   `.atlas` project, a legacy initial-only file and a bundle's inner `world.atlas`
-  alike, because all three are read by `new_world_project.load_project`. A saved
+  alike, because all three are read by `new_world_project._read_archive`. A saved
   project's two directory records occupy 117 bytes. Before this check a 64 MiB
   project listing 1,429,325 members cost about 555 MiB of memory and 3 s before
   its refusal; it is now refused in milliseconds without that allocation. The end
@@ -526,17 +515,16 @@ storage contract.
   to Python inspection/loading and the command response before destination
   publication. Filesystem and environment failures retain their distinct handling;
   nothing is generated or rebound to repair a damaged container.
-- Reopening applies the save-time title rule after the manifest integrity check.
+- Reopening applies the save-time title rule directly to `project.json`.
   The title must be a string that is nonblank after Python's `str.strip()`, at
   most 160 code points long, with no C0 control character (below U+0020). The rule
   does not refuse DEL (U+007F), C1 control characters (U+0080 to U+009F) or
-  invisible characters such as U+200B, at save or at load. Project digests are
-  self-digests, not signatures, so a crafted title with recomputed digests that
-  breaks this rule refuses with `INVALID_PROJECT` on load and inspection.
+  invisible characters such as U+200B. An invalid title gives `INVALID_PROJECT`
+  on load and inspection, independently of the manifest digest.
   The session's `INVALID_TITLE` message names the C0 range explicitly; it does not
   imply a wider Unicode-control ban than the existing save/load rule.
-- Saving publishes a complete, fsynced file exclusively. Loading validates all
-  data in an owned staging directory, then publishes into an exclusively new
+- Saving publishes a complete, fsynced file exclusively. Loading checks the
+  received records in staging, then publishes into an exclusively new
   managed directory. `ready.json` is published last. Callers adopt the new world
   only after the successful response; failure retains the previously open world.
   Rollback removes only unchanged files created by that call and its empty owned
@@ -547,16 +535,11 @@ storage contract.
   safe staging or missing native dependencies return `ENVIRONMENT_ERROR`, not a
   claim that the saved world is damaged.
 
-Native world restoration remains mandatory and unchanged: its codecs and geometry
-identity checks must succeed before a world is returned. A different job execution
-binding does not by itself prevent world restoration. This is not a promise that
-every older schema, native library or platform can decode every world. A native
-reader refusal remains a refusal; the adapter neither repins a world nor claims
-metadata-only inspection as a successfully loaded world.
-
-The project/session staging adapters have changed; source-bound jobs created with
-their prior bytes stay inspectable and, since `0.1.0.dev423`, are continued by the
-build now loaded with their original bindings kept.
+Bundle save, inspection, result selection and load read the world manifest
+without decoding the native store. Bundles containing jobs require the native
+package. Opening the world requires its native reader and checks saved links
+among the plan, atlas, structure and motion, plus the plan's work budget.
+Damage inside the store may first be reported then.
 
 ### Stable backend and UI interface
 
@@ -595,9 +578,9 @@ but can't be bundled.
 
 Saving and loading each make a complete temporary copy, so allow free disk space of
 about twice the bundle's size. Loading also gives every job its own copy of the
-world. `inspect` and `result` unpack only the world and each job's request, initial,
-prefix and status records. They check the saved results inside the bundle, one at a
-time. A command that runs out of memory while it prepares its
+world. `inspect` and `result` stage only the world and each job's request, initial,
+prefix and status records. They check result links one output at a time
+inside the bundle. A command that runs out of memory while it prepares its
 reply, before printing any of it, gives one `MEMORY_LIMIT` error. A save or load
 that had already finished stays in place.
 
@@ -619,11 +602,11 @@ the reading build as `current_sources`. Compatibility is not permission to reset
 Failures return `status: error`, safe `error.code/message` and exit 2, never
 private filesystem paths or raw exceptions.
 
-After successful load, `NEW_DIRECTORY/world.atlas` works with the existing
-`new_world_session.py read`. `NEW_DIRECTORY/jobs/<ORIGINAL_JOB_ID>/` works with
+After successful load, open `NEW_DIRECTORY/world.atlas` with the native reader
+through `new_world_session.py read`. `NEW_DIRECTORY/jobs/<ORIGINAL_JOB_ID>/` works with
 the existing `new_world_job.py status/result/resume/cancel` interface, whichever
 build saved the job. For saved results without a job directory, use
-bundle `result`: it verifies the archive and committed scientific identities,
+bundle `result`: it checks the archive and saved output links,
 returns `job`, `index`, `result` and `generated_on_open: false`, and never creates
 an execution owner. Omit `--index` or use `-1` for the last committed result.
 UI owns registration/routing to that imported jobs root and collision handling; it must
@@ -635,7 +618,7 @@ before its type and bounds are checked by this adapter.
 Python API: `save_bundle(path, world_path, *, jobs_root=None, job_ids=())`,
 `inspect_bundle(path)`, `load_bundle(path, new_directory)`. Each returns the
 envelope's `data` value; `read_bundle_output(path, job_id, index=-1)` returns a
-verified saved result with its job compatibility summary. `response(argv, stdin)`
+saved result with its job compatibility summary. `response(argv, stdin)`
 also supplies the exit code. Historical inspection is read-only access to saved
 data, not scientific revalidation or execution compatibility.
 

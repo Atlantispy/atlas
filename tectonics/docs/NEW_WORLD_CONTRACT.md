@@ -65,7 +65,7 @@ Pure standard-library API:
   `CONFIGURED_NOT_GENERATED`; includes request/request_id, scientific_id,
   resolved_settings, setting_origins, named streams, output_contract,
   capabilities, binding and plan_id. No arrays, result or simulation is produced.
-- `validate_plan(record)` checks the keys, IDs and saved binding. It keeps that
+- The plan tool uses `validate_plan(record)` to check the keys, IDs and saved binding. It keeps that
   binding if the loaded contract resolves the request to the same settings,
   streams and declarations. This detects accidental changes but cannot
   authenticate a plan against a hostile editor.

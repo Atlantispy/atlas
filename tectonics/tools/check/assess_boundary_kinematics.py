@@ -441,8 +441,6 @@ def project_source(path, proto):
     if project.motion is None:
         _fail('The saved project has no initial motion.')
     atlas, record = project.atlas, project.motion.descriptor()
-    if record.get('atlas_id') != atlas.atlas_id or record.get('geometry_id') != atlas.geometry_id:
-        _fail('Saved motion belongs to different geometry.')
     angular = _vectors(record.get('angular_velocities_rad_s'), 'Saved motion')
     if set(angular) != set(atlas.plate_ids):
         _fail('Saved rotations must cover exactly the native plates.')

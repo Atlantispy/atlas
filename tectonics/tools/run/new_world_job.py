@@ -38,8 +38,7 @@ import tectonics.tools.run.tectonics_job as jobs
 import tectonics.tools.run.new_world as paths
 import tectonics.tools.run.new_world_project as projects
 import tectonics.tools.run.new_world_contract as contracts
-from tectonics.tools.run.new_world_contract import (ContractError, canonical_bytes, parse_json,
-                                                    validate_evolution_binding, validate_hex_map)
+from tectonics.tools.run.new_world_contract import ContractError, canonical_bytes, parse_json
 
 SCHEMA = 'atlas.new-world-evolution-job.v1'
 REQUEST_SCHEMA = 'atlas.new-world-evolution-job-request.v1'
@@ -54,16 +53,13 @@ MAX_REQUEST_MARKS = 65536   # '[', '{' and '"' in a larger request: real ones ho
 MAX_SECONDS = 300.
 MAX_ATTEMPTS = 1000
 MAX_SOURCES = 16 << 10      # a saved sources record, so a status or prefix that carries one always fits
-_OUTPUT_KEYS = frozenset(('schema', 'request_sha256', 'initial_sha256', 'index', 'elapsed_s', 'result'))
 STAGED = ('input.atlas', 'request.json', 'status.json')     # a submitted job never becomes visible without them
 ACTIVE = {'preparing', 'running'}
 STATES = ACTIVE | {'completed', 'partial', 'cancelled', 'failed', 'interrupted'}
 MESSAGES = {
     'INVALID_REQUEST': 'Use a bounded generated-world request and declared elapsed-time schedule.',
     'INVALID_STATE': 'The saved job or one of its committed dependencies is inconsistent.',
-    'SOURCE_MISMATCH': 'The original execution sources changed; no automatic rebind is allowed.',
     'REQUEST_CONFLICT': 'This job ID already belongs to different frozen inputs or options.',
-    'INPUT_CHANGED': 'The frozen original world no longer matches its recorded bytes.',
     'INITIAL_INCOMPLETE': 'No complete prepared input was saved; this job cannot resume without resampling.',
     'RUN_BUSY': 'A worker is already using this job or jobs root.',
     'JOB_LIMIT': 'This root has reached its retained-job limit.',
@@ -88,10 +84,6 @@ _ADAPTERS = {**{Path(path).name: projects._file_digest(path)
 
 def _fail(code):
     raise jobs.JobError(code, MESSAGES[code])
-
-
-def _hex(value):
-    return type(value) is str and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
 
 
 def _backend():
@@ -177,26 +169,19 @@ def _external_json(raw, available, code):
         _fail(code)
 
 
-def _read(path, maximum, *, on_size=None):
-    """``on_size(bytes)`` can refuse the file before any of it is read."""
+def _read(path, maximum):
+    """Read a file from outside Atlas, limited by the size of the file actually opened."""
     path, parents = paths._checked_path(os.fspath(path))
     with paths._Directory(path.parent, parents) as directory:
         info = directory.inspect(path.name)
-        if paths._unsafe(info) or not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= maximum:
+        if paths._unsafe(info) or not stat.S_ISREG(info.st_mode):
             _fail('INVALID_PATH')
         flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
         with os.fdopen(directory.open(path.name, flags), 'rb') as stream:
-            before = os.fstat(stream.fileno())
-            if paths._identity(before) != paths._identity(info):
+            opened = os.fstat(stream.fileno())
+            if paths._identity(opened) != paths._identity(info) or not 0 < opened.st_size <= maximum:
                 _fail('INVALID_PATH')
-            if before.st_size != info.st_size:
-                _fail('INPUT_CHANGED')
-            if on_size is not None:
-                on_size(info.st_size)
-            body = stream.read(info.st_size + 1)
-            after = os.fstat(stream.fileno())
-        if len(body) != info.st_size or (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
-            _fail('INPUT_CHANGED')
+            body = stream.read(opened.st_size)
         paths._check_parents(parents)
     return body
 
@@ -206,26 +191,10 @@ def _decoded(body):
                       parse_constant=jobs.reader._constant)
 
 
-def _json(path, maximum=65536):
-    body = _read(path, maximum)
+def _json(path):
+    """A record this job saved, and its bytes."""
+    body = path.read_bytes()
     return _decoded(body), body
-
-
-def validate_saved_sources(sources, *, strict_evolution=False):
-    """A saved sources record (a request's, or the label of the build that wrote later work): its shape and size.
-
-    The record names code; it is compared with nothing here and gates nothing. ``strict_evolution`` asks for the
-    native evolution shape, as the bundle does; the job takes any non-empty evolution record.
-    """
-    if type(sources) is not dict or set(sources) != {'adapters', 'evolution'}:
-        _fail('INVALID_STATE')
-    try:
-        _encoded(sources, MAX_SOURCES)
-        validate_hex_map(sources['adapters'], 'Saved adapter bindings')
-        validate_evolution_binding(sources['evolution'], strict=strict_evolution)
-    except (ContractError, jobs.JobError):
-        _fail('INVALID_STATE')
-    return sources
 
 
 def _latest_writer(request, prefix, last_output):
@@ -260,7 +229,7 @@ def _recount(directory, state):
 
 def _committed_writer(directory, request, prefix, count):
     """The latest writer by the prefix and at most the last of ``count`` saved outputs."""
-    last = _json(directory / f'output-{count - 1:04d}.json', MAX_RECORD)[0] if count else None
+    last = _json(directory / f'output-{count - 1:04d}.json')[0] if count else None
     return _latest_writer(request, prefix, last)
 
 
@@ -345,104 +314,53 @@ def _max_new(value):
     return value
 
 
-def _prepared_by(initial, prefix, request):
-    """The saved initial state names, as its binding, the evolution code of the build the records say prepared
-    it: the prefix's ``prepared_sources``, else the request's. A relation between saved records only; the build
-    now loaded plays no part."""
-    if (type(initial) is not dict
-            or initial.get('source_binding') != prefix.get('prepared_sources', request['sources'])['evolution']):
-        _fail('INVALID_STATE')
+def _request(directory):
+    return _json(directory / 'request.json')
 
 
-def _request(directory, *, strict=False, fallback=False):
-    """``strict`` (here and in _state): validates external archive records (used by new_world_bundle, whose
-    ``fallback`` says that free memory is unknown)."""
-    if not strict:
-        value, body = _json(directory / 'request.json', MAX_REQUEST_BYTES)
-        return value, _sha(body)
-    available = _live_memory(fallback)
+def _read_admitted_request(directory, fallback, *, external=False, on_fallback=None):
+    """Read and decode ``request.json`` within current free memory (or ``SMALL_REQUEST`` in fallback).
 
-    def admit(size):
-        if size > SMALL_REQUEST:
-            if available is None:
-                _fail('INVALID_STATE')
-            if 3 * size > available:
-                _fail('MEMORY_LIMIT')
-    body = _read(directory / 'request.json', MAX_REQUEST_BYTES, on_size=admit)
-    value = _external_json(body, available, 'INVALID_STATE')
-    if (type(value) is not dict or set(value) != {'schema', 'producer_id', 'job_id', 'input',
-            'options', 'schedule_s', 'max_wall_seconds', 'sources'}
-            or value['schema'] != REQUEST_SCHEMA or value['producer_id'] != PRODUCER
-            or value['job_id'] != directory.name or type(value['sources']) is not dict):
+    Returns ``(request, raw)`` when ``external`` is True (caller hashes and drops ``raw``), or
+    ``request`` alone when False (managed bundle save: applies the fallback size ceiling and live
+    RAM estimate before decoding, without foreign content checks or hashing).
+    """
+    path = directory / 'request.json'
+    available, size = _live_memory(fallback), path.stat().st_size
+    if size > SMALL_REQUEST:
+        if available is None:
+            if on_fallback is not None:
+                on_fallback()
+            _fail('INVALID_STATE')
+        if 3 * size > available:
+            _fail('MEMORY_LIMIT')
+    raw = path.read_bytes()
+    if external:
+        return _external_json(raw, available, 'INVALID_STATE'), raw
+    if len(raw) > SMALL_REQUEST:
+        marks = sum(map(raw.count, (b'[', b'{', b'"')))
+        if _estimate_json_ram(raw, marks) > available:
+            _fail('MEMORY_LIMIT')
+    return _decoded(raw)
+
+
+def _received_request(directory, fallback):
+    """The request of a job from outside, already copied within its size limit, decoded within free memory."""
+    request, raw = _read_admitted_request(directory, fallback, external=True)
+    digest = _sha(raw)
+    del raw
+    if (type(request) is not dict or request.get('schema') != REQUEST_SCHEMA
+            or type(request.get('sources')) is not dict):
         _fail('INVALID_STATE')
-    _check_options(value['options'], 'INVALID_STATE')
-    validate_saved_sources(value['sources'], strict_evolution=strict)
-    _check_schedule(value['schedule_s'], 'INVALID_STATE')
-    source = value['input']
-    if (type(source) is not dict or set(source) != {'sha256', 'size_bytes'}
-            or not _hex(source['sha256']) or type(source['size_bytes']) is not int
-            or not 0 < source['size_bytes'] <= projects.MAX_PROJECT):
-        _fail('INVALID_STATE')
-    wall = value['max_wall_seconds']
+    wall = request.get('max_wall_seconds')
     if type(wall) not in (int, float) or not 0 < wall <= MAX_SECONDS or not math.isfinite(wall):
         _fail('INVALID_STATE')
-    return value, _sha(body)
+    _check_schedule(request.get('schedule_s'), 'INVALID_STATE')
+    return request, digest
 
 
-def _state(directory, *, strict=False):
-    state = _control_json(directory / 'status.json')
-    if not strict:
-        return state
-    if (type(state) is not dict or state.get('schema') != SCHEMA
-            or state.get('job_id') != directory.name or state.get('state') not in STATES
-            or type(state.get('attempt')) is not int or not 1 <= state['attempt'] <= MAX_ATTEMPTS):
-        _fail('INVALID_STATE')
-    if 'continued_sources' in state:        # nothing has been written for a job that has not begun preparation
-        if state.get('phase') == jobs.SUBMITTED:
-            _fail('INVALID_STATE')
-        validate_saved_sources(state['continued_sources'], strict_evolution=strict)
-    return state
-
-
-def _prefix(directory, request, request_sha, count, *, on_output, output_bytes=None):
-    """Check the prefix record and ``count`` outputs of a job from an external bundle, and return the prefix and the
-    sources of the build that wrote the latest work. ``on_output(index, output)`` receives each output as it
-    is decoded. A v1 prefix also lists outputs, with their digests; a job continued since then has more than it lists.
-    ``output_bytes(index)`` supplies an output's bytes and SHA-256 when it isn't in the folder."""
-    prefix = _control_json(directory / 'prefix.json')
-    legacy = type(prefix) is dict and prefix.get('schema') == LEGACY_PREFIX_SCHEMA
-    if (type(prefix) is not dict or prefix.get('schema') not in (PREFIX_SCHEMA, LEGACY_PREFIX_SCHEMA)
-            or set(prefix) - {'prepared_sources'} != {'schema', 'job_id', 'request_sha256', 'initial_sha256'}
-                | ({'outputs'} if legacy else set())
-            or prefix['job_id'] != directory.name or prefix['request_sha256'] != request_sha
-            or not _hex(prefix['initial_sha256']) or count > len(request['schedule_s'])
-            or legacy and (type(prefix['outputs']) is not list or len(prefix['outputs']) > count)):
-        _fail('INVALID_STATE')
-    # A label is written only by a build other than the request's, so one equal to the request's is not ours.
-    if ('prepared_sources' in prefix and validate_saved_sources(
-            prefix['prepared_sources'], strict_evolution=True) == request['sources']):
-        _fail('INVALID_STATE')
-    listed = prefix.get('outputs', ())
-    output = None
-    for index in range(count):
-        output = body = None                      # release the previous record before decoding the next
-        name = f'output-{index:04d}.json'
-        body, digest = (_read(directory / name, MAX_RECORD), None) if output_bytes is None else output_bytes(index)
-        output = _decoded(body)
-        if (type(output) is not dict or set(output) - {'continued_sources'} != _OUTPUT_KEYS
-                or output['schema'] != OUTPUT_SCHEMA or output['request_sha256'] != request_sha
-                or output['initial_sha256'] != prefix['initial_sha256'] or output['index'] != index
-                or output['elapsed_s'] != request['schedule_s'][index] or type(output['result']) is not dict
-                or not _hex(output['result'].get('output_id'))
-                or ('continued_sources' in output and validate_saved_sources(
-                    output['continued_sources'], strict_evolution=True) == request['sources'])
-                or index < len(listed) and (listed[index] != dict(index=index, elapsed_s=output['elapsed_s'],
-                    file=name, sha256=digest or _sha(body), size_bytes=len(body),
-                    output_id=output['result']['output_id'])
-                    or type(listed[index]['index']) is not int or type(listed[index]['size_bytes']) is not int)):
-            _fail('INVALID_STATE')
-        on_output(index, output)
-    return prefix, _latest_writer(request, prefix, output)
+def _state(directory):
+    return _control_json(directory / 'status.json')
 
 
 class _Cancel:
@@ -581,7 +499,7 @@ def _execute(directory, request, request_sha, backend, *, fresh, sources, max_ne
         else:
             with timing('restore_s'):
                 if not first:
-                    initial, _ = _json(directory / 'initial.json', MAX_RECORD)
+                    initial, _ = _json(directory / 'initial.json')
                 owner = backend.PreparedEvolution(initial, cancel=cancel)
         @contextmanager
         def ownership():
@@ -624,7 +542,7 @@ def _execute(directory, request, request_sha, backend, *, fresh, sources, max_ne
     _recount(directory, state)
     timings['elapsed_s'] = time.perf_counter() - started
     _control(directory / 'status.json', state)
-    return _public(directory, state)
+    return _public(directory, state, request=request)
 
 
 def submit(root, job_id, source, *, options, schedule_s, max_wall_seconds=MAX_SECONDS,
@@ -680,7 +598,9 @@ def resume(root, job_id, *, max_new_outputs=None):
     max_new_outputs = _max_new(max_new_outputs)
     root, directory = jobs._paths(root, job_id)
     with jobs._lock(root / 'active.lock'), jobs._lock(directory / 'worker.lock'):
-        request, request_sha = _request(directory)
+        request, body = _request(directory)
+        request_sha = _sha(body)
+        del body
         backend = _backend()
         return _execute(directory, request, request_sha, backend, fresh=False,
                         sources=_sources(backend), max_new_outputs=max_new_outputs)
@@ -705,7 +625,6 @@ def _status(directory, *, allow_waiting=True, request=None):
 
 def cancel(root, job_id):
     _, directory = jobs._paths(root, job_id)
-    _request(directory)
     state = _state(directory)
     # A job awaiting its claim takes the request without probing its lock; stopped before preparation, it can resume.
     if state['state'] in ACTIVE and (state.get('phase') == jobs.SUBMITTED or jobs._busy(directory)):
@@ -714,7 +633,7 @@ def cancel(root, job_id):
 
 
 def read_output(root, job_id, index=-1):
-    """Verify saved closure even on a cache hit; never call prepare/evaluate."""
+    """Read a saved result. Never prepares or evaluates."""
     return _saved_output(root, job_id, index)[0]
 
 
@@ -728,8 +647,8 @@ def _saved_output(root, job_id, index):
         if type(index) is not int or not -count <= index < count:
             _fail('INVALID_REQUEST')
         position = index % count
-        output, _ = _json(directory / f'output-{position:04d}.json', MAX_RECORD)
-        last = output if position == count - 1 else _json(directory / f'output-{count - 1:04d}.json', MAX_RECORD)[0]
+        output, _ = _json(directory / f'output-{position:04d}.json')
+        last = output if position == count - 1 else _json(directory / f'output-{count - 1:04d}.json')[0]
         writer = last.get('continued_sources', request['sources'])
         return output['result'], None if writer == request['sources'] else writer
 

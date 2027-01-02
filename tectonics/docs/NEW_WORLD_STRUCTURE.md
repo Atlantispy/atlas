@@ -118,7 +118,7 @@ in a fresh process. The adapters take their file digests at import.
 
 Focused checks cover seed replay/variation, independence from support/plate count,
 exact spherical coverage and conservative mixed-cell volumes, thermal interpolation
-and interface balance, saved recipe integrity, native project recovery and bounded session
+and interface balance, saved recipe linkage, native project recovery and bounded session
 wiring. Measured results are recorded on completion; this document does not itself
 claim that an unrun test passed. No whole-world evolution campaign is required.
 
@@ -130,7 +130,7 @@ cohort volume as well as total volume and temperature-volume integral against
 disjoint child queries, within the unchanged 2e-11 tolerance. Seed replay and
 plate-count/resolution independence are exact; pure ocean, pure continent,
 half-and-half and continent-majority scenarios are exercised. Poles/seam, profile
-balance and interpolation, retained unknowns, source/memory refusal, exact native
+balance and interpolation, retained unknowns, historical source and memory refusals, exact native
 recovery without generation, legacy archives and shared deadlines are covered.
 
 Commands from the repository root use the existing scientific Python environment:

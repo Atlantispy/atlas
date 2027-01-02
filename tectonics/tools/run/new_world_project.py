@@ -24,7 +24,6 @@ if __name__ == '__main__' and not __package__:
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
-import json
 import os
 from pathlib import Path
 import secrets
@@ -35,7 +34,7 @@ import tempfile
 import zipfile
 
 from tectonics.tools.run.new_world import _checked_path, _Directory, _identity, _unsafe, _check_parents
-from tectonics.tools.run.new_world_contract import (ContractError, bounded_json_bytes, canonical_bytes, parse_json, validate_plan,
+from tectonics.tools.run.new_world_contract import (ContractError, bounded_json_bytes, canonical_bytes, _hex, parse_json,
                                                    zip_end_record)
 
 SCHEMA = 'atlas.new-world-project.v1'
@@ -54,7 +53,6 @@ MAX_DIRECTORY = 4096  # ZIP central directory; a saved project's two records use
 class SavedProject:
     manifest: dict
     atlas: object
-    configuration_compatible: bool
     structure: object | None = None
     motion: object | None = None
 
@@ -121,24 +119,13 @@ def _native():
     return ArrayStore, limits, save_spherical_atlas, load_spherical_atlas
 
 
-_REPORT_MESSAGES = {
-    'structure': 'The layout report exceeds its bounded JSON structure.',
-    'text': 'The layout report exceeds 1 MiB.',
-    'limit': 'The layout report exceeds 1 MiB.',
-    'int': 'The layout report contains an unsupported integer.',
-    'float': 'The layout report contains a non-finite number.',
-    'key': 'The layout report requires string object keys.',
-    'type': 'The layout report requires plain JSON values.',
-}
-
-
-def _report_bytes(report, *, validate=True):
+def _report_bytes(report):
     """Finite plain JSON with an independent receipt bound, not the S1 limit."""
     def invalid(message):
         return ContractError('INVALID_PROJECT', message)
 
-    return bounded_json_bytes(report, MAX_REPORT, max_nodes=100000, validate=validate,
-        on_limit=invalid, on_invalid=invalid, messages=_REPORT_MESSAGES)
+    return bounded_json_bytes(report, MAX_REPORT, validate=False,
+        on_limit=invalid, on_invalid=invalid, messages={'limit': 'The layout report exceeds 1 MiB.'})
 
 
 def _save_report(body, store):
@@ -149,60 +136,24 @@ def _save_report(body, store):
     return reference
 
 
-def _load_report(reference, store):
-    import numpy as np
-    if (type(reference) is not dict or set(reference) != {'schema', 'report_id', 'size_bytes'}
-            or reference['schema'] != REPORT_SCHEMA
-            or type(reference['report_id']) is not str or len(reference['report_id']) != 64
-            or any(c not in '0123456789abcdef' for c in reference['report_id'])
-            or type(reference['size_bytes']) is not int
-            or not 0 < reference['size_bytes'] <= MAX_REPORT
-            or store.metadata(reference['report_id']) != reference):
-        _fail('Invalid layout report receipt reference.')
-    body = bytearray()
-    # Stream bounded chunks rather than allocating an untrusted full snapshot.
-    for offset, chunk in store.iter_chunks(reference['report_id'], 'receipt'):
-        if (chunk.dtype != np.dtype('u1') or chunk.ndim != 1 or offset != len(body)
-                or len(body) + chunk.nbytes > reference['size_bytes']):
-            _fail('Invalid layout report receipt payload.')
-        body.extend(chunk.tobytes())
-    if (len(body) != reference['size_bytes']
-            or hashlib.sha256(body).hexdigest() != reference['report_id']):
-        _fail('Layout report receipt identity mismatch.')
-
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                _fail('Duplicate layout report JSON key.')
-            result[key] = value
-        return result
-
-    try:
-        report = json.loads(body.decode('utf-8'), object_pairs_hook=pairs,
-                            parse_constant=lambda _: _fail('Non-finite layout report JSON.'))
-    except (ValueError, UnicodeError, RecursionError) as exc:
-        raise ContractError('INVALID_PROJECT', 'Invalid layout report JSON.') from exc
-    if _report_bytes(report) != body:
-        _fail('The layout report receipt is not canonical JSON.')
-    return report
-
-
-def _check_pair(plan, report, atlas):
-    if (atlas is None or type(report) is not dict
-            or report.get('schema') != 'atlas.layout-candidate-result.v1'
-            or report.get('status') != 'CANDIDATE_NOT_GEOLOGICALLY_ACCEPTED'
-            or report.get('rejection') is not None
-            or report.get('plan_id') != plan['plan_id']
-            or report.get('atlas_id') != atlas.atlas_id
-            or report.get('geometry_id') != atlas.geometry_id):
-        _fail('A successful candidate and its matching original plan are required.')
-    spec = atlas.descriptor()['source_bindings'].get('new_world_layout')
-    if (type(spec) is not dict or report.get('specification') != spec
-            or spec.get('scientific_id') != plan['scientific_id']
-            or spec.get('contract_binding') != plan['binding']
-            or spec.get('geometry_seed') != plan['streams']['plate_layout']):
-        _fail('The stored layout, report and configuration bindings disagree.')
+def _check_links(manifest, atlas, structure, motion):
+    """The parts of a received file belong together, by their saved IDs and inputs. Nothing is recomputed."""
+    plan = manifest['plan']
+    work = plan['request']['resources']['max_work_bytes']
+    if type(work) is not int or not (1 << 20) <= work <= (8 << 30):
+        _fail('The saved project work-memory limit is outside the supported range.')
+    linked = (atlas.geometry_id == manifest['geometry_id']
+              and atlas.descriptor()['source_bindings']['new_world_layout']['scientific_id'] == plan['scientific_id'])
+    if structure is not None:
+        from tectonics.tools.run.new_world_structure import _inputs
+        linked = (linked and structure.report['inputs'] == _inputs(plan)
+                  and structure.state.state_id == structure.report['state_id'])
+    if motion is not None:
+        record = motion.descriptor()
+        linked = linked and ((record['plan_id'], record['atlas_id'], record['structure_id'])
+                             == (plan['plan_id'], manifest['atlas_id'], manifest['structure_id']))
+    if not linked:
+        _fail('The saved plan, world, structure and motion do not belong together.')
 
 
 def _check_title(title, message='Use a nonempty project title of at most 160 characters.'):
@@ -219,7 +170,7 @@ def save_project(raw_path, plan, candidate, *, title='Untitled world', structure
         from tectonics.tools.run.new_world_structure import save_structure
     if motion is not None:
         from tectonics.tools.run.new_world_motion import save_motion
-        report_body = _report_bytes(report, validate=False)
+        report_body = _report_bytes(report)
     path, parents = _checked_path(os.fspath(raw_path))
     with _Directory(path.parent, parents) as directory:
         try:
@@ -269,7 +220,7 @@ def save_project(raw_path, plan, candidate, *, title='Untitled world', structure
     return manifest
 
 
-def _read_archive(handle, database):
+def _read_archive(handle, database=None):
     try:
         # Check the declared central-directory entry count, byte span and disk
         # numbers before ZipFile parses directory entries, as the bundle does for
@@ -296,100 +247,69 @@ def _read_archive(handle, database):
                         or entry.compress_size != entry.file_size):
                     _fail('Unsupported or oversized project member.')
             manifest = parse_json(archive.read('project.json'))
-            with archive.open('arrays.sqlite') as source, database.open('xb') as target:
-                shutil.copyfileobj(source, target, length=65536)
+            if database is not None:
+                with archive.open('arrays.sqlite') as source, database.open('xb') as target:
+                    shutil.copyfileobj(source, target, length=65536)
     except (zipfile.BadZipFile, EOFError, NotImplementedError, UnicodeDecodeError) as exc:
         # zipfile also refuses an unsupported extract version or flag bit 5/6 with
         # NotImplementedError, and an invalid UTF-8 member name with UnicodeDecodeError
         # (parse_json maps its own decoding errors), so these are damaged containers too.
         raise ContractError('INVALID_PROJECT', 'Damaged project container.') from exc
-    keys = {'schema', 'title', 'status', 'plan', 'report', 'atlas_id',
-            'geometry_id', 'store_sha256', 'project_id'}
-    if type(manifest) is dict and 'execution_mode' in manifest:    # legacy field, read only (D10)
-        keys.add('execution_mode')
-        if manifest['execution_mode'] not in ('strict', 'release'):
-            _fail('The project execution mode is invalid.')
-    if type(manifest) is dict and manifest.get('schema') in (STRUCTURE_SCHEMA, MOTION_SCHEMA):
-        keys.add('structure_id')
-        identity = manifest.get('structure_id')
-        if (type(identity) is not str or len(identity) != 64
-                or any(char not in '0123456789abcdef' for char in identity)):
-            _fail('The project structure identity is invalid.')
-    if type(manifest) is dict and manifest.get('schema') == MOTION_SCHEMA:
-        keys.add('motion_id')
-        identity = manifest.get('motion_id')
-        if (type(identity) is not str or len(identity) != 64
-                or any(char not in '0123456789abcdef' for char in identity)):
-            _fail('The project motion identity is invalid.')
-    if (type(manifest) is not dict or set(manifest) != keys
-            or manifest['schema'] not in (SCHEMA, STRUCTURE_SCHEMA, MOTION_SCHEMA)
-            or manifest['status'] != 'WORKING NON-CANON'
-            or manifest['project_id'] != _digest({k: v for k, v in manifest.items() if k != 'project_id'})
-            or manifest['store_sha256'] != _file_digest(database)):
-        _fail('Project version or integrity check failed.')
-    # Self-digests are not signatures: enforce the title rule on reopening.
-    _check_title(manifest['title'], 'The saved project title is invalid.')
-    plan = manifest['plan']
-    if (type(plan) is not dict or plan.get('plan_id') !=
-            _digest({k: v for k, v in plan.items() if k != 'plan_id'})):
-        _fail('Saved plan integrity check failed.')
-    compatible = True
+    if (type(manifest) is not dict
+            or manifest.get('schema') not in (SCHEMA, STRUCTURE_SCHEMA, MOTION_SCHEMA)
+            or manifest.get('status') != 'WORKING NON-CANON'):
+        _fail('Unsupported project version.')
+    if (not {'title', 'status', 'plan', 'atlas_id', 'geometry_id', 'project_id'} <= manifest.keys()
+            or any(type(manifest[k]) is not str for k in ('atlas_id', 'geometry_id', 'project_id'))):
+        _fail('The project record is incomplete.')
     try:
-        validate_plan(plan)
-    except ContractError as exc:
-        if exc.code != 'SOURCE_MISMATCH':
-            raise
-        # Preserve the old bindings for inspection; never silently rebind them.
-        compatible = False
-    return manifest, compatible
+        _hex(manifest['project_id'], 64, 'Project identity')
+    except ContractError:
+        _fail('The project identity is invalid.')
+    _check_title(manifest['title'], 'The saved project title is invalid.')
+    return manifest
 
 
 def load_project(raw_path):
-    """Restore native geometry from a temporary store; never change the source file.
-
-    configuration_compatible concerns the S1 configuration contract only. Neither
-    it nor reopening a layout grants native simulation-restart capability.
-    """
+    """Restore native geometry from a temporary store without changing the source file."""
     path, parents = _checked_path(os.fspath(raw_path))
     with _Directory(path.parent, parents) as directory:
         info = directory.inspect(path.name)
         if _unsafe(info) or not stat.S_ISREG(info.st_mode):
             _fail('Use a regular local project file, not a link.')
-        if not 0 < info.st_size <= MAX_PROJECT:
-            _fail('The project exceeds its bounded storage envelope.')
         flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
         flags |= getattr(os, 'O_NONBLOCK', 0)
         fd = directory.open(path.name, flags)
         with os.fdopen(fd, 'rb') as handle, _temporary_directory('atlas-project-open-') as tmp:
             opened = os.fstat(handle.fileno())
-            if _unsafe(opened) or not stat.S_ISREG(opened.st_mode) or _identity(opened) != _identity(info):
-                _fail('Project file changed while opening.')
+            if (_unsafe(opened) or not stat.S_ISREG(opened.st_mode) or _identity(opened) != _identity(info)
+                    or not 0 < opened.st_size <= MAX_PROJECT):
+                _fail('Project file changed while opening or exceeds its storage limit.')
             database = tmp / 'arrays.sqlite'
-            manifest, compatible = _read_archive(handle, database)
+            manifest = _read_archive(handle, database)
             Store, limits, _, load = _native()
             with _native_store(Store, database, limits) as store:
-                atlas = load(store, manifest['atlas_id'])
-                report = manifest['report']
-                if (manifest['schema'] == MOTION_SCHEMA and type(report) is dict
-                        and report.get('schema') == REPORT_SCHEMA):
-                    report = _load_report(report, store)
-                _check_pair(manifest['plan'], report, atlas)
-                if atlas.geometry_id != manifest['geometry_id']:
-                    _fail('Saved geometry identity disagrees with the manifest.')
-                structure, motion = None, None
-                if manifest['schema'] in (STRUCTURE_SCHEMA, MOTION_SCHEMA):
-                    from tectonics.tools.run.new_world_structure import load_structure, check_structure
-                    structure = load_structure(store, manifest['structure_id'])
-                    check_structure(manifest['plan'], structure)
-                if manifest['schema'] == MOTION_SCHEMA:
-                    from tectonics.tools.run.new_world_motion import load_motion, check_motion
-                    motion = load_motion(store, manifest['motion_id'])
-                    check_motion(manifest['plan'], atlas, structure, motion)
-            after = os.fstat(handle.fileno())
-            if (after.st_size, after.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns):
-                _fail('Project file changed during reopening.')
+                structure = motion = None
+                try:
+                    atlas = load(store, manifest['atlas_id'])
+                    if manifest['schema'] in (STRUCTURE_SCHEMA, MOTION_SCHEMA):
+                        if type(manifest['structure_id']) is not str:
+                            _fail('The project records are incomplete.')
+                        from tectonics.tools.run.new_world_structure import load_structure
+                        structure = load_structure(store, manifest['structure_id'])
+                    if manifest['schema'] == MOTION_SCHEMA:
+                        if type(manifest['motion_id']) is not str:
+                            _fail('The project records are incomplete.')
+                        from tectonics.tools.run.new_world_motion import load_motion
+                        motion = load_motion(store, manifest['motion_id'])
+                    _check_links(manifest, atlas, structure, motion)
+                except ContractError:
+                    raise
+                except (AttributeError, KeyError, TypeError, ValueError,
+                        UnicodeError, RecursionError) as exc:
+                    raise ContractError('INVALID_PROJECT', 'The project records are incomplete.') from exc
         _check_parents(parents)
-    return SavedProject(manifest, atlas, compatible, structure, motion)
+    return SavedProject(manifest, atlas, structure, motion)
 
 
 def main(argv=None):
@@ -401,7 +321,7 @@ def main(argv=None):
         manifest = project.manifest
         result = dict(status='ok', title=manifest['title'], project_id=manifest['project_id'],
             seed=manifest['plan']['request']['seed'], atlas_id=project.atlas.atlas_id,
-            plates=len(project.atlas.plate_ids), configuration_compatible=project.configuration_compatible,
+            plates=len(project.atlas.plate_ids), configuration_compatible=True,
             saved_layout=True, generated_on_open=False, native_restart=False)
     except Exception as exc:
         result = dict(status='error', code=getattr(exc, 'code', 'PROJECT_READ_FAILED'))

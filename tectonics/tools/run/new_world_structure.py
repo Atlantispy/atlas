@@ -289,24 +289,6 @@ def generate_structure(plan):
         raise ContractError('MEMORY_LIMIT', 'Initial structure exceeds the requested work budget.') from exc
 
 
-def check_structure(plan, structure):
-    """Check the saved structure against its plan and retained recipe."""
-    from atlas_tectonics import PrecursorState
-    if type(structure) is not WorldStructure or type(structure.state) is not PrecursorState:
-        _fail('A native precursor and initial-structure receipt are required.')
-    r, s = structure.report, structure.state
-    if (r.get('schema') != METHOD or r.get('status') != 'WORKING NON-CANON'
-            or r.get('inputs') != _inputs(plan) or r.get('state_id') != s.state_id
-            or r.get('case_id') != s.case.definition_id
-            or r.get('feature_geometry_ids') != {g.key:g.geometry.geometry_id for g in s.case.geometries}):
-        _fail('Initial structure, configuration and saved native state disagree.')
-    if 'binding' not in r:
-        _fail('Initial structure source binding differs from its retained input recipe.')
-    sources = {x.source_id: x for x in s.case.sources}
-    if sources[SOURCE].content_sha256 != _hash(dict(inputs=r['inputs'], binding=r['binding'], method=METHOD)):
-        _fail('Initial structure source binding differs from its retained input recipe.')
-
-
 def save_structure(structure, store):
     """Store one native precursor and one compact receipt, using existing Zstd."""
     import numpy as np
@@ -318,22 +300,14 @@ def save_structure(structure, store):
 
 
 def load_structure(store, structure_id):
-    import numpy as np
     from atlas_tectonics import load_precursor_state
-    arrays, metadata = store.get(structure_id), store.metadata(structure_id)
-    if (type(arrays) is not dict or set(arrays) != {'receipt'} or type(metadata) is not dict
-            or set(metadata) != {'schema', 'state_id'} or metadata['schema'] != METHOD):
-        _fail('Missing or invalid initial-structure receipt.')
-    a = arrays['receipt']
-    if a.dtype != np.dtype('u1') or a.ndim != 1 or a.nbytes > 65536:
+    receipt = store.get(structure_id)['receipt']
+    if receipt.nbytes > 65536:
         _fail('Invalid initial-structure receipt payload.')
-    report = parse_json(a.tobytes())
-    if _hash(report) != structure_id or report.get('state_id') != metadata['state_id']:
-        _fail('Initial-structure receipt identity mismatch.')
-    state = load_precursor_state(store, metadata['state_id'])
-    if state is None:
-        _fail('Native precursor dependency is missing.')
-    return WorldStructure(state, report)
+    report = parse_json(receipt.tobytes())
+    if type(report) is not dict or type(report.get('state_id')) is not str:
+        _fail('Missing or invalid initial-structure receipt.')
+    return WorldStructure(load_precursor_state(store, report['state_id']), report)
 
 
 def structure_view(structure):

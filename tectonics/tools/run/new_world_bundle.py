@@ -16,15 +16,15 @@ from contextlib import ExitStack, contextmanager
 from functools import partial
 import hashlib
 from itertools import chain
-import json
 import os
 import secrets
+import shutil
 import stat
 import sys
 import zipfile
 
 import tectonics.tools.run.new_world as paths
-from tectonics.tools.run.new_world_contract import ContractError, parse_json, zip_end_record
+from tectonics.tools.run.new_world_contract import ContractError, _hex, parse_json, zip_end_record
 import tectonics.tools.run.new_world_project as projects
 import tectonics.tools.run.new_world_job as job
 
@@ -50,7 +50,6 @@ MESSAGES = {
     'INVALID_REQUEST': 'Use a supported bundle command and distinct saved run IDs.',
     'INVALID_PATH': 'Use an existing safe local parent and a new destination.',
     'UNSAFE_PATH': 'Linked or changed paths are not supported.',
-    'INPUT_CHANGED': 'An input changed during the operation; it was not accepted.',
     'ENVIRONMENT_ERROR': 'Safe local staging or a required native dependency is unavailable; keep the current world.',
     'MEMORY_LIMIT': 'There is not enough free memory for this bundle.',
     'BUNDLE_FAILED': 'The local combined project operation failed; keep the current world.',
@@ -81,20 +80,16 @@ def _open(raw_path, maximum):
     path, parents = paths._checked_path(os.fspath(raw_path))
     with paths._Directory(path.parent, parents) as directory:
         info = directory.inspect(path.name)
-        if (paths._unsafe(info) or not stat.S_ISREG(info.st_mode) or info.st_size <= 0
-                or maximum is not None and info.st_size > maximum):
+        if paths._unsafe(info) or not stat.S_ISREG(info.st_mode):
             _fail('INVALID_PATH')
         flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
         with os.fdopen(directory.open(path.name, flags), 'rb') as source:
             opened = os.fstat(source.fileno())
             if paths._identity(opened) != paths._identity(info):
-                _fail('INPUT_CHANGED')
+                _fail('UNSAFE_PATH')
+            if opened.st_size <= 0 or (maximum is not None and opened.st_size > maximum):
+                _fail('INVALID_PATH')
             yield source
-            after = os.fstat(source.fileno())
-            current = directory.inspect(path.name)
-            if (paths._unsafe(current) or paths._identity(current) != paths._identity(opened)
-                    or (after.st_size, after.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns)):
-                _fail('INPUT_CHANGED')
         paths._check_parents(parents)
 
 
@@ -104,33 +99,33 @@ def _record_limit(name, fallback):
             job.MAX_RECORD if name == 'initial.json' or name.startswith('output-') else 65536)
 
 
-def _transfer(source, target, maximum):
-    """Bounded streaming, hashing the exact transferred bytes, never whole-history RAM."""
-    hasher, total = hashlib.sha256(), 0
+def _transfer(source, target, maximum, *, digest=True):
+    """Bounded streaming, never whole-history RAM; skips SHA-256 when ``digest`` is False."""
+    hasher, total = hashlib.sha256() if digest else None, 0
     while chunk := source.read(65536):
         total += len(chunk)
         if total > maximum:
             _fail('BUNDLE_LIMIT')
-        hasher.update(chunk)
-        if target is not None:
-            target.write(chunk)
-    return dict(size_bytes=total, sha256=hasher.hexdigest())
+        if hasher is not None:
+            hasher.update(chunk)
+        target.write(chunk)
+    return dict(size_bytes=total, sha256=hasher.hexdigest()) if hasher is not None else total
 
 
-def _copy(source, destination, maximum):
-    with _open(source, maximum) as handle, destination.open('xb') as target:
+def _copy(handle, destination, maximum):
+    with destination.open('xb') as target:
         return _transfer(handle, target, maximum)
 
 
-def _publish_copy(source, destination, maximum):
+def _publish_copy(source, destination):
     path, parents = paths._checked_path(os.fspath(destination))
     with paths._Directory(path.parent, parents) as directory:
         name = '.world-import-' + secrets.token_hex(16) + '.tmp'
         fd = directory.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0))
         identity = paths._identity(os.fstat(fd))
         try:
-            with os.fdopen(fd, 'wb') as output, _open(source, maximum) as handle:
-                _transfer(handle, output, maximum)
+            with os.fdopen(fd, 'wb') as output, source.open('rb') as handle:
+                shutil.copyfileobj(handle, output, 65536)
                 output.flush(); os.fsync(output.fileno())
             if paths._identity(directory.inspect(name)) != identity:
                 _fail('UNSAFE_PATH')
@@ -149,9 +144,7 @@ def _job_ids(values):
 
 def _json(raw):
     try:
-        value = job._decoded(raw)
-        if job._canonical_json(value) == raw:
-            return value
+        return job._decoded(raw)
     except (ValueError, RecursionError):
         pass
     _fail()
@@ -168,118 +161,78 @@ def _manifest_bytes(manifest, fallback):
 
 
 @contextmanager
-def _saved_records():
-    """A job record this bundle cannot take as saved is a damaged bundle, whichever layer found it."""
+def _received_records():
+    """A received record this reader can't use makes a damaged bundle, whichever layer found it."""
     try:
         yield
+    except ContractError as exc:
+        if exc.code != 'INVALID_CONTRACT':
+            raise
+        _fail()
     except job.jobs.JobError as exc:
         if exc.code != 'INVALID_STATE':
             raise
         _fail()
+    except (AttributeError, IndexError, KeyError, TypeError):
+        _fail()
 
 
-def _validate_job(directory, world, world_entry, count, fallback, *, select_index=None, selected_out=None,
-                  output_bytes=None):
-    """Lock-free validator for an owned snapshot of ``count`` outputs; never prepare or evaluate.
-
-    A job made by other code or another runtime is admitted with its original
-    bindings and can be continued by the build now loaded; saving, loading and inspecting it
-    never rebind it. Every saved sources record must have the native evolution shape: the job's own readers
-    check that here (``strict``), once each. Each output is decoded once, by the prefix check: its
-    scientific check runs there and its verdict is held until the initial record has been checked, as before.
-    ``selected_out['result']`` receives output ``select_index`` (-1 for the last) when a caller asks for one.
-    ``output_bytes`` is for ``job._prefix``.
-    """
-    with _saved_records():
-        request, request_sha = job._request(directory, strict=True, fallback=fallback)
-    if request['input'] != {k: world_entry[k] for k in ('size_bytes', 'sha256')}:
-        _fail('BUNDLE_WORLD_MISMATCH')
-    initial, initial_bytes = job._json(directory / 'initial.json', job.MAX_RECORD)
-    backend = job._backend()
-    failed = []          # the first output whose scientific check fails (None) or raises (the exception)
-    output_ids = []
-
-    def inspect(position, output):
-        result = output['result']
-        output_ids.append(result['output_id'])
-        if not failed:
-            try:
-                scientific = {k:v for k,v in result.items() if k not in ('output_id', 'accounted_workspace_peak_bytes')}
-                if (backend._digest(scientific) != result['output_id']
-                        or result.get('schema') != backend.OUTPUT_SCHEMA or result.get('method') != backend.METHOD
-                        or result.get('initial_id') != initial['initial_id']
-                        or result.get('project_id') != initial['project_id']
-                        or result.get('elapsed_s') != output['elapsed_s']
-                        or result.get('time_s') != initial['native_input']['epoch_time_s'] + output['elapsed_s']
-                        or any(result.get(k) != initial['native_input'][k]
-                               for k in ('frame_id','epoch_id','datum_id'))):
-                    failed.append(None)
-            except (MemoryError, RecursionError):
-                raise
-            except Exception as exc:
-                failed.append(exc.with_traceback(None))     # no frames kept: they would hold this record
-        if selected_out is not None and position == (count - 1 if select_index == -1 else select_index):
-            selected_out['result'] = result
-    with _saved_records():
-        prefix, writer = job._prefix(directory, request, request_sha, count, on_output=inspect,
-                                     output_bytes=output_bytes)
-    if (hashlib.sha256(initial_bytes).hexdigest() != prefix['initial_sha256']
-            or request['schedule_s'][-1] > initial['max_elapsed_s']):
-        _fail()
-    for key in ('project_id', 'atlas_id', 'structure_id', 'motion_id'):
-        if initial.get(key) != world.manifest.get(key) or initial.get(key) is None:
-            _fail('BUNDLE_WORLD_MISMATCH')
-    if initial.get('plan_id') != world.manifest['plan']['plan_id']:
-        _fail('BUNDLE_WORLD_MISMATCH')
-    # The stored definition is checked as saved and no physics owner is constructed. Its binding is the
-    # evolution part of the build the records say prepared it. Its identity, schema, horizon and support law are
-    # the evolution adapter's own check, run once; a definition that check refuses is a damaged bundle.
-    with _saved_records():
-        job._prepared_by(initial, prefix, request)
-    if type(initial.get('native_input')) is not dict or type(initial.get('support')) is not dict:
-        _fail()
-    try:
-        backend.check_initial(initial)
-    except ContractError as exc:
-        if exc.code != 'EVOLUTION_REFUSED':
-            raise
-        _fail()
-    if failed:
-        if failed[0] is not None:
-            raise failed[0]
-        _fail()
-    with _saved_records():
-        state = job._state(directory, strict=True)
-    if state['state'] in job.ACTIVE:
-        _fail('UNSTABLE_JOB')
-    if (state.get('producer_id') != job.PRODUCER
-            or type(state.get('completed_outputs')) is not int or type(state.get('total_outputs')) is not int
-            or state.get('completed_outputs') != count
-            or state.get('total_outputs') != len(request['schedule_s'])
-            or (state['state'] == 'completed' and count != len(request['schedule_s']))):
-        _fail()
-    for key in ('computed_outputs', 'restored_outputs'):
-        if type(state.get(key)) is not int or not 0 <= state[key] <= count:
+def _job_summary(directory, request, state, count, *, select_index=None, selected_out=None,
+                 output_bytes=None, check=None):
+    """The public summary of a job with ``count`` outputs. ``output_bytes(index)`` supplies an output that isn't in
+    the folder; ``selected_out['result']`` receives output ``select_index`` (-1 for the last). When ``check`` is
+    ``(request_sha, initial_sha, initial, initial_id, backend)``, received format/linkage and retained summary
+    bounds are enforced."""
+    prefix = _json((directory / 'prefix.json').read_bytes())
+    if check is not None:
+        request_sha, initial_sha, initial, initial_id, backend = check
+        if (type(prefix) is not dict
+                or prefix.get('schema') not in (job.PREFIX_SCHEMA, job.LEGACY_PREFIX_SCHEMA)
+                or prefix.get('request_sha256') != request_sha
+                or prefix.get('initial_sha256') != initial_sha):
             _fail()
-    if state['computed_outputs'] + state['restored_outputs'] != count:
-        _fail('UNSTABLE_JOB')
-    if (type(state.get('timings')) is not dict or set(state['timings']) !=
-            {'prepare_s','physics_s','store_s','restore_s','elapsed_s'}
-            or any(type(v) not in (int, float) or not 0 <= v <= sys.float_info.max
-                   for v in state['timings'].values())):
-        _fail()
+    output = result = None
+    output_ids = []
+    for index in range(count):
+        output = result = None  # release the previous record and its result before decoding the next
+        output = _json((directory / f'output-{index:04d}.json').read_bytes() if output_bytes is None
+                       else output_bytes(index))
+        result = output['result']
+        if check is not None:
+            if (type(output) is not dict or type(result) is not dict
+                    or output.get('schema') != job.OUTPUT_SCHEMA
+                    or result.get('schema') != backend.OUTPUT_SCHEMA
+                    or result.get('method') != backend.METHOD
+                    or output.get('request_sha256') != request_sha
+                    or output.get('initial_sha256') != initial_sha
+                    or type(output.get('index')) is not int or output['index'] != index
+                    or type(output.get('elapsed_s')) not in (int, float)
+                    or output['elapsed_s'] != request['schedule_s'][index]
+                    or result.get('initial_id') != initial_id
+                    or result.get('project_id') != initial['project_id']
+                    or type(result.get('elapsed_s')) not in (int, float)
+                    or result['elapsed_s'] != output['elapsed_s']):
+                _fail()
+            _hex(result.get('output_id'), 64, 'Output identity')
+        output_ids.append(result['output_id'])
+        if selected_out is not None and index == (count - 1 if select_index == -1 else select_index):
+            selected_out['result'] = result
     error = state.get('error')
-    if error is not None and (type(error) is not dict or set(error) != {'code','message'}
-            or error['code'] not in job.MESSAGES or error['message'] != job.MESSAGES[error['code']]):
-        _fail()
+    if check is not None and error is not None:
+        if (type(error) is not dict or set(error) != {'code', 'message'}
+                or type(error['code']) is not str or type(error['message']) is not str
+                or len(error['code']) > 64 or len(error['message']) > 512):
+            _fail()
     answer = dict(job_id=directory.name, producer_id=job.PRODUCER, state=state['state'],
         attempt=state['attempt'], completed_outputs=count, total_outputs=len(request['schedule_s']),
         requested_elapsed_s=request['schedule_s'], output_ids=output_ids,
         continuation_compatible=True, continuation_refusal=None,
-        attempts_remaining=job.MAX_ATTEMPTS-state['attempt'], error=error)
-    # The latest writer by the committed files, as in the job's own status: present only when it is not the
-    # request's build. Each output's own record says which build wrote it.
-    job._label(answer, request, writer)
+        attempts_remaining=job.MAX_ATTEMPTS - state['attempt'], error=error)
+    job._label(answer, request, job._latest_writer(request, prefix, output))
+    if check is not None and 'continued_sources' in answer:
+        writer = answer['continued_sources']
+        if type(writer) is not dict or len(job._canonical_json(writer)) > job.MAX_SOURCES:
+            _fail()
     return answer
 
 
@@ -287,7 +240,7 @@ def _summary(manifest, world, states, sources=None):
     """``sources`` is the build reading the bundle, given once when it holds jobs."""
     answer = dict(kind='combined' if manifest else 'initial-only',
         bundle_id=None if manifest is None else manifest['bundle_id'],
-        project_id=world.manifest['project_id'], title=world.manifest['title'],
+        project_id=world['project_id'], title=world['title'],
         status='WORKING NON-CANON', jobs=states, generated_on_open=False,
         world_file='world.atlas', jobs_directory='jobs')
     if sources is not None:
@@ -339,9 +292,15 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
         _fail('INVALID_REQUEST')
     fallback = _fallback()
     with projects._temporary_directory('atlas-bundle-') as staged:
-        world_entry = dict(file='world.atlas', **_copy(world_path, staged/'world.atlas', projects.MAX_PROJECT))
-        world = projects.load_project(staged/'world.atlas')
-        sources = job._sources(job._backend()) if ids else None
+        with _open(world_path, projects.MAX_PROJECT) as handle:
+            world_id = _copy(handle, staged/'world.atlas', projects.MAX_PROJECT)
+        world_entry = dict(file='world.atlas', **world_id)
+        with (staged/'world.atlas').open('rb') as handle:
+            world = projects._read_archive(handle)
+        sources = None
+        if ids:
+            projects._native()
+            sources = job._sources(job._backend())
         records, states = [], []
         total, members = world_entry['size_bytes'], 2       # bundle.json and the world
         for ident in ids:
@@ -351,24 +310,29 @@ def save_bundle(raw_path, world_path, *, jobs_root=None, job_ids=()):
             with job.jobs._lock(source/'worker.lock'):
                 if not (source/'initial.json').exists() or not (source/'prefix.json').exists():
                     _fail('INITIAL_INCOMPLETE')
-                count = job._output_count(source, job._state(source)['completed_outputs'])
+                state = job._state(source)
+                count = job._output_count(source, state['completed_outputs'])
+                if state['state'] in job.ACTIVE or state['completed_outputs'] != count:
+                    _fail('UNSTABLE_JOB')
                 members += len(FIXED) + count
                 if fallback and members > MAX_MEMBERS:
                     _fail('BUNDLE_LIMIT')
                 _check_memory(ENTRY_BYTES * (len(FIXED) + count), fallback)
-                with _open(source/'input.atlas', projects.MAX_PROJECT) as handle:
-                    if _transfer(handle, None, projects.MAX_PROJECT) != {k:world_entry[k] for k in ('size_bytes','sha256')}:
-                        _fail('BUNDLE_WORLD_MISMATCH')
+                request = job._read_admitted_request(source, fallback,
+                                                     on_fallback=lambda: _fail('BUNDLE_LIMIT'))
+                if request['input'] != world_id:
+                    _fail('BUNDLE_WORLD_MISMATCH')
                 entries = []
                 for name in chain(FIXED, (f'output-{i:04d}.json' for i in range(count))):
-                    info = _copy(source/name, target/name, _record_limit(name, fallback))
+                    with (source/name).open('rb') as handle:
+                        info = _copy(handle, target/name, _record_limit(name, fallback))
                     total += info['size_bytes']
                     if fallback and total > MAX_DATA:
                         _fail('BUNDLE_LIMIT')
                     entries.append(dict(file=f'jobs/{ident}/{name}', **info))
-                states.append(_validate_job(target, world, world_entry, count, fallback))
+                states.append(_job_summary(target, request, state, count))
             records.append(dict(job_id=ident, files=entries))
-        manifest = dict(schema=SCHEMA, status='WORKING NON-CANON', project_id=world.manifest['project_id'],
+        manifest = dict(schema=SCHEMA, status='WORKING NON-CANON', project_id=world['project_id'],
                         world=world_entry, jobs=records)
         # bundle.json as text and as bytes, once for its own ID and once in the archive, which also lists its members.
         encoded = 2 * _manifest_bounds(members - 1)[0]
@@ -387,37 +351,21 @@ def _manifest(archive, entry_count, fallback):
     marks = job._check_json_marks(raw, _manifest_bounds(entry_count)[1], _fail)
     _check_memory(job._estimate_json_ram(raw, marks), fallback)
     manifest = _json(raw)
-    if (type(manifest) is not dict or set(manifest) != {'schema','status','project_id','world','jobs','bundle_id'}
-            or manifest['schema'] != SCHEMA or manifest['status'] != 'WORKING NON-CANON'
-            or not job._hex(manifest['project_id']) or not job._hex(manifest['bundle_id'])
-            or manifest['bundle_id'] != hashlib.sha256(job._canonical_json(
-                {k:v for k,v in manifest.items() if k != 'bundle_id'})).hexdigest()
-            or type(manifest['world']) is not dict or manifest['world'].get('file') != 'world.atlas'
-            or type(manifest['jobs']) is not list):
-        _fail()
-    ids = _job_ids([j.get('job_id') if type(j) is dict else None for j in manifest['jobs']])
-    if ids != [j['job_id'] for j in manifest['jobs']]:
-        _fail()
-    entries, total = [manifest['world']], 0
-    for item in manifest['jobs']:
-        if set(item) != {'job_id','files'} or type(item['files']) is not list or len(item['files']) < 4:
+    files = ['world.atlas']
+    with _received_records():
+        if (manifest['schema'] != SCHEMA or manifest['world']['file'] != 'world.atlas'
+                or not {'bundle_id', 'project_id'} <= manifest.keys()):
             _fail()
-        names = [*FIXED, *(f'output-{i:04d}.json' for i in range(len(item['files'])-4))]
-        if [e.get('file') if type(e) is dict else None for e in item['files']] != [f"jobs/{item['job_id']}/{n}" for n in names]:
-            _fail()
-        entries.extend(item['files'])
-    for entry in entries:
-        if type(entry) is not dict or set(entry) != {'file','size_bytes','sha256'}:
-            _fail()
-        name = entry['file'].split('/')[-1]
-        maximum = projects.MAX_PROJECT if entry['file'] == 'world.atlas' else _record_limit(name, fallback)
-        if (not job._hex(entry['sha256']) or type(entry['size_bytes']) is not int
-                or not 0 < entry['size_bytes'] <= maximum):
-            _fail('BUNDLE_LIMIT')
-        total += entry['size_bytes']
-    if fallback and total > MAX_DATA:
-        _fail('BUNDLE_LIMIT')
-    return manifest, entries
+        _hex(manifest['bundle_id'], 64, 'Bundle identity')
+        _hex(manifest['project_id'], 64, 'Project identity')
+        _job_ids([item['job_id'] for item in manifest['jobs']])
+        for item in manifest['jobs']:
+            names = chain(FIXED, (f'output-{i:04d}.json' for i in range(len(item['files']) - len(FIXED))))
+            expected = [f"jobs/{item['job_id']}/{name}" for name in names]
+            if [entry['file'] for entry in item['files']] != expected:
+                _fail()
+            files += expected
+    return manifest, files
 
 
 @contextmanager
@@ -434,13 +382,8 @@ def _read_into(raw_path, staged, fallback, *, unpack=False, select=None, selecte
     returned is the reading build's sources, or None for a bundle without jobs. Unless ``unpack``, outputs are not
     written to ``staged``: each is read and checked from the archive, one at a time, which stays open meanwhile."""
     def output_bytes(files, index):
-        entry = files[len(FIXED) + index]
         with _archive_errors():
-            body = archive.read(entry['file'])      # its size already matches the list
-        digest = hashlib.sha256(body).hexdigest()
-        if digest != entry['sha256']:
-            _fail()
-        return body, digest
+            return archive.read(files[len(FIXED) + index]['file'])
 
     with ExitStack() as opened:
         handle = opened.enter_context(_open(raw_path, MAX_ARCHIVE if fallback else None))
@@ -460,7 +403,7 @@ def _read_into(raw_path, staged, fallback, *, unpack=False, select=None, selecte
             if len(names) != len(infos) or fallback and len(infos) > MAX_MEMBERS:
                 _fail()
             if names == {'project.json','arrays.sqlite'}:
-                manifest, entries = None, None
+                manifest, files = None, None
             else:
                 if 'bundle.json' not in names:
                     _fail()
@@ -471,42 +414,104 @@ def _read_into(raw_path, staged, fallback, *, unpack=False, select=None, selecte
                             or mode not in (0,stat.S_IFREG) or info.file_size != info.compress_size
                             or not 0 < info.file_size <= (manifest_limit if info.filename == 'bundle.json' else projects.MAX_PROJECT)):
                         _fail()
-                manifest, entries = _manifest(archive, len(infos) - 1, fallback)
-                if names != {'bundle.json', *(e['file'] for e in entries)}:
+                manifest, files = _manifest(archive, len(infos) - 1, fallback)
+                if names != {'bundle.json', *files}:
                     _fail()
-                for entry in entries:
-                    info = archive.getinfo(entry['file'])
-                    if info.file_size != entry['size_bytes']:
-                        _fail()
-                    if not unpack and '/output-' in entry['file']:
+                # The ZIP's own sizes: what the sender's list says is never used.
+                sizes = {info.filename: info.file_size for info in infos if info.filename != 'bundle.json'}
+                if (any(size > _record_limit(name.split('/')[-1], fallback)
+                        for name, size in sizes.items() if name != 'world.atlas')
+                        or fallback and sum(sizes.values()) > MAX_DATA):
+                    _fail('BUNDLE_LIMIT')
+                world_id = None
+                for name in files:
+                    if not unpack and '/output-' in name:
                         continue
-                    target = staged/entry['file']
+                    target = staged/name
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    with archive.open(info) as source, target.open('xb') as output:
-                        found = _transfer(source, output, entry['size_bytes'])
-                    if found != {k:entry[k] for k in ('size_bytes','sha256')}:
-                        _fail()
+                    with archive.open(name) as source, target.open('xb') as output:
+                        if name == 'world.atlas' and manifest['jobs']:
+                            world_id = _transfer(source, output, projects.MAX_PROJECT)
+                        else:
+                            shutil.copyfileobj(source, output, 65536)
         if manifest is None:
+            if os.fstat(handle.fileno()).st_size > projects.MAX_PROJECT:
+                _fail('BUNDLE_LIMIT')
             handle.seek(0)
             with (staged/'world.atlas').open('xb') as output:
-                found = _transfer(handle, output, projects.MAX_PROJECT)
-            world_entry = dict(file='world.atlas', **found)
-        else:
-            world_entry = manifest['world']
+                _transfer(handle, output, projects.MAX_PROJECT, digest=False)
         if unpack:
             opened.close()
-        world = projects.load_project(staged/'world.atlas')
-        if manifest is not None and world.manifest['project_id'] != manifest['project_id']:
-            _fail('BUNDLE_WORLD_MISMATCH')
+        with (staged/'world.atlas').open('rb') as container:
+            world = projects._read_archive(container)
         states, sources = [], None
+        if manifest is not None:
+            if world['project_id'] != manifest['project_id']:
+                _fail('BUNDLE_WORLD_MISMATCH')
         if manifest is not None and manifest['jobs']:
-            sources = job._sources(job._backend())
+            projects._native()
+            backend = job._backend()
+            sources = job._sources(backend)
             for item in manifest['jobs']:
                 directory = staged/'jobs'/item['job_id']
                 wanted = (dict(select_index=select[1], selected_out=selected_out)
                           if select is not None and item['job_id'] == select[0] else {})
-                states.append(_validate_job(directory, world, world_entry, len(item['files']) - 4, fallback,
-                    output_bytes=None if unpack else partial(output_bytes, item['files']), **wanted))
+                count = len(item['files']) - len(FIXED)
+                with _received_records():
+                    request, request_sha = job._received_request(directory, fallback)
+                    initial_body = (directory/'initial.json').read_bytes()
+                    initial = _json(initial_body)
+                    initial_sha = job._sha(initial_body)
+                    del initial_body
+                    if (type(initial) is not dict or initial.get('schema') != backend.SCHEMA
+                            or initial.get('method') != backend.METHOD):
+                        _fail()
+                    initial_id = _hex(initial.get('initial_id'), 64, 'initial state id')
+                    support = initial['support']
+                    if (type(support) is not dict or support.get('method') != 'dry-local-Airy-change-v1'
+                            or type(support.get('elastic_rigidity_nm')) not in (int, float)
+                            or support['elastic_rigidity_nm'] != 0.
+                            or type(support.get('fill_density_kg_m3')) not in (int, float)
+                            or support['fill_density_kg_m3'] != 0.):
+                        _fail()
+                    if (request['input'] != world_id
+                            or any(initial.get(k) != world.get(k) or initial.get(k) is None
+                                   for k in ('project_id', 'atlas_id', 'structure_id', 'motion_id'))
+                            or initial.get('plan_id') != world['plan']['plan_id']):
+                        _fail('BUNDLE_WORLD_MISMATCH')
+                    horizon = initial['max_elapsed_s']
+                    native_input = initial['native_input']
+                    work = native_input['max_work_bytes']
+                    if (type(horizon) not in (int, float) or not 0 < horizon <= sys.float_info.max
+                            or type(native_input['max_elapsed_s']) not in (int, float)
+                            or native_input['max_elapsed_s'] != horizon
+                            or request['schedule_s'][-1] > horizon
+                            or type(work) is not int or not (1 << 20) <= work <= (8 << 30)):
+                        _fail()
+                    state = _json((directory/'status.json').read_bytes())
+                    if type(state) is not dict or state.get('schema') != job.SCHEMA:
+                        _fail()
+                    if state['state'] in job.ACTIVE:
+                        _fail('UNSTABLE_JOB')
+                    total = len(request['schedule_s'])
+                    if (state['state'] not in job.STATES
+                            or state.get('job_id') != item['job_id']
+                            or type(state['attempt']) is not int or not 1 <= state['attempt'] <= job.MAX_ATTEMPTS
+                            or count > total
+                            or type(state['completed_outputs']) is not int or state['completed_outputs'] != count
+                            or type(state['total_outputs']) is not int or state['total_outputs'] != total
+                            or (state['state'] == 'completed' and count != total)
+                            or type(state['restored_outputs']) is not int or not 0 <= state['restored_outputs'] <= count
+                            or type(state['computed_outputs']) is not int
+                            or state['computed_outputs'] + state['restored_outputs'] != count):
+                        _fail()
+                    if 'continued_sources' in state:
+                        carried = state['continued_sources']
+                        if type(carried) is not dict or len(job._canonical_json(carried)) > job.MAX_SOURCES:
+                            _fail()
+                    states.append(_job_summary(directory, request, state, count,
+                        output_bytes=None if unpack else partial(output_bytes, item['files']),
+                        check=(request_sha, initial_sha, initial, initial_id, backend), **wanted))
         return manifest, world, states, sources
 
 
@@ -516,7 +521,7 @@ def inspect_bundle(raw_path):
 
 
 def read_bundle_output(raw_path, job_id, index=-1):
-    """Return an integrity-checked saved result, whichever build saved it. This is inspection only."""
+    """Return a saved result from a checked bundle, whichever build saved it. This is inspection only."""
     _job_ids([job_id])
     if type(index) is not int or index < -1:
         _fail('INVALID_REQUEST')
@@ -553,24 +558,24 @@ def load_bundle(raw_path, new_directory):
         def folder(path):
             path.mkdir()
             owned_dirs.append((path, paths._identity(path.lstat())))
-        def publish(source, destination, limit):
+        def publish(source, destination):
             # Publication is exclusive and fsynced. A single source archive is
             # copied into each job's native frozen-input slot on restoration.
-            _publish_copy(source, destination, limit)
+            _publish_copy(source, destination)
             info = destination.lstat()
             owned_files.append((destination, (paths._identity(info), info.st_size, info.st_mtime_ns)))
         try:
             paths._check_parents(parents)
             folder(target)
             folder(target/'jobs')
-            publish(staged/'world.atlas', target/'world.atlas', projects.MAX_PROJECT)
+            publish(staged/'world.atlas', target/'world.atlas')
             if manifest:
                 for item in manifest['jobs']:
                     destination = target/'jobs'/item['job_id']
                     folder(destination)
                     for entry in item['files']:
-                        publish(staged/entry['file'], target/entry['file'], entry['size_bytes'])
-                    publish(staged/'world.atlas', destination/'input.atlas', projects.MAX_PROJECT)
+                        publish(staged/entry['file'], target/entry['file'])
+                    publish(staged/'world.atlas', destination/'input.atlas')
             job._publish(target/'ready.json', ready)
         except BaseException:
             for path, expected in reversed(owned_files):

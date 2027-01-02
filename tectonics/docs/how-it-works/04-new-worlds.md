@@ -398,21 +398,21 @@ Already compressed world data is stored once, not recompressed for every job.
 The bundle's total size and number of files have no fixed limit. The lists that
 describe them must fit in free memory, or the bundle is refused with `MEMORY_LIMIT`.
 Fixed limits still apply where the system doesn't report free memory.
-Strict member and size checks, hashes and exclusive publication protect integrity.
-A project's ZIP directory is size-checked from its end record before it is parsed,
-and reopening a project applies the same title rule as the generation session, because the
-stored hashes are self-digests rather than signatures.
-Unsupported ZIP versions, flags and invalid UTF-8 member names return structured
-project/bundle refusals before destination publication. The title rule remains
-nonblank, at most 160 characters and no C0 controls; its message now states that
-range explicitly rather than implying a broader Unicode rule.
-Hashes identify bytes; they are not a digital signature or scientific approval.
+Atlas checks received archives once at entry. It bounds the ZIP directory before
+parsing it, checks member names and sizes, and checks the title in `project.json`
+directly. A title must contain non-whitespace text, have at most 160 characters
+and contain no C0 controls. Imported jobs must match their world and committed
+outputs by saved IDs and use supported formats and the dry local Airy law.
+Resource, horizon, attempt and summary limits apply before adoption.
 
-A supported historical job keeps the identity of its original build. When a
-different build continues it, the new outputs name that build. New World
-adapters take their labels at import and do not monitor the installation.
-Native world decoding must still work. This gives no guarantee of arbitrary
-cross-platform restart.
+Saving, inspecting or loading a bundle reads the world manifest without rebuilding
+the world. Bundles with jobs still require the native package. Opening the world
+requires the native reader and checks the links between its parts. Internal store
+damage may first appear then. Matching IDs do not authenticate scientific values.
+
+Supported historical jobs remain inspectable and can continue under a different
+build. The original bindings stay in place. New outputs identify their writer,
+and the summary reports the latest writer when it differs from the original.
 
 **Basis and checks.** This reuses Atlas's lossless storage and transaction methods
 in [the reliability chapter](03-coupling-and-reliability.md), not a new geology

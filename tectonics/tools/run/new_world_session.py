@@ -115,8 +115,6 @@ def world_view(project):
     """
     if type(project) is not SavedProject:
         _fail('INVALID_PROJECT')
-    if project.motion is not None and project.structure is None:
-        _fail('INVALID_PROJECT')
     atlas, manifest = project.atlas, project.manifest
     if len(atlas.patches) > MAX_SUPPORT_CELLS:
         _fail('INTERACTIVE_LIMIT')
@@ -131,10 +129,10 @@ def world_view(project):
         boundary_edge_indices=[int(index) for index in atlas.interplate_edges])
     # Detach public JSON, and omit private local paths and verbose native reports.
     view = dict(schema=VIEW_SCHEMA, project_id=manifest['project_id'],
-        title=manifest['title'], status=manifest['status'], atlas_id=atlas.atlas_id,
+        title=manifest['title'], status='WORKING NON-CANON', atlas_id=atlas.atlas_id,
         geometry_id=atlas.geometry_id, request=manifest['plan']['request'],
         resolved_settings=manifest['plan']['resolved_settings'],
-        configuration_compatible=project.configuration_compatible,
+        configuration_compatible=True,
         capabilities=dict(save_world=True, load_world=True, candidate_geometry=True,
                           evolve_world=False, native_restart=False,
                           initial_structure=project.structure is not None,
@@ -208,7 +206,7 @@ def _response(argv, stdin):
             # Refuse an oversized view before publishing a project. A real ID is
             # substituted after atomic save; all other view fields are unchanged.
             preview_manifest = dict(title=title, plan=plan, status='WORKING NON-CANON', project_id='0'*64)
-            data = world_view(SavedProject(preview_manifest, candidate.atlas, True, structure, motion))
+            data = world_view(SavedProject(preview_manifest, candidate.atlas, structure, motion))
             deadline.check()
             manifest = save_project(raw_path, plan, candidate, title=title,
                                     structure=structure, motion=motion)

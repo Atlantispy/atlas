@@ -6,7 +6,6 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 
@@ -14,7 +13,6 @@ ROOT = Path(os.environ.get('ATLAS_TECTONICS_ROOT', Path(__file__).resolve().pare
 sys.path.insert(0, str(ROOT/'tools'))
 import tectonics.tools.check.assess_new_world_motion as assessment
 import tectonics.tools.run.new_world_motion as motion
-from tectonics.tools.run.new_world_contract import ContractError
 
 
 class ArcAtlas:
@@ -128,19 +126,6 @@ class MotionAssessmentTests(unittest.TestCase):
         self.assertEqual(report['obliquity']['excluded_stationary_segment_count'], 0)
         self.assertEqual(report['obliquity']['excluded_zero_speed_midpoint_count'], 1)
 
-    def test_finite_inputs_and_coverage_refusals(self):
-        a, m = fixture(cuts=(.3,))
-        for change in ('gap', 'overlap', 'missing', 'rotation'):
-            r = m.descriptor()
-            if change == 'gap': r['segments'][1]['start_fraction'] += .01
-            elif change == 'overlap': r['segments'][1]['start_fraction'] -= .01
-            elif change == 'missing': r['segments'].pop()
-            else: r['angular_velocities_rad_s']['right'] = [0., True, 0.]
-            with self.subTest(change=change), self.assertRaises(ContractError):
-                assessment.assess_motion(a, motion.WorldMotion(motion._encode(r)))
-        a.sphere.radius_m = float('nan')
-        with self.assertRaises(ContractError): assessment.assess_motion(a, m)
-
     def test_fractions_ignore_altered_saved_regime_and_opening_labels(self):
         a, m = fixture(delta=(2., 1., 3.))
         r = m.descriptor()
@@ -154,19 +139,13 @@ class MotionAssessmentTests(unittest.TestCase):
         self.assertAlmostEqual(report['boundary_length_fractions']['shortening'], 1.-expected_extension, places=14)
         self.assertEqual(report['obliquity']['excluded_stationary_segment_count'], 0)
 
-    def test_validation_delegation_and_nonmutation(self):
+    def test_nonmutation(self):
         a, m = fixture()
         before = m.payload
         vertices = a.vertex_directions.copy()
-        with patch.object(assessment, 'check_motion') as check:
-            report = assessment.assess_motion(a, m, plan={'plan_id': 'original'}, structure='original-state')
-            check.assert_called_once_with({'plan_id': 'original'}, a, 'original-state', m)
-        self.assertEqual(report['validation'], 'saved-motion-and-dependencies')
+        assessment.assess_motion(a, m)
         self.assertEqual(m.payload, before)
         np.testing.assert_array_equal(vertices, a.vertex_directions)
-        with self.assertRaises(ContractError): assessment.assess_motion(a, m, structure='alone')
-        with patch.object(assessment, 'check_motion', side_effect=ContractError('MOTION_REFUSED', 'bad dependency')):
-            with self.assertRaises(ContractError): assessment.assess_motion(a, m, plan={}, structure='state')
 
 
 if __name__ == '__main__':

@@ -50,16 +50,6 @@ class WorldMotion:
     """Immutable canonical bytes; callers receive detached descriptors."""
     payload: bytes
 
-    def __post_init__(self):
-        if type(self.payload) is not bytes or not 0 < len(self.payload) <= MAX_RECORD:
-            _fail('Invalid initial-motion payload.')
-        try:
-            record = json.loads(self.payload)
-            if type(record) is not dict or record.get('schema') != METHOD or _encode(record) != self.payload:
-                _fail('Non-canonical initial-motion payload.')
-        except (ValueError, RecursionError, UnicodeError):
-            _fail('Malformed initial-motion payload.')
-
     @property
     def motion_id(self):
         return hashlib.sha256(self.payload).hexdigest()
@@ -426,80 +416,6 @@ def generate_motion(plan, candidate, structure, *, cancel=None):
         raise
 
 
-def check_motion(plan, atlas, structure, motion):
-    """Check saved dependency edges without regenerating the motion."""
-    if type(motion) is not WorldMotion or structure is None:
-        _fail('An initial motion and its geological state are required.')
-    r = motion.descriptor()
-    if (r.get('plan_id') != plan['plan_id'] or r.get('atlas_id') != atlas.atlas_id
-            or r.get('geometry_id') != atlas.geometry_id or r.get('structure_id') != structure.structure_id
-            or r.get('state_id') != structure.state.state_id or r.get('frame_id') != atlas.sphere.frame_id
-            or r.get('epoch_id') != structure.state.case.epoch_id or r.get('time_s') != structure.state.case.time_s
-            or r.get('status') != 'WORKING NON-CANON' or r.get('scientific_status') != 'INITIAL_KINEMATIC_CANDIDATE'
-            or set(r.get('angular_velocities_rad_s', {})) != set(atlas.plate_ids)):
-        _fail('Motion, layout, geology and configuration disagree.')
-    _check_saved_records(atlas, structure, r)
-
-
-def _check_saved_records(atlas, structure, record):
-    """Cheap retained-record admission, not a repeated motion solve."""
-    import numpy as np
-    try:
-        angular = record['angular_velocities_rad_s']
-        for vector in angular.values():
-            if type(vector) is not list or len(vector) != 3 or any(type(v) not in (int, float) or not math.isfinite(v) for v in vector):
-                _fail('Saved plate rotations are invalid.')
-        frame = record['rotation_frame']
-        if (frame['kind'] != 'anchored-plate' or frame['positive_time'] != 'forward'
-                or angular[frame['anchor_plate_id']] != [0.,0.,0.]):
-            _fail('Saved rotation-frame contract is invalid.')
-        event = record['event']
-        if (event['kind'] != 'symmetric-incipient-reorganisation' or event['onset_time_s'] != record['time_s']
-                or event['elapsed_time_s'] != 0. or event['new_crust_volume_m3'] != 0. or event['polarity'] is not None
-                or event['column_age_context'] != structure.report['columns']):
-            _fail('Saved motion must preserve the incipient event and original ages.')
-        segments, edge_ids = record['segments'], set(atlas.interplate_edges)
-        if type(segments) is not list or not 0 < len(segments) <= 256*len(edge_ids):
-            _fail('Invalid saved boundary-motion count.')
-        columns = {c.column_id for c in structure.state.case.columns}
-        spans = {}
-        for s in segments:
-            index = s['edge_index']
-            lo, hi = s['start_fraction'], s['end_fraction']
-            if (type(index) is not int or index not in edge_ids or not 0 <= lo < hi <= 1
-                    or not s['column_ids'] or not set(s['column_ids']) <= columns or s['polarity'] is not None):
-                _fail('Saved boundary-motion interval is invalid.')
-            edge = atlas.edge(index)
-            if (s['left_plate'],s['right_plate']) != (edge.left_plate_id,edge.right_plate_id):
-                _fail('Saved boundary owners disagree with the native atlas.')
-            p = np.asarray(s['position'], dtype=float)
-            v = np.asarray(s['relative_velocity_m_s'], dtype=float)
-            if p.shape != (3,) or v.shape != (3,) or not np.isfinite(p).all() or not np.isfinite(v).all():
-                _fail('Saved boundary vectors are invalid.')
-            a,b = atlas.vertex_directions[atlas.edge_vertices[index]]
-            u,left,angle = _arc(a,b)
-            mid = .5*(lo+hi)*angle
-            expected = a*math.cos(mid)+u*math.sin(mid)
-            delta = np.subtract(angular[s['right_plate']], angular[s['left_plate']])
-            if (not np.allclose(p,expected,rtol=0.,atol=2e-12)
-                    or not np.allclose(v,np.cross(delta,expected)*atlas.sphere.radius_m,rtol=1e-11,atol=1e-24)):
-                _fail('Saved boundary vectors disagree with the plate rotations.')
-            spans.setdefault(index, []).append((lo,hi))
-        if set(spans) != edge_ids:
-            _fail('Saved motion omits native interplate edges.')
-        for values in spans.values():
-            values.sort()
-            if (values[0][0] != 0. or values[-1][1] != 1.
-                    or any(abs(a[1]-b[0]) > 2e-14 for a,b in zip(values,values[1:]))):
-                _fail('Saved motion intervals leave gaps or overlaps.')
-        if any(z['active'] for z in record['inherited_zones']):
-            _fail('Unknown-strength inherited structures cannot be activated by this recipe.')
-    except (KeyError, TypeError, ValueError, IndexError, OverflowError) as exc:
-        if isinstance(exc, ContractError):
-            raise
-        _fail('Saved initial-motion records are malformed.')
-
-
 def save_motion(motion, store):
     import numpy as np
     store.put(motion.motion_id, {'record':np.frombuffer(motion.payload, dtype='u1')}, {'schema':METHOD})
@@ -507,16 +423,10 @@ def save_motion(motion, store):
 
 
 def load_motion(store, motion_id):
-    import numpy as np
-    arrays, metadata = store.get(motion_id), store.metadata(motion_id)
-    if (type(arrays) is not dict or set(arrays) != {'record'} or metadata != {'schema':METHOD}
-            or arrays['record'].dtype != np.dtype('u1') or arrays['record'].ndim != 1
-            or arrays['record'].nbytes > MAX_RECORD):
-        _fail('Missing or invalid saved initial-motion record.')
-    motion = WorldMotion(arrays['record'].tobytes())
-    if motion.motion_id != motion_id:
-        _fail('Saved initial-motion identity mismatch.')
-    return motion
+    record = store.get(motion_id)['record']
+    if record.nbytes > MAX_RECORD:
+        _fail('The saved initial motion exceeds its size limit.')
+    return WorldMotion(record.tobytes())
 
 
 def motion_view(motion):
