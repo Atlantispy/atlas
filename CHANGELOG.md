@@ -3,6 +3,13 @@
 Versions of the Atlas tectonics package, newest first. Versions with a published tag link to it. Tags dev0 to dev41 mark the first commit that carried that version. Passing tests,
 review and scientific acceptance are separate outcomes. No entry claims acceptance.
 
+## 0.1.0.dev855 - 2027-01-02
+
+### Changes
+
+- Non-diagnostic runs and new overlap configurations without explicit full proof now use sequential records-only reads by default. Request independent workflow proof with `--full-core` or set `full_core` to true. Review still requires full proof. Older intervals without widths reopen with proofs disabled and record `reader_core: widths`. (#138)
+- Close the retained balance before sealing new joined intervals. An accounted imbalance leaves the interval unsealed and records the bytes held for the failure report in `retained_balance_failure_retained_bytes`. Ordinary readers carry the result from the runner record.
+
 ## 0.1.0.dev854 - 2027-01-02
 
 ### Changes

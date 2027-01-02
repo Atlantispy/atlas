@@ -3641,16 +3641,21 @@ nor its numerical tolerances.
 
 ### Request a full fresh reader proof
 
-Set `"full_core": true` in the pinned chain configuration to trial a full
-workflow reopen on a diagnostic run. The chain includes `--full-core` in
-the reader launch and finalisation commands. Use it on both steps if
-invoking the reader directly. Keep the same configuration on restart.
-The producer's `open_proofs` option remains separate.
+Set `"full_core": true` in the pinned chain configuration for independent
+workflow proof. Direct callers pass `--full-core` at launch and finalisation.
+Keep that choice on restart. The producer's `open_proofs` option is separate.
 
-Non-diagnostic profiles always use the full reader. Ordinary sequential
-diagnostics still use the records-only reader for a root or an interval
-with producer widths. Review, overlap and missing interval widths still
-select the full reader. Both readers need a sealed pending interval.
+By default all profiles, including non-diagnostic runs, use a sequential
+records-only reader for Root and for intervals with producer widths.
+A new overlap configuration schedules overlapping work only with full proof
+enabled. A direct `--overlap-spec` launch requires `--full-core`. An old
+completed overlap pair can still finalise with its gate pin.
+
+Older intervals without widths reopen to recover them and evaluate the gate.
+This uses `open_proofs=False` and streams widths with `prove=False`. A
+`reader_core: widths` receipt is valid only for such an interval without
+`--full-core`, `--overlap-gate-sha256` or `--review`. A historical full
+receipt still works there. Explicit proof and review require `reader_core: full`.
 
 The full reader prepares plans and funding, restores the saved owner and
 opens the pending head with proofs enabled. It records identities and widths
@@ -3670,21 +3675,20 @@ as exact hexadecimal numerator and denominator pairs. The root owner
 and geometry determine applicability. Other domains record
 `not_applicable`. Missing inputs in an applicable fold stop the read.
 
-The joined heat producer sums the exact component masses and solved
-enthalpy of positive exterior cells as it writes them. The normal interval
-runner record carries these totals, the source and outward heat energies,
-and the geometry ID and five material L1 values in `balance_inputs`.
-The records-only reader uses the producer's accepted limits and contraction.
-It opens the state for the finite stocks, projections and policy, skipping
-the cells and the exchange and heat references. It still reads the collar
-and source arrays. This route cannot independently detect a disagreement
-between the saved totals and the cells or heat checkpoint.
+The joined producer closes the balance before sealing. Its exterior fold
+supplies exact component masses and solved enthalpy for positive cells.
+It combines those totals with the two heat ledger energies, accepted volume
+audit, live collar and source arrays, finite stocks and projection accounts.
+The runner record carries the resulting `retained_balance`. The records-only
+reader checks pending-file completion and evaluates the width gate without
+opening state or arrays for this interval. It cannot independently detect a
+difference between the carried totals and the cells or heat checkpoint.
 
-The full reader (including review) and offline report recalculate from
-the records. A complete runner record with absent or null inputs also
-uses this route for the balance. A torn record cannot supply a fallback.
-Both fresh cores require exact accounted closure before recording the
-core marker. A missing marker prevents adoption even in diagnostic mode.
+Root still supplies its native baseline in the reader. Older runner records
+with `balance_inputs` use saved exterior, ledger and audit values alongside
+stored state and arrays. Without either payload the reader folds the records,
+as do full proof, review and the offline report. Torn records cannot supply
+a fallback. Failure to close in the reader leaves no core marker for adoption.
 
 Each of the three sections has its own weak-referenceable `_BalanceInputs`
 dictionary. `_retain_result` funds it until the last reference drops.
@@ -3695,11 +3699,19 @@ It books 1,664 bytes plus the lengths of the four hexadecimal strings.
 This can exhaust a tight budget even when the final payload fits.
 The booking does not measure peak resident memory.
 
-Interval 1 uses the totals in the root's verdict. Later intervals use the
-previous verdict. A verdict without totals requires reading the previous
-inventory alongside the new endpoint. A nonzero accounted residual stops
-before adoption and remains in the reader receipt. Physical residuals,
-the stored material L1 comparisons and unresolved R0 remain diagnostic.
+Interval 1 uses the root verdict and later intervals use the previous verdict.
+If totals are missing, the producer funds a manifest reservation and folds
+the adopted parent with cancellation polling. It tests applicability using
+the first parent or a temporarily funded root metadata decode on later steps.
+Scratch sizing accounts for rational widths separately per component and
+for heat and total mass. It scales linearly with component and stock counts
+at fixed input widths. A shared `_FailureOwner` keeps scratch funded through
+an exception or retained traceback. The `_RetainedBalance` result stays
+funded through publication. An accounted imbalance refuses before sealing
+and keeps exact residuals through the last write of `run.json`. Its positive
+`retained_balance_failure_retained_bytes` explains the corresponding
+`final_reserved_bytes` and `RetainedReservations` until the report is freed.
+Physical residuals, material L1 comparisons and unresolved R0 remain diagnostic.
 
 To recalculate from the adopted files without using saved totals, use
 the offline report below. It shares the arithmetic with the pending reader.

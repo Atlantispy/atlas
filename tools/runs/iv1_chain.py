@@ -140,7 +140,7 @@ continuation, stop_after or overlap; refused before any launch when step 5 would
 earlier entry says so in resume.reason. Absent or 1: r20. Optional `open_proofs` true: --open-proofs on producer
 commands only (steps 4k+1 and their dry runs); refused with resume_from or capture.
 Set `full_core` true to request --full-core on the independent reader and finaliser.
-Unlike producer open_proofs, this reader choice is preserved on restart.
+This choice survives restart, unlike producer open_proofs. `overlap` takes effect only with `full_core` true.
 A failed full reader proof stops the chain at finalisation even with `record_failed_steps` enabled.
 
 Fast-loop r20 = r19 (01349b50) + optional config key `stop_after` = '1-root-producer': step 1 runs and is
@@ -2171,7 +2171,7 @@ class Chain:
         self._events_hasher = None
         self._events_bytes = 0
         self.released = False
-        self.overlap_stages = config['overlap']['stages'] if 'overlap' in config else []   # o4
+        self.overlap_stages = config['overlap']['stages'] if 'overlap' in config and config.get('full_core') else []
         self.whole = None                               # o4: the pair whose producer was reused; its reader must be too
         self.run_log = None
         self.producer_profile_words = self.reader_profile_words = ()

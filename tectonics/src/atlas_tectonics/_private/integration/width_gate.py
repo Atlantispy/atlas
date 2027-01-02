@@ -466,12 +466,14 @@ def _scanned(table, kind, chunks):
     return {'sha256': digest.hexdigest(), 'nbytes': size}
 
 
-def _proved_records(store, refs, *, budget, scope, source_producer, table, proofs=None):
+def _proved_records(store, refs, *, budget, scope, source_producer, table, proofs=None, prove=True):
     """One stream per record is both its proof and its widths (repeat fix K12).
 
     A record the restore already proved in this reader block, under this exact descriptor, is adopted with the
     widths its proving stream scanned (I1; proofs from WG.collect_proofs). The rest are opened with
-    prove=False and streamed here: the SHA-256 and length are compared with the reference before the widths count.
+    prove=False and streamed here: when ``prove`` is true, the SHA-256 and length are compared with the
+    reference before the widths count; when ``prove`` is false (width-only recovery), chunks feed
+    ``table.scan`` directly without SHA-256 hashing, size comparison or identity dict construction.
     """
     from atlas_tectonics._private.integration.geometry import spatial_records_patch as SR
     result, misses = {}, {}
@@ -488,20 +490,23 @@ def _proved_records(store, refs, *, budget, scope, source_producer, table, proof
     with SR.open_records(store, misses, budget=budget, scope=scope, source_producer=source_producer,
                          prove=False) as opened:
         for name, child in opened.items():
-            proved = {'sha256': misses[name]['sha256'], 'nbytes': misses[name]['bytes']}
             with child.iter_json() as stream:
                 def parts(stream=stream):
                     for block in stream:
                         with block:
                             yield block.value
-                require(_scanned(table, name, parts()) == proved,
-                        'width stream differs from the proved record: '+name)
-            result[name] = proved
+                if prove:
+                    proved = {'sha256': misses[name]['sha256'], 'nbytes': misses[name]['bytes']}
+                    require(_scanned(table, name, parts()) == proved,
+                            'width stream differs from the proved record: '+name)
+                    result[name] = proved
+                else:
+                    table.scan(name, parts())
             child.close()
     return result
 
 
-def _mesh(workflow, scope, table):
+def _mesh(workflow, scope, table, *, prove=True):
     from atlas_tectonics._private.integration.geometry import spatial_indexed_patch as SI
     held = workflow.exterior_state.indexed_record()
     mesh = held.value['thermal_mesh']
@@ -511,8 +516,11 @@ def _mesh(workflow, scope, table):
         identity = mesh.identity()
         table.merge('mesh', scan)
         result = {'sha256': identity.sha256, 'nbytes': identity.canonical_bytes}
-    else:
+    elif prove:
         result = _scanned(table, 'mesh', SI.iter_logical_json(mesh))
+    else:
+        table.scan('mesh', SI.iter_logical_json(mesh))
+        result = None
     del held, mesh
     return result
 
@@ -551,8 +559,8 @@ def root_record_identities(workflow, table):
     return result
 
 
-def _successor_records(workflow, table, proofs):
-    """The successor's records, proved and their widths recorded: (result, scope)."""
+def _successor_records(workflow, table, proofs, *, prove=True):
+    """The successor's records, widths recorded (and proved when ``prove`` is true): (result, scope)."""
     store, budget, head = workflow._store, workflow._budget, workflow._head
     scope = getattr(store, 'scope', None)
     state = head['exterior_state']
@@ -562,7 +570,8 @@ def _successor_records(workflow, table, proofs):
     for header, kind in (('differential_certification', 'certification'), ('differential_geometry', 'differential')):
         refs[kind] = head[header]['record_blob']
     result = _proved_records(store, refs, budget=budget, scope=scope,
-                             source_producer=state['compact_mesh']['source_producer'], table=table, proofs=proofs)
+                             source_producer=state['compact_mesh']['source_producer'], table=table, proofs=proofs,
+                             prove=prove)
     return result, scope
 
 

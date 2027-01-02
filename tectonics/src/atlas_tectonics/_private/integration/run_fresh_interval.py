@@ -92,6 +92,8 @@ FRESH_MODULES = ('prepared_interval_driver', 'heat_interval_r9_spec',
                  'windows_workload_job', 'private_heat_resource_diagnostics_r1',
                  'publish_mesh_patch', 'interface_worker_selection')
 ROOT_REOPEN_DEFERRED = 'Step 9(a): the independent fresh-process reader reopens the sealed root before promotion'
+# A joined accounted imbalance refuses unsealed. run.json retains the funded balance
+# and reports its retained_balance_failure_retained_bytes through the final save.
 # A bounded pre-seal refusal requires review and preserves the
 # interval's compute. The candidate is still sealed (sealing accepts nothing), the runner
 # record names the refusal and the state is REVIEW_STATUS. Nothing in that state is ever
@@ -796,8 +798,64 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
             base.update(parent_runner_record_sha256=lineage['lineage']['records'][-1]['runner_sha256'],
                         parent_adopted_sha256=lineage['parent_adopted_sha256'], lineage=lineage['lineage'])
 
+        retained_balance = None
+        if published.get('balance_inputs') is not None:
+            balance_inputs = published.pop('balance_inputs')
+            check()
+            profiling.checkpoint('producer-retained-balance-start')
+            from atlas_tectonics._private.integration import retained_balance as RB
+            parent_balance = (
+                lineage['parent_verdict'].get('retained_balance') if lineage is not None else
+                read_record(verdict_path(store_directory, 0), schema=VERDICT_SCHEMA).get('retained_balance'))
+            if parent_balance is not None:
+                applies = RB.balance_applies(parent_balance, None)
+            elif lineage is None:
+                applies = RB.balance_applies(None, parent)
+            else:
+                from atlas_tectonics._private.integration import workflow_transfer as W
+                # Release the temporary metadata booking before decoding the exterior state.
+                scratch = W._decode_allocation(budget, root_bytes)
+                root_meta = None
+                try:
+                    root_meta = json.loads(root_bytes)
+                    applies = RB.balance_applies(None, root_meta)
+                finally:
+                    root_meta = None
+                    del scratch
+            if not applies:
+                retained_balance = (parent_balance if parent_balance is not None
+                                    else {'status': 'not_applicable'})
+            else:
+                from atlas_tectonics._private.integration.geometry import spatial_workflow_patch as CS
+                head = workflow._head
+                header = head['exterior_state']
+                endpoint = dict(key=head['key'], funding=head['funding_id'],
+                                state=header['state_id'], collar=head['state']['result_id'])
+                fields = workflow._state.fields
+                source_audit = workflow._source_audit
+                arrays = {name: fields.array(name) for name in RB._FIELDS}
+                arrays.update({'source-audit:'+name: source_audit.array(name) for name in RB._SOURCES})
+                state = CS.logical_record(workflow._exterior_state)
+                parent_key = expected_root['root_key'] if lineage is None else lineage['lineage']['head_key']
+                retained_balance = RB.finish_balance(
+                    parent_balance, interval=number, endpoint=endpoint,
+                    transport_id=head['exterior_advance']['global_transport_id'],
+                    arrays=arrays, state=state, inputs=balance_inputs,
+                    budget=budget, cancel=guard.check, store=store, parent_key=parent_key)
+                arrays = state = None
+            balance_inputs = None
+            profiling.checkpoint('producer-retained-balance-done')
+            if (retained_balance['status'] == 'recorded' and
+                    retained_balance['interval_balance']['conservation']['accounted_closed'] is not True):
+                # Keep funded wrapper alive through _workload's final save(); see run.json field.
+                record['retained_balance'] = retained_balance
+                record['retained_balance_failure_retained_bytes'] = retained_balance.retained_bytes
+                save()
+                raise FreshRefused('retained accounted balance did not close')
+
         def seal_for_review(cause):
-            published.pop('balance_inputs', None)
+            nonlocal retained_balance
+            retained_balance = None
             record['preseal_refused'] = cause
             save()
             guard.phase('seal-interval-for-review')
@@ -808,8 +866,8 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
             record['review_only'] = {'state': REVIEW_STATUS, 'cause': cause, 'adoption': REVIEW_ADOPTION,
                 'sealed_file': {k: entry[k] for k in ('filename', 'file_sha256', 'logical_seal')}}
             save()
-        # R2 option A: bounded pre-seal checks of this unsealed interval
-        # only; the independent reader re-derives the rest on the sealed file.
+        # Bounded pre-seal checks of this unsealed interval. Joined balances closed above.
+        # Full re-proof runs only on explicit --full-core or review.
         evidence = preseal_or_review(lambda: PRESEAL.bounded_preseal(workflow, store=store,
             after=after, budget=budget, cancel=check), seal_for_review=seal_for_review, check=check)
         identities_record = evidence.pop('record_identities')
@@ -821,11 +879,13 @@ def _advance(*, record, save, guard, store, m, FRESH, PRESEAL, sources, expected
         RUN.storage_point(record, 'after-advance', checkpoint=catalog, query_directory=query_directory, store=store)
         save()
         guard.phase('seal-interval-awaiting-reader')
-        balance_inputs = published.pop('balance_inputs', None)
-        return seal_with_records(store, after['head'], store_directory=store_directory, interval=number,
-            identities=identities, record=record, save=save,
-            extra=dict(base, record_identities=identities_record,
-                       balance_inputs=balance_inputs, **widths))
+        balance_extra = {} if retained_balance is None else {'retained_balance': retained_balance}
+        try:
+            return seal_with_records(store, after['head'], store_directory=store_directory, interval=number,
+                identities=identities, record=record, save=save,
+                extra=dict(base, record_identities=identities_record, **balance_extra, **widths))
+        finally:
+            retained_balance = balance_extra = None
     RUN.storage_point(record, 'before-advance', checkpoint=catalog, query_directory=query_directory, store=store)
     save()
     # SL-D2: the pose memo carried between interval processes, beside the store folder, never inside it

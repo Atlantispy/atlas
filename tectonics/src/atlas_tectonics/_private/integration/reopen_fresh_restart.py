@@ -1,8 +1,9 @@
 """Independent fresh-process reader of a route (1) sealed interval (Step 9(a), option B).
 
-Sequential diagnostics normally read records only for a root or an interval
-with producer widths. Use --full-core on launch and finalisation to run the
-full proof below. Non-diagnostic profiles always require that proof.
+Sequential runs normally read records only for a root or an interval with
+producer widths, regardless of profile. Legacy widthless intervals reopen with
+proofs disabled to recover widths and evaluate the gate (reader_core='widths').
+Full proof (reader_core='full') requires --full-core (sequential or overlap) or --review.
 
 The runner (run_fresh_interval.py) sealed its interval file without promoting it,
 after recording durably the head and identities it asserts (the runner record);
@@ -29,7 +30,7 @@ promotes, and no width-gate result blocks the adoption of a correct interval:
 the gate decides whether the NEXT interval may run (reviewer and owner).
 """
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from contextlib import contextmanager
 from functools import wraps
 import gc
@@ -168,13 +169,13 @@ def _parent_evidence(directory, number):
     return verdict['widths'], verdict.get('retained_balance')
 
 
-def _load_parent_evidence(directory, producer):
-    """Attach parent widths/totals after producer availability. Fetches legacy IV1 root_key only if totals are missing."""
+def _load_parent_evidence(directory, producer, *, need_balance=True):
+    """Attach parent widths/totals after producer availability. Fetches legacy IV1 root_key only if totals are needed and missing."""
     number = producer['interval']
     if number == 0:
         return
     widths, balance = _parent_evidence(directory, number)
-    if balance is None and number == 1 and producer.get('parent_key') is None:
+    if need_balance and balance is None and number == 1 and producer.get('parent_key') is None:
         root = _root_record(F.read_record(F.runner_record_path(directory, 0),
                                           schema=F.RUNNER_RECORD_SCHEMA).get('root'))
         producer['root'], producer['parent_key'] = root, root['root_key']
@@ -221,8 +222,9 @@ def _producer_inputs_retry(profile, **kwargs):
 
 
 def _reader_options(profile, *, mode, interval, producer_receipt_sha256, review, overlap_spec,
-                    fallback, fallback_claim_sha256):
+                    fallback, fallback_claim_sha256, full_core=False):
     if overlap_spec is not None:
+        require(full_core, 'overlap reader requires explicit --full-core')
         if type(overlap_spec) is str:
             overlap_spec = OR.decode_spec(overlap_spec)
         require(producer_receipt_sha256 is None and review is False and not fallback,
@@ -236,9 +238,9 @@ def _reader_options(profile, *, mode, interval, producer_receipt_sha256, review,
     return overlap_spec
 
 
-def records_only(mode, producer, row, full_core):
-    """Only sequential, ordinary diagnostics can rely on producer widths."""
-    return (not full_core and row['qualification_status'] == F.DIAGNOSTIC and not producer['review']
+def records_only(mode, producer, full_core):
+    """Records-only by default; missing interval widths recover widths without proofs; full workflow proof requires --full-core or review."""
+    return (not full_core and not producer['review']
             and (mode == 'root' or 'widths' in producer['runner']))
 
 
@@ -258,8 +260,9 @@ def _record_balance(store, producer, record, guard, *, root=None, proved=False):
 
 
 def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, guard):
-    """Unit A's records-only core (A-2 steps 2-6): open-pending checks pending-file crash completion;
-    the interval takes the producer's width table, the root scans its two native records; then the width gate."""
+    """Records-only core: open-pending checks pending-file crash completion;
+    an interval adopts the producer's width table and carried retained_balance when present,
+    the root scans its two native records; then the width gate."""
     from atlas_tectonics._private.codecs import interval_store_set as IS
     from atlas_tectonics._private.integration import width_gate as WG
     from atlas_tectonics._private.codecs.compact_contracts import SegmentRef
@@ -297,7 +300,11 @@ def _records_only(CRS, *, catalog, scope, producer, mode, record, save, checks, 
                 if producer['interval'] == 1 else
                 WG.gate_next(WG.WidthTable.from_wire(producer['parent_widths']), table))
             checks['width_gate_evaluated'] = True
-        _record_balance(store, producer, record, guard, root=head if mode == 'root' else None)
+        saved_balance = runner.get('retained_balance') if mode == 'interval' else None
+        if saved_balance is not None:
+            record['retained_balance'] = saved_balance
+        else:
+            _record_balance(store, producer, record, guard, root=head if mode == 'root' else None)
         record['reader_core'] = 'records'
         save()
 
@@ -336,9 +343,12 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
     overlap_spec = _reader_options(profile, mode=mode, interval=_explicit(number),
         producer_receipt_sha256=None if producer is None else producer['receipt_sha256'],
         review=False if producer is None else producer['review'], overlap_spec=overlap_spec,
-        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256)
+        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, full_core=full_core)
     row = profile.record()
-    records = overlap_spec is None and records_only(mode, producer, row, full_core)
+    records = overlap_spec is None and records_only(mode, producer, full_core)
+    recover_widths = (not records and overlap_spec is None and not full_core
+                      and not producer['review'] and mode == 'interval'
+                      and 'widths' not in producer['runner'])
     bound = {name: sources.module(name) for name in
              (('compact_restart_store',) if records else (F.DRIVER, *F.FRESH_MODULES))}
     CRS = bound['compact_restart_store']
@@ -371,7 +381,8 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
         scope_state['scope'] = scope
     try:
         if records:
-            _load_parent_evidence(store_directory, producer)
+            need_balance = producer['runner'].get('retained_balance') is None
+            _load_parent_evidence(store_directory, producer, need_balance=need_balance)
             _records_only(CRS, catalog=catalog, scope=scope, producer=producer, mode=mode, record=record, save=save,
                           checks=checks, guard=guard)
             record['independent_checks'] = checks
@@ -414,9 +425,9 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                 record.update(view_digest=view.catalog_digest, accepted_catalog_digest=view.accepted_catalog_digest)
                 checks['pending_file_verified'] = True
                 from atlas_tectonics._private.codecs import compact_contracts
-                compact_contracts.open_proofs = True    # the full core's open proves; never off (N-2)
+                compact_contracts.open_proofs = not recover_widths    # off for legacy width recovery
                 guard.phase('independent-open-fresh-workflow')
-                with WG.collect_proofs(store) as proofs, view.read_batch(), m.Workflow.open(
+                with (nullcontext(None) if recover_widths else WG.collect_proofs(store)) as proofs, view.read_batch(), m.Workflow.open(
                         store, runner['workflow_id'], a.case['collar'], a.case['owner'], a.case['funding'],
                         budget=budget, head_key=None if mode == 'root' else producer['advanced_endpoint']['head']) as workflow:
                     table = WG.WidthTable(producer['interval'])
@@ -424,29 +435,33 @@ def reopen_fresh_interval(profile, *, sources, guard, record, save, producer, mo
                     if mode == 'root':
                         record['root_record_identities'] = root_record_identities(workflow, table)
                         checks['root_record_identities'] = True
+                    elif recover_widths:
+                        # Width-only stream: zero _scanned SHA-256 hashing, size comparison or identity dicts.
+                        _, mesh_scope = WG._successor_records(workflow, table, None, prove=False)
+                        WG._mesh(workflow, mesh_scope, table, prove=False)
                     else:
                         # Streaming fills the width table. A review verdict also carries these identities.
                         record['record_identities'] = successor_record_identities(workflow, table, proofs)
                         if review:
                             checks['compact_record_identities_recorded'] = True
-                    evidence = {'root' if mode == 'root' else 'endpoint': workflow.inspect()}
+                    if not recover_widths:
+                        record['evidence'] = {'root' if mode == 'root' else 'endpoint': workflow.inspect()}
                     record['widths'] = table.wire()
                     checks['widths_recorded'] = True
                     if mode == 'interval':
-                        # Interval 1 keeps gate() and its v1 record; N >= 2 gates N+1 from N-1's widths.
                         record['width_gate'] = (
                             WG.gate(WG.WidthTable.from_wire(producer['parent_widths']), table)
                             if producer['interval'] == 1 else
                             WG.gate_next(WG.WidthTable.from_wire(producer['parent_widths']), table))
                         checks['width_gate_evaluated'] = True
-                    record['evidence'] = evidence
-                    # Reuse the logical proofs just collected on this unchanged view.
+                    # Reuse logical proofs only when proofs were collected.
                     _record_balance(store, producer, record, guard,
-                                    root=workflow._head if mode == 'root' else None, proved=True)
+                                    root=workflow._head if mode == 'root' else None,
+                                    proved=not recover_widths)
                     save()
                     del workflow
                 record['compact_store_statistics'] = store.statistics()
-        record['reader_core'] = 'full'
+        record['reader_core'] = 'widths' if recover_widths else 'full'
         record['independent_checks'] = checks
         return budget
     finally:
@@ -505,7 +520,7 @@ def command(profile, python, *, mode, producer_receipt_sha256, review=False, sta
         return REUSE.miss_exit(reuse)
     overlap_spec = _reader_options(profile, mode=mode, interval=interval,
         producer_receipt_sha256=producer_receipt_sha256, review=review, overlap_spec=overlap_spec,
-        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256)
+        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, full_core=full_core)
     if overlap_spec is None:
         _producer_inputs_retry(profile if reuse is None else reuse['previous'], sources=sources, mode=mode,
                                receipt_sha256=producer_receipt_sha256, consumer_pid=os.getpid(), review=review,
@@ -576,7 +591,7 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
         return REUSE.miss_exit(reuse)
     overlap_spec = _reader_options(profile, mode=mode, interval=interval,
         producer_receipt_sha256=producer_receipt_sha256, review=review, overlap_spec=overlap_spec,
-        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256)
+        fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, full_core=full_core)
     number = F.interval_number(mode, interval)
     output = reader_output(profile.record(), mode, interval, fallback=fallback)/'reopen.json'
     record: dict = {'schema': READER_SCHEMA, 'status': 'STARTED', 'pid': os.getpid(), 'profile_sha256': profile.sha256,
@@ -645,14 +660,17 @@ def _workload(profile, *, mode, producer_receipt_sha256, review=False, start_gat
     return 0 if not record['errors'] else 1
 
 
-def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, profile, producer, mode, recorded=None,
+def validate_reopen_receipt(reopen, *, guard_receipt, guard_control, producer, mode, recorded=None,
                             full_core=False):
     """Pure closed checks of the guarded reader result after its guardian exited."""
     core = reopen.get('reader_core')
-    if core != 'records' or not records_only(mode, producer, profile.record(), full_core):
-        require(core == 'full', 'explicit full reader proof required')
+    width_recovery = (mode == 'interval' and 'widths' not in producer['runner']
+                      and not full_core and not producer['review'])
+    if core != 'records' or not records_only(mode, producer, full_core):
+        require(core == 'full' or (width_recovery and core == 'widths'),
+                'explicit full reader proof required')
         require(reopen.get('status') == WORKLOAD_STATUS[mode] and reopen['errors'] == [],
-                'full reader proof failed')
+                'full reader proof failed' if core == 'full' else 'width recovery reader failed')
     else:
         RO.prior(reopen.get('status') == WORKLOAD_STATUS[mode], f"reader status {reopen.get('status')!r}", recorded)
         RO.prior(reopen['errors'] == [], 'reader errors: '+_said(reopen['errors']), recorded)
@@ -691,7 +709,7 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
     """
     sources = F.FreshSources(profile)
     _reader_options(profile, mode=mode, interval=interval, producer_receipt_sha256=producer_receipt_sha256,
-        review=review, overlap_spec=None, fallback=fallback, fallback_claim_sha256=fallback_claim_sha256)
+        review=review, overlap_spec=None, fallback=fallback, fallback_claim_sha256=fallback_claim_sha256, full_core=full_core)
     row = profile.record()
     output = reader_output(row, mode, interval, fallback=fallback)
     final = output/'reopen-final.json'
@@ -714,12 +732,14 @@ def finalise(profile, *, mode, producer_receipt_sha256, reopen_receipt_sha256, g
         reader_guard, _ = OR.read_json(output/'reopen.guard.json', pin=guard_receipt_sha256)
         reader_control, _ = OR.read_json(output/'reopen.guard-control.json', pin=guard_control_sha256)
         validate_reopen_receipt(reopen, guard_receipt=reader_guard,
-            guard_control=reader_control, profile=then,
+            guard_control=reader_control,
             producer=producer, mode=mode, recorded=recorded,
             full_core=full_core or overlap_gate_sha256 is not None)
         differing = RUN.settings_differences(producer['run_settings'], reopen.get('run_settings'))
         overlap_fields = {'overlap_gate', 'overlap_wait_spec', 'admitted_ahead', 'gate_wait_seconds'}
         published = OR.gate_path(str(Path(row['output_directory']).resolve()), mode, producer['interval'])
+        require(not (fallback and overlap_gate_sha256 is not None),
+                'fallback finalise cannot carry an overlap gate pin')
         if fallback:
             evidence = _fallback_binding(row, mode, interval, fallback_claim_sha256)
             require(reopen.get('fallback_evidence') == evidence and evidence['profile_sha256'] == profile.sha256 and
@@ -1117,12 +1137,12 @@ def main(argv=None):
     parser.add_argument('--guard-control-sha256')
     parser.add_argument('--verdict-sha256')
     parser.add_argument('--overlap-spec', help='closed store-free admission/wait specification')
-    parser.add_argument('--overlap-gate-sha256', help='required for overlap finalise: enables full-core checks, '
+    parser.add_argument('--overlap-gate-sha256', help='required for overlap finalise (including pre-dev855 pairs stopped before finalise), enables full-core checks, '
                         'checked for SHA-256 syntax and recorded without re-reading the gate file')
     parser.add_argument('--reader-fallback', action='store_true', help='explicit reviewer-approved sequential sibling')
     parser.add_argument('--fallback-claim-sha256')
     parser.add_argument('--review', action='store_true', help='read an interval sealed for review after a pre-seal refusal')
-    parser.add_argument('--full-core', action='store_true', help='require a full workflow proof even for diagnostics')
+    parser.add_argument('--full-core', action='store_true', help='require an explicit full workflow proof')
     parser.add_argument('--review-approval-sha256', help='with --adopt: the recorded approval of a review-only interval')
     parser.add_argument('--reuse-previous-run', type=Path, help='diagnostic: the previous profile to read from')
     parser.add_argument('--reuse-previous-run-sha256')

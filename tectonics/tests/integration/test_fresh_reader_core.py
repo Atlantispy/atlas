@@ -163,12 +163,10 @@ class FreshReaderTests(unittest.TestCase):
     def test_routing(self):
         for mode in ('root', 'interval'):
             producer = dict(review=False, runner={'widths': {}})
-            row = _profile().record()
-            self.assertTrue(reader.records_only(mode, producer, row, False))
-            self.assertFalse(reader.records_only(mode, producer, row, True))
-            self.assertFalse(reader.records_only(mode, producer, _profile('REVIEWED').record(), False))
-        self.assertFalse(reader.records_only('interval', dict(producer, review=True), row, False))
-        self.assertFalse(reader.records_only('interval', dict(producer, runner={}), row, False))
+            self.assertTrue(reader.records_only(mode, producer, False))
+            self.assertFalse(reader.records_only(mode, producer, True))
+        self.assertFalse(reader.records_only('interval', dict(producer, review=True), False))
+        self.assertFalse(reader.records_only('interval', dict(producer, runner={}), False))
 
     def test_full_receipt_cannot_record_past_a_failed_proof(self):
         with _scope() as scope:
@@ -182,7 +180,7 @@ class FreshReaderTests(unittest.TestCase):
                            errors=[], final_reserved_bytes=0, retained_scope=retained)
             def validate(**changes):
                 reader.validate_reopen_receipt(dict(receipt, **changes), guard_receipt={}, guard_control={},
-                    profile=_profile(), producer=producer, mode=mode, recorded=[], full_core=True)
+                    producer=producer, mode=mode, recorded=[], full_core=True)
             validate()
             for change in (dict(reader_core='records'),
                            dict(status='FAILED', errors=[dict(type='ProofFailure', message='failed')])):
